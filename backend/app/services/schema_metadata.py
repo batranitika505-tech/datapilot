@@ -678,6 +678,10 @@ def refresh_connection_schema(
         conn.status = "connected"
         conn.last_error_category = None
 
+        from app.services.semantic_metadata import reconcile_semantic_metadata
+
+        reconcile_semantic_metadata(db, connection_id)
+
         db.commit()
 
         return SchemaRefreshResult(
