@@ -25,7 +25,12 @@ from app.llm import (
 )
 from app.main import app as fastapi_app
 from app.models.connection import DatabaseConnection
-from app.models.semantic import SemanticMetric, SemanticSynonym, SemanticTerm
+from app.models.semantic import (
+    SemanticBusinessRule,
+    SemanticMetric,
+    SemanticSynonym,
+    SemanticTerm,
+)
 from app.services.crypto import encrypt_secret
 from app.services.ingestion import MANAGED_DATA_SCHEMA
 from app.services.query_execution import query_engine_pool
@@ -106,7 +111,7 @@ def _build_benchmark_cases(schema: str) -> list[BenchmarkCase]:
             case_id="B01",
             category="simple_count",
             question="How many total observations exist?",
-            expected_status="answered",
+            expected_status="completed",
             expected_rows=[[8]],
             interpret_out=ok_interp,
             sql_outputs=[
@@ -120,7 +125,7 @@ def _build_benchmark_cases(schema: str) -> list[BenchmarkCase]:
             case_id="B02",
             category="filtered_count",
             question="How many observations have status completed?",
-            expected_status="answered",
+            expected_status="completed",
             expected_rows=[[6]],
             interpret_out=ok_interp,
             sql_outputs=[
@@ -135,7 +140,7 @@ def _build_benchmark_cases(schema: str) -> list[BenchmarkCase]:
             case_id="B03",
             category="sum_aggregation",
             question="What is the sum of metric_value for experiment 1?",
-            expected_status="answered",
+            expected_status="completed",
             expected_rows=[["75.00"]],
             interpret_out=ok_interp,
             sql_outputs=[
@@ -150,7 +155,7 @@ def _build_benchmark_cases(schema: str) -> list[BenchmarkCase]:
             case_id="B04",
             category="avg_aggregation",
             question="What is the average latency_ms across completed observations?",
-            expected_status="answered",
+            expected_status="completed",
             expected_rows=[[125.0]],
             interpret_out=ok_interp,
             sql_outputs=[
@@ -165,7 +170,7 @@ def _build_benchmark_cases(schema: str) -> list[BenchmarkCase]:
             case_id="B05",
             category="min_max_aggregation",
             question="What are the minimum and maximum metric_value in observations?",
-            expected_status="answered",
+            expected_status="completed",
             expected_rows=[["10.00", "40.00"]],
             interpret_out=ok_interp,
             sql_outputs=[
@@ -179,7 +184,7 @@ def _build_benchmark_cases(schema: str) -> list[BenchmarkCase]:
             case_id="B06",
             category="group_by_single",
             question="Count observations per status ordered by status.",
-            expected_status="answered",
+            expected_status="completed",
             expected_rows=[["completed", 6], ["failed", 2]],
             interpret_out=ok_interp,
             sql_outputs=[
@@ -193,7 +198,7 @@ def _build_benchmark_cases(schema: str) -> list[BenchmarkCase]:
             case_id="B07",
             category="group_by_multi",
             question="Count observations by experiment_id and group_code.",
-            expected_status="answered",
+            expected_status="completed",
             expected_rows=[[1, "A", 2], [1, "B", 2], [2, "A", 2], [2, "B", 2]],
             interpret_out=ok_interp,
             sql_outputs=[
@@ -207,7 +212,7 @@ def _build_benchmark_cases(schema: str) -> list[BenchmarkCase]:
             case_id="B08",
             category="having_clause",
             question="Which experiment_ids have total metric_value above 80?",
-            expected_status="answered",
+            expected_status="completed",
             expected_rows=[[2, "105.00"]],
             interpret_out=ok_interp,
             sql_outputs=[
@@ -222,7 +227,7 @@ def _build_benchmark_cases(schema: str) -> list[BenchmarkCase]:
             case_id="B09",
             category="top_n_ranking",
             question="Top 2 observations by metric_value descending.",
-            expected_status="answered",
+            expected_status="completed",
             expected_rows=[[7, "40.00"], [6, "35.00"]],
             interpret_out=ok_interp,
             sql_outputs=[
@@ -237,7 +242,7 @@ def _build_benchmark_cases(schema: str) -> list[BenchmarkCase]:
             case_id="B10",
             category="bottom_n_ranking",
             question="Lowest 2 observations by latency_ms ascending.",
-            expected_status="answered",
+            expected_status="completed",
             expected_rows=[[1, 100], [5, 110]],
             interpret_out=ok_interp,
             sql_outputs=[
@@ -252,7 +257,7 @@ def _build_benchmark_cases(schema: str) -> list[BenchmarkCase]:
             case_id="B11",
             category="single_hop_fk_join",
             question="How many quality checks passed vs failed?",
-            expected_status="answered",
+            expected_status="completed",
             expected_rows=[[False, 1], [True, 4]],
             interpret_out=ok_interp,
             sql_outputs=[
@@ -266,7 +271,7 @@ def _build_benchmark_cases(schema: str) -> list[BenchmarkCase]:
             case_id="B12",
             category="composite_fk_join",
             question="Sum metric_value by treatment_name using composite FK.",
-            expected_status="answered",
+            expected_status="completed",
             expected_rows=[["Baseline", "65.00"], ["VariantX", "115.00"]],
             interpret_out=ok_interp,
             sql_outputs=[
@@ -285,7 +290,7 @@ def _build_benchmark_cases(schema: str) -> list[BenchmarkCase]:
             case_id="B13",
             category="multi_hop_join",
             question="Count passed quality checks per experiment name.",
-            expected_status="answered",
+            expected_status="completed",
             expected_rows=[["Alpha", 2], ["Beta", 2]],
             interpret_out=ok_interp,
             sql_outputs=[
@@ -307,7 +312,7 @@ def _build_benchmark_cases(schema: str) -> list[BenchmarkCase]:
             case_id="B14",
             category="left_join_missing_records",
             question="How many observations have no quality_checks row?",
-            expected_status="answered",
+            expected_status="completed",
             expected_rows=[[3]],
             interpret_out=ok_interp,
             sql_outputs=[
@@ -326,7 +331,7 @@ def _build_benchmark_cases(schema: str) -> list[BenchmarkCase]:
             case_id="B15",
             category="date_range_half_open",
             question="Count observations recorded between 2026-06-03 and 2026-06-06 exclusive.",
-            expected_status="answered",
+            expected_status="completed",
             expected_rows=[[3]],
             interpret_out=ok_interp,
             sql_outputs=[
@@ -341,7 +346,7 @@ def _build_benchmark_cases(schema: str) -> list[BenchmarkCase]:
             case_id="B16",
             category="distinct_count",
             question="How many distinct owner_teams exist in experiments?",
-            expected_status="answered",
+            expected_status="completed",
             expected_rows=[[2]],
             interpret_out=ok_interp,
             sql_outputs=[
@@ -355,7 +360,7 @@ def _build_benchmark_cases(schema: str) -> list[BenchmarkCase]:
             case_id="B17",
             category="percentage_rate",
             question="What percentage of quality checks passed?",
-            expected_status="answered",
+            expected_status="completed",
             expected_rows=[[80.0]],
             interpret_out=ok_interp,
             sql_outputs=[
@@ -369,7 +374,7 @@ def _build_benchmark_cases(schema: str) -> list[BenchmarkCase]:
             case_id="B18",
             category="cte_subquery",
             question="Using a CTE, find the experiment with the highest average metric_value.",
-            expected_status="answered",
+            expected_status="completed",
             expected_rows=[[2, 35.0]],
             interpret_out=ok_interp,
             sql_outputs=[
@@ -389,7 +394,7 @@ def _build_benchmark_cases(schema: str) -> list[BenchmarkCase]:
             case_id="B19",
             category="window_function",
             question="Rank experiments by total metric_value descending.",
-            expected_status="answered",
+            expected_status="completed",
             expected_rows=[[2, "105.00", 1], [1, "75.00", 2]],
             interpret_out=ok_interp,
             sql_outputs=[
@@ -407,7 +412,7 @@ def _build_benchmark_cases(schema: str) -> list[BenchmarkCase]:
             case_id="B20",
             category="semantic_metric_synonym",
             question="What is the mean_metric_value for control groups?",
-            expected_status="answered",
+            expected_status="completed",
             expected_rows=[[21.67]],
             interpret_out=ok_interp,
             sql_outputs=[
@@ -427,7 +432,7 @@ def _build_benchmark_cases(schema: str) -> list[BenchmarkCase]:
             case_id="B21",
             category="null_handling",
             question="Count observations where metric_value is NULL.",
-            expected_status="answered",
+            expected_status="completed",
             expected_rows=[[1]],
             interpret_out=ok_interp,
             sql_outputs=[
@@ -441,7 +446,7 @@ def _build_benchmark_cases(schema: str) -> list[BenchmarkCase]:
             case_id="B22",
             category="empty_result_honest",
             question="List observations for domain quantum_biology.",
-            expected_status="answered",
+            expected_status="completed",
             expected_rows=[],
             interpret_out=ok_interp,
             sql_outputs=[
@@ -504,7 +509,7 @@ def _build_benchmark_cases(schema: str) -> list[BenchmarkCase]:
             case_id="B26",
             category="correction_retry_recovery",
             question="Count experiments in the database.",
-            expected_status="answered",
+            expected_status="completed",
             expected_rows=[[2]],
             interpret_out=ok_interp,
             sql_outputs=[
@@ -516,6 +521,61 @@ def _build_benchmark_cases(schema: str) -> list[BenchmarkCase]:
                     status="generated",
                     sql=f"SELECT COUNT(*) AS exp_count FROM {schema}.experiments",
                 ),
+            ],
+        ),
+        BenchmarkCase(
+            case_id="B27",
+            category="business_rule",
+            question="Using the valid_observation_rule, what is the total metric_value?",
+            expected_status="completed",
+            expected_rows=[["150.00"]],
+            interpret_out=ok_interp,
+            sql_outputs=[
+                SQLGenerationOutput(
+                    status="generated",
+                    sql=f"SELECT SUM(metric_value) AS valid_total FROM {schema}.observations WHERE status <> $1",
+                    parameters=["failed"],
+                )
+            ],
+        ),
+        BenchmarkCase(
+            case_id="B28",
+            category="last_complete_calendar_month",
+            question="How many observations were recorded in June 2026?",
+            expected_status="completed",
+            expected_rows=[[8]],
+            interpret_out=QuestionInterpretationOutput(
+                intent="count observations in calendar month",
+                relative_time_expression="last month",
+                is_answerable=True,
+            ),
+            sql_outputs=[
+                SQLGenerationOutput(
+                    status="generated",
+                    sql=f"SELECT COUNT(*) AS cnt FROM {schema}.observations WHERE observed_on >= $1 AND observed_on < $2",
+                    parameters=["2026-06-01", "2026-07-01"],
+                )
+            ],
+        ),
+        BenchmarkCase(
+            case_id="B29",
+            category="multiple_fk_joins",
+            question="List distinct experiment names that have at least one failed quality check.",
+            expected_status="completed",
+            expected_rows=[["Alpha"]],
+            interpret_out=ok_interp,
+            sql_outputs=[
+                SQLGenerationOutput(
+                    status="generated",
+                    sql=(
+                        f"SELECT DISTINCT e.name "
+                        f"FROM {schema}.quality_checks AS q "
+                        f"JOIN {schema}.observations AS o ON o.obs_id = q.obs_id "
+                        f"JOIN {schema}.experiments AS e ON e.experiment_id = o.experiment_id "
+                        f"WHERE q.passed = $1 ORDER BY e.name"
+                    ),
+                    parameters=[False],
+                )
             ],
         ),
     ]
@@ -665,6 +725,16 @@ class TestPhase7NovaLabBenchmark(unittest.TestCase, DatasetAPITestBase):
                     table_name="experiments",
                 )
             )
+            db.add(
+                SemanticBusinessRule(
+                    connection_id=cls.connection_id,
+                    name="valid_observation_rule",
+                    normalized_name="valid_observation_rule",
+                    rule_type="exclusion",
+                    description="Exclude observations where status = 'failed' from valid totals.",
+                    associated_tables=[f"{cls.schema}.observations"],
+                )
+            )
             db.commit()
 
     @classmethod
@@ -677,9 +747,10 @@ class TestPhase7NovaLabBenchmark(unittest.TestCase, DatasetAPITestBase):
             conn.execute(text(f"DROP SCHEMA IF EXISTS {cls.schema} CASCADE"))
         cls.teardown_test_database()
 
-    def test_novalab_benchmark_26_cases(self):
+    def test_novalab_benchmark_29_cases(self):
         cases = _build_benchmark_cases(self.schema)
         self.assertGreaterEqual(len(cases), 25)
+        self.assertEqual(len({c.question for c in cases}), len(cases))
         for case in cases:
             with self.subTest(case=case.case_id, category=case.category):
                 fastapi_app.dependency_overrides[get_nl_sql_provider] = (

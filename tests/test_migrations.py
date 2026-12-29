@@ -141,6 +141,27 @@ class TestPhase4MigrationDowngradeSafety(unittest.TestCase):
             conn.execute(text("DROP TABLE datapilot_data.phase5_keep"))
         self._run_alembic("check")
 
+    def test_phase7_natural_language_queries_migration_upgrade_downgrade_and_check(self):
+        self._run_alembic("upgrade", "head")
+        insp = inspect(self.scratch_engine)
+        self.assertIn("natural_language_queries", insp.get_table_names())
+        nl_cols = {c["name"] for c in insp.get_columns("natural_language_queries")}
+        self.assertTrue(
+            {"id", "connection_id", "question", "status", "generated_sql", "query_execution_id"}.issubset(nl_cols)
+        )
+        self._run_alembic("check")
+
+        # Downgrade Phase 7 migration b2a5a8399cea -> aa03e3bf9a4c
+        self._run_alembic("downgrade", "aa03e3bf9a4c")
+        insp_down = inspect(self.scratch_engine)
+        self.assertNotIn("natural_language_queries", insp_down.get_table_names())
+        self.assertIn("semantic_metrics", insp_down.get_table_names())
+
+        # Re-upgrade to head and verify no drift
+        self._run_alembic("upgrade", "head")
+        self.assertIn("natural_language_queries", inspect(self.scratch_engine).get_table_names())
+        self._run_alembic("check")
+
 
 if __name__ == "__main__":
     unittest.main()

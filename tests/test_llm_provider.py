@@ -1,3 +1,4 @@
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -238,6 +239,16 @@ class TestOpenAIProvider(unittest.TestCase):
         res = provider.interpret_question(question="List items")
         self.assertEqual(res.parsed.intent, "list items")
         self.assertEqual(client.responses.parse.call_count, 2)
+
+    @unittest.skipUnless(
+        os.getenv("OPENAI_API_KEY") and os.getenv("RUN_LIVE_OPENAI_TESTS") == "1",
+        "Optional live OpenAI smoke test requires OPENAI_API_KEY and RUN_LIVE_OPENAI_TESTS=1",
+    )
+    def test_optional_live_openai_smoke(self):
+        provider = OpenAIProvider()
+        res = provider.interpret_question(question="How many orders were completed last month?")
+        self.assertTrue(bool(res.parsed.intent))
+        self.assertEqual(res.usage.provider, "openai")
 
 
 if __name__ == "__main__":
