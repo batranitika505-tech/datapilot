@@ -139,6 +139,11 @@ Configuration is loaded from environment variables and an optional `.env` file v
 | `QUERY_TIMEOUT_SECONDS` | `int` | `10` | Server-enforced PostgreSQL `statement_timeout` in seconds (`1`–`300`). |
 | `QUERY_MAX_SQL_LENGTH` | `int` | `20000` | Maximum allowed SQL query text length in characters (`100`–`100000`). |
 | `QUERY_CONNECTION_TIMEOUT_SECONDS` | `int` | `5` | TCP/PostgreSQL `connect_timeout` in seconds (`1`–`60`) for query execution engines. |
+| `CONTEXT_MAX_TABLES` | `int` | `10` | Maximum tables returned in bounded context retrieval (`1`–`50`). |
+| `CONTEXT_MAX_COLUMNS` | `int` | `50` | Maximum columns returned in bounded context retrieval (`1`–`500`). |
+| `CONTEXT_MAX_RELATIONSHIPS` | `int` | `20` | Maximum relationships/join paths returned (`1`–`100`). |
+| `CONTEXT_MAX_JOIN_DEPTH` | `int` | `3` | Maximum BFS hop depth for join-path discovery (`1`–`6`). |
+| `CONTEXT_MAX_RESPONSE_BYTES` | `int` | `262144` | Maximum serialized JSON context retrieval payload in bytes (`4096`–`2097152`). |
 | `TEST_DATABASE_URL` | `str \| None` | `None` | **Isolated test database URL**. Required for integration tests; must end with `_test`. |
 
 ---
@@ -251,6 +256,18 @@ SET datapilot.managed_schema_ingestion_role = 'custom_ingestion_login';
 - **Database-Wide `PUBLIC` Scope Notice**: Revoking `USAGE`/`CREATE` on `public` and default function `EXECUTE` from `PUBLIC` is database-wide and affects any other non-superuser roles that previously relied on `PUBLIC` for `public` schema access or function execution. The script preserves `USAGE, CREATE ON SCHEMA public` for the actual owners; any additional application roles must be granted explicit `USAGE ON SCHEMA public` or `EXECUTE ON FUNCTION` privileges. Built-in `pg_catalog` analytical functions (`COUNT`, `SUM`, `AVG`, `MIN`, `MAX`, `DATE_TRUNC`, `LOWER`, etc.) remain usable, while dangerous `pg_catalog` functions are blocked by the `pglast` AST validator. External query isolation depends on the user-supplied `execution_username` PostgreSQL role's own privileges.
 - **Server-Side Cursor Streaming & Bounded Result Payloads**: Queries stream incrementally using a named Psycopg server-side cursor (`psycopg.ServerCursor`, `dp_q_*`) inside the open read-only transaction, fetching in bounded batches and enforcing both `QUERY_MAX_ROWS` and `QUERY_MAX_RESULT_BYTES` (measured on serialized UTF-8 JSON bytes) before materialization or history persistence. If adding a row (including a single oversized row) would exceed `QUERY_MAX_RESULT_BYTES`, streaming stops immediately and `truncated=true` is returned without storing oversized rows in `public.query_executions`. *Limitation:* A server-side cursor prevents buffering the entire result set, but fetching a single exceptionally large database field still allocates memory for that individual value before the byte limit rejects the row.
 - **Concurrency-Safe Engine Pool**: `RestrictedQueryEnginePool` captures the global external epoch (`_external_epoch`) and per-connection generation (`_external_generations`) **before** waiting on the per-connection initialization lock (`_external_init_locks`). If an in-flight or waiting initializer's epoch or generation becomes stale before or after acquiring the lock, it aborts without building or publishing a stale engine (`QueryConfigurationError("stale_execution_credentials")`), disposing any newly built stale engine outside `_lock`.
+
+### Database Context & Semantic Metadata Endpoints (Phase 6)
+
+- **Schema Context & Retrieval (`/api/connections/{connection_id}/context`)**:
+  - `GET /context`, `GET /context/tables`, `GET /context/tables/{schema}/{table}`, `GET /context/tables/{schema}/{table}/columns`, `GET /context/relationships`, `GET /context/join-path`
+  - `POST /context/retrieve` — Deterministic question-based context retrieval, scoring, join-path discovery, ambiguity detection, and byte-budget enforcement for Phase 7.
+- **Semantic Metadata (`/api/connections/{connection_id}/semantic`)**:
+  - Table & column descriptions: `PUT`/`GET`/`DELETE` on `/tables/{schema}/{table}` and `/tables/{schema}/{table}/columns/{column}`
+  - Synonyms: `POST`/`GET`/`PATCH`/`DELETE` on `/synonyms`
+  - Metrics (stored non-executed expressions): `POST`/`GET`/`PATCH`/`DELETE` on `/metrics`
+  - Business terms: `POST`/`GET`/`PATCH`/`DELETE` on `/terms`
+  - Business rules: `POST`/`GET`/`PATCH`/`DELETE` on `/rules`
 
 ---
 

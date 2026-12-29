@@ -4,6 +4,18 @@ All notable verified changes to the project are documented in this file.
 
 ---
 
+## [Phase 6 Completed — Database Context & Semantic Understanding] — 2026-12-29
+
+### Added
+- Design specification (`docs/PHASE6_CONTEXT_DESIGN.md`) and `ADR-013` defining name-scoped semantic metadata, deterministic retrieval without embeddings, and non-executed metric/rule definitions.
+- Persistent semantic ORM models (`SemanticTableMetadata`, `SemanticColumnMetadata`, `SemanticSynonym`, `SemanticMetric`, `SemanticTerm`, `SemanticBusinessRule` in `backend/app/models/semantic.py`) and Alembic migration `aa03e3bf9a4c`.
+- Schema context & bidirectional FK join-path discovery (`backend/app/services/schema_context.py`, `backend/app/services/join_path.py`).
+- Semantic metadata CRUD, provenance/correction tracking, `pglast` structural metric expression validation, and transactional schema refresh reconciliation (`backend/app/services/semantic_metadata.py`, hooked into `refresh_connection_schema()`).
+- Deterministic question-based tokenization, ranking, ambiguity/warning reporting, and bounded response assembly (`backend/app/services/context_retrieval.py`, `CONTEXT_MAX_*` config settings).
+- Context & semantic API routers (`backend/app/api/context.py`, `backend/app/api/semantic.py`) and real PostgreSQL integration/acceptance tests (`tests/test_join_path.py`, `tests/test_phase6_context_and_semantic.py`; `130/130` total suite passing).
+
+---
+
 ## [Phase 5 Consolidated Verification & Fallback Owner Isolation] — 2026-12-29
 
 ### Security & Tests

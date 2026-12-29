@@ -2,9 +2,9 @@
 
 **Last Updated:** 2026-12-29
 **Current Branch:** `main`
-**Latest Verified Commit:** `2df677f` (`test(sql): add PostgreSQL security, timeout, and query API tests`)
+**Latest Verified Commit:** `f0758d6` (`test(phase6): add join-path, semantic CRUD, retrieval benchmark, and refresh reconciliation tests`)
 **Uncommitted Changes:** Documentation sync in progress
-**Current Phase / Milestone:** Phase 5 — SQL Query Engine (Verified)
+**Current Phase / Milestone:** Phase 6 — Database Context and Semantic Understanding (Completed & Verified)
 
 ---
 
@@ -61,7 +61,7 @@ backend/app/
 ## 3. Existing Application Database Design & Migrations
 
 - **Database Engine:** PostgreSQL 18.4 via `postgresql+psycopg` (`SQLAlchemy==2.1.8`).
-- **Alembic Head:** `dd874c78b736` (`create query_executions table and execution credentials`, revising `ded6ebb3354e` -> `44aa0e9b2789` -> `74a2d4b2a52c` -> `f424885817e6`).
+- **Alembic Head:** `aa03e3bf9a4c` (`create phase 6 semantic metadata tables`, revising `dd874c78b736` -> `ded6ebb3354e` -> `44aa0e9b2789` -> `74a2d4b2a52c` -> `f424885817e6`).
 - **Managed Data Schema:** `datapilot_data` (stores imported CSV PostgreSQL tables).
 - **Tables (`public` schema):**
   - `public.datasets`
@@ -69,6 +69,7 @@ backend/app/
   - `public.database_connections` (Phase 3 connections + Phase 5 `execution_username`, `encrypted_execution_password`)
   - `public.discovered_schemas`, `public.discovered_tables`, `public.discovered_columns`, `public.discovered_relationships`, `public.discovered_indexes`
   - `public.query_executions` (Phase 5 SQL query execution audit/history & bounded result snapshots)
+  - `public.semantic_table_metadata`, `public.semantic_column_metadata`, `public.semantic_synonyms`, `public.semantic_metrics`, `public.semantic_terms`, `public.semantic_business_rules` (Phase 6 semantic metadata)
 - **Managed Data Schema (`datapilot_data`):**
   - Stores user-imported CSV relational tables (`{base}_v1`, `{base}_v2`, etc.).
   - Phase 4 Alembic downgrade (`ded6ebb3354e`) drops `public.dataset_imports` and only drops `datapilot_data` if it contains zero objects, preserving imported user tables on rollback.
@@ -107,7 +108,7 @@ backend/app/
   TEST_DATABASE_URL="postgresql+psycopg://postgres:<password>@localhost:5432/datapilot_test" \
   PYTHONPATH=backend .venv/bin/python -m unittest discover -s tests -v
   ```
-- **Latest Verified Result:** **127 tests passed** (full suite re-run after Phase 5 consolidated verification: `test_sql_validation.py`: 6, `test_queries_api.py`: 11, `test_provisioning_security.py`: 3, `test_ingestion_api.py`: 7, `test_migrations.py`: 2, plus Phases 1–4).
+- **Latest Verified Result:** **130 tests passed** (full suite re-run after Phase 6 completion: `test_join_path.py`: 1, `test_phase6_context_and_semantic.py`: 2, `test_migrations.py`: 2, plus Phases 1–5).
 
 ---
 

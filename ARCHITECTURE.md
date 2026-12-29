@@ -1,6 +1,6 @@
 # DataPilot AI — Architecture
 
-This document distinguishes **Implemented Architecture** (Phases 1–5) from **Planned / Deferred Architecture** (Phase 6 and beyond).
+This document distinguishes **Implemented Architecture** (Phases 1–6) from **Planned / Deferred Architecture** (Phase 7 and beyond).
 
 ---
 
@@ -34,7 +34,13 @@ flowchart TB
     SchemaDisc -- "Read-Only Catalog Queries" --> ExtDB[("External Analytical PostgreSQL DBs")]
     MetaSvc -- "Normalized Metadata & Fingerprints" --> AppDB
 
-    FastAPI -. "Future Phase 6+" .-> NL2SQL["NL-to-SQL / Investigation & RAG (Planned)"]
+    FastAPI --> ContextAPI["Context & Semantic Routers (/api/connections/*/context, /semantic)"]
+    ContextAPI --> ContextSvc["Schema Context, Join-Path & Retrieval Services"]
+    ContextAPI --> SemanticSvc["Semantic Metadata & Refresh Reconciliation"]
+    ContextSvc --> AppDB
+    SemanticSvc --> AppDB
+
+    FastAPI -. "Future Phase 7+" .-> NL2SQL["NL-to-SQL / Investigation & RAG (Planned)"]
 ```
 
 ---
@@ -53,7 +59,7 @@ flowchart TB
 
 ---
 
-## 3. Implemented Backend Components (Phases 1–5)
+## 3. Implemented Backend Components (Phases 1–6)
 
 - **API Layer (`backend/app/api/`)**: Thin FastAPI routers (`system.py`, `datasets.py`, `connections.py`) handling HTTP request validation, dependency injection, and mapping domain exceptions to HTTP status codes.
 - **Credential Protection (`backend/app/services/crypto.py`)**: Authenticated Fernet encryption-at-rest keyed by `DATAPILOT_ENCRYPTION_KEY`. Passwords are never stored in plaintext, logged, or serialized in API responses.
@@ -69,6 +75,11 @@ flowchart TB
   - `pglast` PostgreSQL AST parser rejecting DDL/DML, data-modifying CTEs, `SELECT INTO`, row locks, multiple statements, and dangerous functions (including schema-qualified calls).
   - Isolated `QueryEnginePool` capturing global `_external_epoch` and per-connection `_external_generations` **before** waiting on `_external_init_locks` so neither in-flight nor waiting stale initializers can publish an obsolete engine across `invalidate_external()` or `dispose_all()`, using `QUERY_EXECUTION_DATABASE_URL` (`datapilot_query_reader` by default, or configurable via `datapilot.query_reader_role`, with `NOBYPASSRLS`, no `public` schema access, single controlled `NOLOGIN` non-superuser `datapilot_data` owner configurable via `datapilot.managed_schema_owner`/`datapilot.fallback_managed_schema_owner` preserving existing `LOGIN` roles, `INHERIT FALSE, SET TRUE` for the ingestion login, `CREATE`/memberships revoked from unauthorized non-superuser roles, no `EXECUTE` on existing/future `public`/`datapilot_data` UDFs via truly global `ALTER DEFAULT PRIVILEGES`, and schema-scoped `SELECT` on `datapilot_data` tables) for managed queries, or dedicated `execution_username`/`encrypted_execution_password` for external connections (never falling back to inspection credentials).
   - Streams via a named Psycopg `ServerCursor` inside an open read-only transaction (`default_transaction_read_only=on`, `SET TRANSACTION READ ONLY`) with server-enforced `statement_timeout`, `QUERY_MAX_ROWS` and `QUERY_MAX_RESULT_BYTES` (UTF-8 JSON byte limit) incremental bounds (noting that one oversized field still allocates memory for that single value), JSON-safe serialization (`Decimal` as string), and bounded `QueryExecution` history persistence.
+- **Database Context & Semantic Layer (`backend/app/services/schema_context.py`, `join_path.py`, `semantic_metadata.py`, `context_retrieval.py`)**:
+  - Structured schema context merging Phase 3 catalog metadata with persistent Phase 6 semantic metadata (`semantic_table_metadata`, `semantic_column_metadata`, `semantic_synonyms`, `semantic_metrics`, `semantic_terms`, `semantic_business_rules`).
+  - Bidirectional BFS join-path discovery over confirmed FKs with composite column ordering and cycle prevention.
+  - Deterministic question-based tokenization, weighted scoring, ambiguity detection, missing-metadata warnings, and `CONTEXT_MAX_RESPONSE_BYTES` budget enforcement.
+  - Transactional schema refresh reconciliation (`reconcile_semantic_metadata`) marking removed references `is_stale=True` without deleting user definitions.
 - **Error Handling (`backend/app/main.py`)**: Global `Exception` handler logging server-side via `logger.exception` and returning sanitized `{"detail": "Internal server error"}` JSON.
 
 ---

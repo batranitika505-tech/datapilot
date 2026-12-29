@@ -2,9 +2,9 @@
 
 **Project Name:** DataPilot AI
 **Product Purpose:** Evidence-driven AI data investigation platform (`Question → Plan → Query and retrieve → Analyze → Verify → Explain`)
-**Current Phase:** Phase 6 — Database Context and Semantic Understanding (In Progress)
-**Current Milestone:** Stage 1 — Design & Architecture
-**Overall Progress:** Phases 1–5 Completed; Phase 6 In Progress
+**Current Phase:** Phase 6 — Database Context and Semantic Understanding (Completed & Verified)
+**Current Milestone:** Phase 6 Completed
+**Overall Progress:** Phases 1–6 Completed
 **Last Updated:** 2026-12-29
 
 ---
@@ -18,7 +18,7 @@
 | Phase 3 | Database Connection and Management | Completed | External PostgreSQL connection management, Fernet credential encryption, catalog-based schema discovery, metadata persistence, SHA-256 fingerprinting, inspection APIs, and security/acceptance tests. |
 | Phase 4 | CSV-to-Database Ingestion | Completed | Import design, `datapilot_data` managed schema, streaming type inference, PostgreSQL `COPY` bulk loading, preview/import/lineage APIs, versioning, and real PostgreSQL acceptance tests. |
 | Phase 5 | SQL Query Engine | Completed | PostgreSQL AST validation (`pglast`), dedicated restricted role (`datapilot_query_reader`), external execution credentials, read-only & timeout enforcement, bounded `QUERY_MAX_ROWS` + `QUERY_MAX_RESULT_BYTES`, server-side cursor streaming, and `QueryExecution` history APIs. |
-| Phase 6 | Database Context & Semantic Understanding | In Progress | Schema context, deterministic join-path discovery, persistent semantic metadata, question-based retrieval/ranking, refresh reconciliation, and context APIs. |
+| Phase 6 | Database Context & Semantic Understanding | Completed | Schema context, deterministic join-path discovery, persistent semantic metadata, question-based retrieval/ranking, refresh reconciliation, and context APIs. |
 | Future | Phase 7+ (NL-to-SQL, RAG, Analysis & Frontend) | Not Started | Out of scope for Phase 6. |
 
 ---
@@ -101,24 +101,24 @@
 
 ---
 
-## Phase 6 — Database Context and Semantic Understanding (In Progress)
+## Phase 6 — Database Context and Semantic Understanding (Completed)
 
-- **Status:** In Progress
+- **Status:** Completed
 - **Milestones:**
   - [x] Design & architecture documented (`docs/PHASE6_CONTEXT_DESIGN.md`, `ADR-013`)
-  - [ ] 6.1 — Schema context & deterministic FK join-path discovery
-  - [ ] 6.2 — Semantic metadata models, Alembic migration & CRUD (descriptions, synonyms, metrics, terms, rules)
-  - [ ] 6.3 — Deterministic question-based context retrieval & ranking
-  - [ ] Schema refresh reconciliation & API routers (`/context/*`, `/semantic/*`)
-  - [ ] Integration, benchmark, acceptance & full regression tests
+  - [x] 6.1 — Schema context & deterministic FK join-path discovery (`schema_context.py`, `join_path.py`)
+  - [x] 6.2 — Semantic metadata models, Alembic migration (`aa03e3bf9a4c`) & CRUD (`semantic_metadata.py`)
+  - [x] 6.3 — Deterministic question-based context retrieval & ranking (`context_retrieval.py`)
+  - [x] Schema refresh reconciliation & API routers (`/context/*`, `/semantic/*`)
+  - [x] Integration, 7-question benchmark, acceptance & full regression tests (`130/130` passing)
 
 ---
 
 ## Progress Summary
 
-- **Completed Milestones:** Phase 1 (all), Phase 2 (2.1–2.6), Phase 3 (3.1–3.5), Phase 4 (4.1–4.3), Phase 5 (5.1–5.3 + Final Security & Lifecycle Corrections)
-- **Pending Milestones:** Future phases (NL-to-SQL, RAG, Analysis, Frontend)
-- **Currently Active Milestone:** Phase 5 Completed & Verified — Ready for Sign-Off
+- **Completed Milestones:** Phase 1–5 (all), Phase 6 (6.1–6.3)
+- **Pending Milestones:** Phase 7+ (NL-to-SQL, RAG, Analysis, Frontend)
+- **Currently Active Milestone:** Phase 6 Completed & Verified
 - **Blocked Items:** None
-- **Latest Completed Work:** Global default function revocation verified across schemas, configurable `fallback_managed_schema_owner`, and distinct-credential external-engine race tests (`127/127` tests passing)
+- **Latest Completed Work:** Phase 6 Database Context & Semantic Understanding (`130/130` tests passing)
 - **Next Recommended Task:** Review Phase 5 commits and plan Phase 6 (NL-to-SQL / Investigation Orchestration)
