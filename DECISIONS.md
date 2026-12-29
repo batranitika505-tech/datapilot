@@ -173,3 +173,14 @@ This is an append-only log of key architectural and security decisions. Existing
   5. Require reruns (`POST /api/queries/{query_id}/rerun`) to create a new `QueryExecution` linked via `parent_execution_id`, revalidate AST and schema references, require explicit re-submission of parameters when `had_parameters=True`, and reject reruns when the live connection no longer exists.
   6. Do not invent fake user-ownership fields before Phase 16; explicitly document the current single-user/local-development boundary.
 - **Status:** Accepted
+
+---
+
+## ADR-016: Deterministic On-Demand Visualization Engine Without New Migrations or LLM Calls (Phase 9)
+- **Date:** 2026-12-30
+- **Context:** Phase 9 requires automatic, traceable visualizations (`line`, `bar`, `scatter`, `histogram`, or `table` fallback) from real PostgreSQL query results for manual queries, NL-to-SQL responses, and reopened/rerun Phase 8 executions.
+- **Decision:**
+  1. Compute visualizations deterministically from the actual returned `columns` and `rows` (`result_interpretation.py` + `chart_selection.py`) without executing separate SQL queries, adding `pandas` transformations, or requiring LLM calls.
+  2. Do not introduce a separate `visualizations` database table or Alembic migration; attach `visualization: VisualizationResponse | None` directly to `QueryExecutionResponse` and `NLSQLAskResponse`, preserving exact `query_execution_id` traceability.
+  3. Enforce strict chart bounds (`MAX_CHART_POINTS=500`, `MAX_BAR_CATEGORIES=20`, `MAX_CHART_SERIES=3`, `MAX_CHART_PAYLOAD_BYTES=128KB`), preserve the full returned `rows` table, and fall back safely to `table` (`not_applicable`, `empty`, `unavailable`) without ever failing a successful SQL execution.
+- **Status:** Accepted
