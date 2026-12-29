@@ -1,3 +1,5 @@
+from pathlib import Path
+import tempfile
 import uuid
 
 from fastapi import APIRouter, Body, Depends, File, HTTPException, UploadFile
@@ -39,23 +41,70 @@ MAX_FILE_SIZE = settings.MAX_UPLOAD_SIZE_BYTES
 UPLOAD_CHUNK_SIZE = 64 * 1024  # 64 KB
 
 
-async def _read_upload_with_limit(file: UploadFile, max_bytes: int) -> bytes:
-    """Stream uploaded file in bounded chunks, aborting immediately if max_bytes is exceeded."""
-    buffer = bytearray()
-    while True:
-        chunk = await file.read(min(UPLOAD_CHUNK_SIZE, max_bytes + 1 - len(buffer)))
-        if not chunk:
-            break
-        buffer.extend(chunk)
-        if len(buffer) > max_bytes:
-            limit_mb = max_bytes // (1024 * 1024)
-            detail = (
-                f"File size must not exceed {limit_mb} MB"
-                if limit_mb >= 1
-                else f"File size must not exceed {max_bytes} bytes"
+async def _stream_upload_to_temp_file(
+    file: UploadFile,
+    upload_dir: Path,
+    max_bytes: int,
+) -> tuple[Path, int]:
+    """
+    Stream an uploaded file directly to a temporary file on disk in bounded chunks,
+    enforcing max_bytes while receiving data without buffering the full file in memory.
+    """
+    try:
+        upload_dir.mkdir(parents=True, exist_ok=True)
+        tmp = tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=upload_dir,
+            prefix=".upload_",
+            suffix=".tmp",
+            delete=False,
+        )
+        temp_path = Path(tmp.name)
+    except OSError as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to store uploaded CSV file",
+        ) from exc
+
+    total_bytes = 0
+    cleanup_temp = True
+    try:
+        with tmp:
+            while True:
+                chunk = await file.read(UPLOAD_CHUNK_SIZE)
+                if not chunk:
+                    break
+                total_bytes += len(chunk)
+                if total_bytes > max_bytes:
+                    limit_mb = max_bytes // (1024 * 1024)
+                    detail = (
+                        f"File size must not exceed {limit_mb} MB"
+                        if limit_mb >= 1
+                        else f"File size must not exceed {max_bytes} bytes"
+                    )
+                    raise HTTPException(status_code=413, detail=detail)
+                tmp.write(chunk)
+
+        if total_bytes == 0:
+            raise HTTPException(
+                status_code=400,
+                detail="Uploaded file is empty",
             )
-            raise HTTPException(status_code=413, detail=detail)
-    return bytes(buffer)
+
+        cleanup_temp = False
+        return temp_path, total_bytes
+    except OSError as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to store uploaded CSV file",
+        ) from exc
+    finally:
+        if cleanup_temp:
+            try:
+                if temp_path.exists():
+                    temp_path.unlink()
+            except OSError:
+                pass
 
 
 @router.post("/inspect")
@@ -114,20 +163,14 @@ async def upload_csv(
         )
 
     try:
-        # 2. Stream contents with bounded size enforcement
-        contents = await _read_upload_with_limit(file, MAX_FILE_SIZE)
+        # 2. Stream uploaded file directly to a temporary file on disk
+        temp_path, _ = await _stream_upload_to_temp_file(file, UPLOAD_DIR, MAX_FILE_SIZE)
 
-        if not contents:
-            raise HTTPException(
-                status_code=400,
-                detail="Uploaded file is empty"
-            )
-
-        # 3. Delegate parsing, storage, and persistence to service
+        # 3. Validate, profile, atomically promote, and persist metadata
         try:
-            return dataset_service.create_dataset(
+            return dataset_service.create_dataset_from_file(
                 db=db,
-                contents=contents,
+                temp_file_path=temp_path,
                 filename=file.filename,
                 upload_dir=UPLOAD_DIR,
                 project_root=PROJECT_ROOT,

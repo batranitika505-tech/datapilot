@@ -164,6 +164,56 @@ class TestCSVUploadAPI(unittest.TestCase, DatasetAPITestBase):
                     self.assertEqual(dataset.storage_path, str(stored_file_path.resolve()))
                     self.assertTrue(Path(dataset.storage_path).is_absolute())
 
+    def test_upload_streams_incrementally_to_disk_without_full_memory_buffer(self):
+        """Verify upload_csv streams chunks directly to a temporary file on disk before service processing."""
+        header = b"col1,col2\n"
+        row = b"abcdef,123456\n"
+        csv_content = header + (row * 500)  # ~7 KB across multiple 1 KB chunks
+
+        observed = {}
+        from app.services import dataset as dataset_service
+        real_create = dataset_service.create_dataset_from_file
+
+        def spy_create_from_file(*, db, temp_file_path, filename, upload_dir=None, project_root=None):
+            observed["temp_exists_before_service"] = temp_file_path.exists()
+            observed["temp_size"] = temp_file_path.stat().st_size
+            observed["temp_dir"] = temp_file_path.parent
+            return real_create(
+                db=db,
+                temp_file_path=temp_file_path,
+                filename=filename,
+                upload_dir=upload_dir,
+                project_root=project_root,
+            )
+
+        with patch.object(app.api.datasets, "UPLOAD_CHUNK_SIZE", 1024):
+            with patch.object(dataset_service, "create_dataset_from_file", side_effect=spy_create_from_file):
+                response = self.client.post(
+                    "/api/datasets/upload",
+                    files={"file": ("streamed.csv", csv_content, "text/csv")},
+                )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(observed.get("temp_exists_before_service"))
+        self.assertEqual(observed.get("temp_size"), len(csv_content))
+        self.assertEqual(observed.get("temp_dir"), self.temp_upload_dir)
+        # Only the final promoted {dataset_id}.csv remains; no leftover .tmp files
+        all_files = list(self.temp_upload_dir.iterdir())
+        self.assertEqual(len(all_files), 1)
+        self.assertTrue(all_files[0].name.endswith(".csv"))
+
+    def test_oversized_upload_cleans_up_temp_file_immediately(self):
+        """Verify oversized streamed upload returns 413 and leaves zero temp or final files."""
+        oversized = b"a,b\n" + (b"1234567890,1234567890\n" * 200)
+        with patch.object(app.api.datasets, "MAX_FILE_SIZE", 1024):
+            with patch.object(app.api.datasets, "UPLOAD_CHUNK_SIZE", 256):
+                response = self.client.post(
+                    "/api/datasets/upload",
+                    files={"file": ("too_big.csv", oversized, "text/csv")},
+                )
+        self.assertEqual(response.status_code, 413)
+        self.assertEqual(list(self.temp_upload_dir.iterdir()), [])
+
 
 class TestDatasetListingAPI(unittest.TestCase, DatasetAPITestBase):
     """Integration tests for GET /api/datasets/ endpoint."""
