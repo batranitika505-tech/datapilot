@@ -9,6 +9,7 @@
 -- Optional configurable overrides (safe identifiers via session settings):
 --   SET datapilot.query_reader_role = 'custom_query_reader';
 --   SET datapilot.managed_schema_owner = 'custom_nologin_managed_owner';
+--   SET datapilot.fallback_managed_schema_owner = 'custom_nologin_fallback_owner';
 --   SET datapilot.managed_schema_ingestion_role = 'custom_ingestion_login';
 --   \i scripts/provision_query_role.sql
 --
@@ -58,6 +59,10 @@ DECLARE
     v_ing_super        boolean;
     v_ing_login        boolean;
     v_managed_owner    text;
+    v_fallback_owner   text := COALESCE(
+        NULLIF(btrim(current_setting('datapilot.fallback_managed_schema_owner', true)), ''),
+        'datapilot_data_owner'
+    );
     v_fallback_super   boolean;
     v_fallback_login   boolean;
     v_reader_role      text := COALESCE(
@@ -71,6 +76,9 @@ DECLARE
 BEGIN
     IF length(v_reader_role) > 63 THEN
         RAISE EXCEPTION 'Configured query reader role name exceeds 63 characters';
+    END IF;
+    IF length(v_fallback_owner) > 63 THEN
+        RAISE EXCEPTION 'Configured fallback managed schema owner name exceeds 63 characters';
     END IF;
 
     SELECT rolsuper INTO v_current_super FROM pg_roles WHERE rolname = v_current_user;
@@ -171,7 +179,10 @@ BEGIN
             v_managed_owner
         );
     ELSE
-        v_managed_owner := 'datapilot_data_owner';
+        v_managed_owner := v_fallback_owner;
+        IF v_managed_owner = v_reader_role OR v_managed_owner = v_ingestion_role THEN
+            RAISE EXCEPTION 'Fallback managed_schema_owner % must be distinct from query reader and ingestion roles', v_managed_owner;
+        END IF;
         SELECT rolsuper, rolcanlogin
           INTO v_fallback_super, v_fallback_login
           FROM pg_roles
