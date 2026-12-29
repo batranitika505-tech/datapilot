@@ -184,3 +184,15 @@ This is an append-only log of key architectural and security decisions. Existing
   2. Do not introduce a separate `visualizations` database table or Alembic migration; attach `visualization: VisualizationResponse | None` directly to `QueryExecutionResponse` and `NLSQLAskResponse`, preserving exact `query_execution_id` traceability.
   3. Enforce strict chart bounds (`MAX_CHART_POINTS=500`, `MAX_BAR_CATEGORIES=20`, `MAX_CHART_SERIES=3`, `MAX_CHART_PAYLOAD_BYTES=128KB`), preserve the full returned `rows` table, and fall back safely to `table` (`not_applicable`, `empty`, `unavailable`) without ever failing a successful SQL execution.
 - **Status:** Accepted
+
+---
+
+## ADR-017: PostgreSQL `pgvector` Storage, `pypdf` Extraction & `text-embedding-3-small` (1536d) for Document RAG (Phase 10)
+- **Date:** 2026-12-30
+- **Context:** Phase 10 requires PDF/TXT document upload, page-aware chunking, vector embeddings, PostgreSQL similarity search, and grounded citations without introducing a separate vector database or LangChain/LangGraph.
+- **Decision:**
+  1. Store `Document` (`public.documents`) and `DocumentChunk` (`public.document_chunks` with `embedding Vector(1536)`) in DataPilot's application PostgreSQL database using `pgvector==0.5.1` and server-side `pgvector` v0.8.1.
+  2. Use `pypdf==7.4.2` for page-level PDF extraction (failing explicitly on scanned/empty PDFs) and strict UTF-8 for `.txt` files, with deterministic character-based chunking (`1200` chars, `200` overlap).
+  3. Introduce a provider-independent `EmbeddingProvider` backed by `OpenAIEmbeddingProvider` (`text-embedding-3-small`, `1536` dims) and extend `LLMProvider` with `answer_from_documents()` using Pydantic Structured Outputs and deterministic citation validation.
+  4. Keep retrieval filtering (`status='ready'`, `embedding_model`, optional `document_ids`/`version`) inside SQL, operating within the current single-user boundary until Phase 16 RBAC.
+- **Status:** Accepted
