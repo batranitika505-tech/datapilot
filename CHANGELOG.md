@@ -4,6 +4,16 @@ All notable verified changes to the project are documented in this file.
 
 ---
 
+## [Phase 9 Completed — Automatic Visualizations] — 2026-12-30
+
+### Added
+- **Design & ADR**: `docs/PHASE9_AUTOMATIC_VISUALIZATIONS_DESIGN.md` and `ADR-016` in `DECISIONS.md` defining deterministic on-demand chart selection without new migrations or LLM calls.
+- **Result Interpretation & Chart Selection** (`backend/app/schemas/visualization.py`, `backend/app/services/result_interpretation.py`, `backend/app/services/chart_selection.py`): Column classification (numeric, temporal, categorical, identifier/free-text exclusion), deterministic selection (`line`, `bar`, `scatter`, `histogram`, `table` fallback), compatibility validation, bounded limits (`MAX_CHART_POINTS=500`, `MAX_BAR_CATEGORIES=20`, `MAX_CHART_PAYLOAD_BYTES=128KB`), methodology, and grounded pattern summaries.
+- **Pipeline Integration** (`backend/app/schemas/query.py`, `nl_sql.py`, `backend/app/services/query_execution.py`, `nl_sql.py`, `backend/app/api/queries.py`): Attached `visualization` to `POST /api/queries/execute`, `GET /api/queries/{query_id}`, `POST /api/queries/{query_id}/rerun`, and `POST /api/nl-sql/ask` with exact `source_query_execution_id` traceability.
+- **Tests** (`tests/test_result_interpretation.py`, `tests/test_chart_selection.py`, `tests/test_phase9_visualizations_api.py`): Verified column classification, chart data correctness, edge cases, safety fallbacks, and real PostgreSQL API integration.
+
+---
+
 ## [Optional Live OpenAI Test Behavior] — 2026-12-30
 
 ### Updated

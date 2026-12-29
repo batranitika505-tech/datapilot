@@ -2,9 +2,9 @@
 
 **Project Name:** DataPilot AI
 **Product Purpose:** Evidence-driven AI data investigation platform (`Question → Plan → Query and retrieve → Analyze → Verify → Explain`)
-**Current Phase:** Phase 8 — Query History and Reproducibility (Completed)
-**Current Milestone:** Phase 8 Complete & Verified
-**Overall Progress:** Phases 1–8 Completed; Phase 9+ Future
+**Current Phase:** Phase 9 — Automatic Visualizations (Completed)
+**Current Milestone:** Phase 9 Complete & Verified
+**Overall Progress:** Phases 1–9 Completed; Phase 10+ Future
 **Last Updated:** 2026-12-29
 
 ---
@@ -21,7 +21,8 @@
 | Phase 6 | Database Context & Semantic Understanding | Completed | Schema context, deterministic join-path discovery, persistent semantic metadata, question-based retrieval/ranking, refresh reconciliation, and context APIs. |
 | Phase 7 | Natural Language to SQL | Completed (Live OpenAI Pending) | OpenAI provider abstraction (`openai==3.76.1` Structured Outputs), question interpretation & deterministic date resolution, parameterized SQL generation & scope-aware `pglast` schema/CTE/subquery validation, bounded correction retries, grounded result explanation with failure preservation, `NaturalLanguageQuery` persistence (`b2a5a8399cea`), `POST /api/nl-sql/ask`, and 29-case NovaLab benchmark (`157` passing mocked/PostgreSQL tests; live OpenAI smoke test pending `OPENAI_API_KEY`). |
 | Phase 8 | Query History and Reproducibility | Completed | Lightweight `Investigation` grouping, immutable `QueryExecution` provenance (`connection_snapshot_json`, `schema_fingerprint`, `dataset_provenance_json`, `parent_execution_id`, `natural_language_query_id`), `ON DELETE SET NULL` connection retention, filtered lightweight `GET /api/queries/history`, reopen provenance + `rerun_eligibility`, safe `POST /api/queries/{query_id}/rerun`, `/api/investigations` endpoints, Alembic `19d5e7bdd298`, and acceptance/migration tests. |
-| Future | Phase 9+ (Visualizations, RAG, Auth) | Not Started | Out of scope for Phase 8. |
+| Phase 9 | Automatic Visualizations | Completed | Deterministic result interpretation (`result_interpretation.py`), chart selection/validation/methodology (`chart_selection.py` for `line`, `bar`, `scatter`, `histogram`, and `table` fallbacks), `VisualizationResponse` attached to query execution, NL-to-SQL, reopen, and rerun APIs with zero extra migrations or LLM calls. |
+| Future | Phase 10+ (RAG, Analysis, Frontend, Auth) | Not Started | Out of scope for Phase 9. |
 
 ---
 

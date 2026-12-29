@@ -4,7 +4,7 @@
 **Current Branch:** `main`
 **Latest Verified Commit:** Phase 7 implementation ready for commit
 **Uncommitted Changes:** Phase 7 NL-to-SQL implementation, migration, tests, and documentation
-**Current Phase / Milestone:** Phase 8 — Query History and Reproducibility (Completed & Verified)
+**Current Phase / Milestone:** Phase 9 — Automatic Visualizations (Completed & Verified)
 
 ---
 
@@ -107,6 +107,7 @@ backend/app/
 - `GET /api/queries/{query_id}` — Reopen historical execution with provenance, `schema_fingerprint`, `dataset_provenance_json`, `connection_snapshot_json`, `result_snapshot_note`, and `rerun_eligibility`.
 - `POST /api/queries/{query_id}/rerun` — Safe revalidated rerun creating a linked child `QueryExecution`.
 - `POST /api/investigations`, `GET /api/investigations`, `GET /api/investigations/{investigation_id}`, `GET /api/investigations/{investigation_id}/queries` — Lightweight investigation grouping.
+- **Phase 9 Automatic Visualizations**: `visualization` (`VisualizationResponse`) attached deterministically on `POST /api/queries/execute`, `GET /api/queries/{query_id}`, `POST /api/queries/{query_id}/rerun`, and `POST /api/nl-sql/ask` (`line`, `bar`, `scatter`, `histogram`, `table` fallback) via `result_interpretation.py` and `chart_selection.py` without extra SQL or migrations.
 
 ---
 

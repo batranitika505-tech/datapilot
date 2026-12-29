@@ -19,6 +19,7 @@ DataPilot AI is an evidence-driven AI data investigation platform. This backend 
   - [SQL Query Execution & History Endpoints](#sql-query-execution--history-endpoints)
   - [Natural Language to SQL Endpoints (Phase 7)](#natural-language-to-sql-endpoints-phase-7)
   - [Query History, Investigations & Reproducibility (Phase 8)](#query-history-investigations--reproducibility-phase-8)
+  - [Automatic Visualizations (Phase 9)](#automatic-visualizations-phase-9)
 - [Validation, Security & Error Handling](#validation-security--error-handling)
 - [Testing & Test Safety](#testing--test-safety)
 
@@ -291,6 +292,11 @@ SET datapilot.managed_schema_ingestion_role = 'custom_ingestion_login';
 - **Safe Reruns (`POST /api/queries/{query_id}/rerun`)**: Revalidates stored SQL through `pglast` AST and discovered schema metadata, requires explicit parameter re-submission if `had_parameters=true`, rejects reruns (`409 Conflict`) if the live connection was deleted, executes via Phase 5 restricted roles, and creates a new `QueryExecution` linked via `parent_execution_id` without modifying the original record.
 - **Investigations (`/api/investigations`)**: `POST /api/investigations`, `GET /api/investigations`, `GET /api/investigations/{investigation_id}`, and `GET /api/investigations/{investigation_id}/queries` group related manual and NL-to-SQL executions.
 - See [docs/PHASE8_QUERY_HISTORY_DESIGN.md](docs/PHASE8_QUERY_HISTORY_DESIGN.md).
+
+### Automatic Visualizations (Phase 9)
+
+- **Deterministic Visualization Engine** (`backend/app/services/result_interpretation.py`, `backend/app/services/chart_selection.py`): Automatically inspects actual returned `columns` and `rows` (no extra SQL or LLM calls) to select and validate `line` (temporal + numeric), `bar` (categorical + numeric, SQL order preserved, top-20 display limit disclosed), `scatter` (2+ numeric columns, max 500 points), `histogram` (single numeric distribution, equal-width binning), or `table` fallback (`empty`, `not_applicable`, `unavailable`).
+- **Integrated Responses**: Attached as `visualization` (`VisualizationResponse`) on `POST /api/queries/execute`, `GET /api/queries/{query_id}`, `POST /api/queries/{query_id}/rerun`, and `POST /api/nl-sql/ask`, preserving `source_query_execution_id`, full result tables, methodology, and grounded pattern summaries. See [docs/PHASE9_AUTOMATIC_VISUALIZATIONS_DESIGN.md](docs/PHASE9_AUTOMATIC_VISUALIZATIONS_DESIGN.md).
 
 ### Outstanding Limitations and Deferred Guarantees
 

@@ -1,6 +1,6 @@
 # DataPilot AI — Architecture
 
-This document distinguishes **Implemented Architecture** (Phases 1–8) from **Planned / Deferred Architecture** (Phase 9 and beyond).
+This document distinguishes **Implemented Architecture** (Phases 1–9) from **Planned / Deferred Architecture** (Phase 10 and beyond).
 
 ---
 
@@ -55,7 +55,10 @@ flowchart TB
     RerunSvc --> SqlVal
     RerunSvc --> QueryExec
 
-    FastAPI -. "Future Phase 9+" .-> Investigation["Visualizations, RAG & Investigation Planner (Planned)"]
+    QueriesAPI --> VizSvc["Visualization Engine (result_interpretation + chart_selection, Deterministic)"]
+    NLSQLSvc --> VizSvc
+
+    FastAPI -. "Future Phase 10+" .-> Investigation["RAG, Python Analysis & Investigation Planner (Planned)"]
 ```
 
 ---
