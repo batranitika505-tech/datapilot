@@ -15,9 +15,15 @@ from app.schemas.investigation import (
     InvestigationListResponse,
     InvestigationResponse,
 )
+from app.schemas.orchestration import (
+    InvestigationPlanResponse,
+    OrchestratedInvestigationResponse,
+    OrchestrateInvestigationRequest,
+)
 from app.schemas.query import QueryHistoryItem, QueryHistoryResponse
 from app.services import combined_investigation as combined_service
 from app.services import investigation as investigation_service
+from app.services import investigation_executor as executor_service
 from app.services.combined_investigation import (
     CombinedInvestigationError,
     CombinedInvestigationNotFoundError,
@@ -29,6 +35,7 @@ from app.services.investigation import (
     InvestigationNotFoundError,
     InvestigationServiceError,
 )
+from app.services.investigation_planner import PlanValidationError
 
 router = APIRouter(
     prefix="/api/investigations",
@@ -79,6 +86,65 @@ def get_combined_investigation(
         raise HTTPException(status_code=404, detail=exc.message)
     except CombinedInvestigationError as exc:
         raise HTTPException(status_code=500, detail=exc.message)
+
+
+def get_orchestration_llm_provider() -> LLMProvider | None:
+    """FastAPI dependency hook for injecting an LLMProvider in Phase 12 tests."""
+    return None
+
+
+def get_orchestration_embedding_provider() -> EmbeddingProvider | None:
+    """FastAPI dependency hook for injecting an EmbeddingProvider in Phase 12 tests."""
+    return None
+
+
+@router.post("/orchestrate", response_model=OrchestratedInvestigationResponse, status_code=200)
+def orchestrate_investigation(
+    payload: OrchestrateInvestigationRequest,
+    db: Session = Depends(get_db),
+    llm_provider: LLMProvider | None = Depends(get_orchestration_llm_provider),
+    embedding_provider: EmbeddingProvider | None = Depends(get_orchestration_embedding_provider),
+):
+    try:
+        return executor_service.orchestrate_investigation(
+            db,
+            request=payload,
+            llm_provider=llm_provider,
+            embedding_provider=embedding_provider,
+        )
+    except ConnectionNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except PlanValidationError as exc:
+        raise HTTPException(status_code=400, detail=exc.message)
+
+
+@router.get("/{investigation_id}/plan", response_model=InvestigationPlanResponse)
+def get_investigation_plan(
+    investigation_id: uuid.UUID,
+    db: Session = Depends(get_db),
+):
+    try:
+        return executor_service.get_investigation_plan(db, investigation_id)
+    except InvestigationNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=exc.message)
+
+
+@router.post("/{investigation_id}/resume", response_model=OrchestratedInvestigationResponse)
+def resume_investigation(
+    investigation_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    llm_provider: LLMProvider | None = Depends(get_orchestration_llm_provider),
+    embedding_provider: EmbeddingProvider | None = Depends(get_orchestration_embedding_provider),
+):
+    try:
+        return executor_service.resume_investigation(
+            db,
+            investigation_id,
+            llm_provider=llm_provider,
+            embedding_provider=embedding_provider,
+        )
+    except InvestigationNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=exc.message)
 
 
 @router.post("", response_model=InvestigationResponse, status_code=201)

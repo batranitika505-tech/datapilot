@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, String, Text, func
+from sqlalchemy import DateTime, ForeignKey, JSON, String, Text, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -39,6 +39,41 @@ class Investigation(Base):
         ForeignKey("database_connections.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
+    )
+
+    route: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True,
+    )
+
+    schema_fingerprint: Mapped[str | None] = mapped_column(
+        String(128),
+        nullable=True,
+    )
+
+    document_versions_json: Mapped[dict | None] = mapped_column(
+        JSON,
+        nullable=True,
+    )
+
+    plan_json: Mapped[dict | None] = mapped_column(
+        JSON,
+        nullable=True,
+    )
+
+    report_payload_json: Mapped[dict | None] = mapped_column(
+        JSON,
+        nullable=True,
+    )
+
+    error_category: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True,
+    )
+
+    error_message: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
     )
 
     created_at: Mapped[datetime] = mapped_column(

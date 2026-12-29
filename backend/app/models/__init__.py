@@ -5,6 +5,7 @@ from app.models.dataset_import import DatasetImport
 from app.models.document import Document
 from app.models.document_chunk import DocumentChunk
 from app.models.investigation import Investigation
+from app.models.investigation_step import InvestigationStep, InvestigationStepAttempt
 from app.models.natural_language_query import NaturalLanguageQuery
 from app.models.query_execution import QueryExecution
 from app.models.schema_metadata import (
@@ -31,6 +32,8 @@ __all__ = [
     "Document",
     "DocumentChunk",
     "Investigation",
+    "InvestigationStep",
+    "InvestigationStepAttempt",
     "NaturalLanguageQuery",
     "QueryExecution",
     "DiscoveredSchema",
