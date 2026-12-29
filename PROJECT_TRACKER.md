@@ -2,9 +2,9 @@
 
 **Project Name:** DataPilot AI
 **Product Purpose:** Evidence-driven AI data investigation platform (`Question → Plan → Query and retrieve → Analyze → Verify → Explain`)
-**Current Phase:** Phase 5 — SQL Query Engine (Completed & Verified)
-**Current Milestone:** Phase 5 Completed (SQL Execution, Safety & History Verified)
-**Overall Progress:** Phases 1, 2, 3, 4, and 5 Completed
+**Current Phase:** Phase 6 — Database Context and Semantic Understanding (In Progress)
+**Current Milestone:** Stage 1 — Design & Architecture
+**Overall Progress:** Phases 1–5 Completed; Phase 6 In Progress
 **Last Updated:** 2026-12-29
 
 ---
@@ -17,8 +17,9 @@
 | Phase 2 | Backend Architecture & Reliability | Completed | Test DB safety, router/app factory reorganization, config & pool lifecycle, dataset service layer, global error handling, and README. |
 | Phase 3 | Database Connection and Management | Completed | External PostgreSQL connection management, Fernet credential encryption, catalog-based schema discovery, metadata persistence, SHA-256 fingerprinting, inspection APIs, and security/acceptance tests. |
 | Phase 4 | CSV-to-Database Ingestion | Completed | Import design, `datapilot_data` managed schema, streaming type inference, PostgreSQL `COPY` bulk loading, preview/import/lineage APIs, versioning, and real PostgreSQL acceptance tests. |
-| Phase 5 | SQL Query Engine | Completed | PostgreSQL AST validation (`pglast`), dedicated restricted role (`datapilot_query_reader`), external execution credentials, read-only & timeout enforcement, bounded `QUERY_MAX_ROWS + 1` fetch, JSON-safe serialization, and `QueryExecution` history APIs. |
-| Future | NL-to-SQL, RAG, Analysis & Frontend | Not Started | Out of scope for Phase 5. |
+| Phase 5 | SQL Query Engine | Completed | PostgreSQL AST validation (`pglast`), dedicated restricted role (`datapilot_query_reader`), external execution credentials, read-only & timeout enforcement, bounded `QUERY_MAX_ROWS` + `QUERY_MAX_RESULT_BYTES`, server-side cursor streaming, and `QueryExecution` history APIs. |
+| Phase 6 | Database Context & Semantic Understanding | In Progress | Schema context, deterministic join-path discovery, persistent semantic metadata, question-based retrieval/ranking, refresh reconciliation, and context APIs. |
+| Future | Phase 7+ (NL-to-SQL, RAG, Analysis & Frontend) | Not Started | Out of scope for Phase 6. |
 
 ---
 
@@ -97,6 +98,19 @@
   - [x] 5.2 — Multi-layer SQL safety & PostgreSQL role isolation (`backend/app/services/sql_validation.py` with `pglast==8.9`, `scripts/provision_query_role.sql` creating `datapilot_query_reader`, external `execution_username`/`encrypted_execution_password`, `default_transaction_read_only=on`, `SET TRANSACTION READ ONLY`, `statement_timeout`)
   - [x] 5.3 — Query execution history, bounded serialization & migrations (`QueryExecution` ORM model, Alembic migration `dd874c78b736`, `QUERY_MAX_ROWS + 1` truncation detection, `Decimal`/date/UUID serialization, non-sensitive logging)
 - **Tests Completed:** `test_sql_validation.py` (`6`), `test_queries_api.py` (`11`), `test_provisioning_security.py` (`3`), `test_ingestion_api.py` (`7`), `test_migrations.py` (`2`); full suite `127/127` passing
+
+---
+
+## Phase 6 — Database Context and Semantic Understanding (In Progress)
+
+- **Status:** In Progress
+- **Milestones:**
+  - [x] Design & architecture documented (`docs/PHASE6_CONTEXT_DESIGN.md`, `ADR-013`)
+  - [ ] 6.1 — Schema context & deterministic FK join-path discovery
+  - [ ] 6.2 — Semantic metadata models, Alembic migration & CRUD (descriptions, synonyms, metrics, terms, rules)
+  - [ ] 6.3 — Deterministic question-based context retrieval & ranking
+  - [ ] Schema refresh reconciliation & API routers (`/context/*`, `/semantic/*`)
+  - [ ] Integration, benchmark, acceptance & full regression tests
 
 ---
 

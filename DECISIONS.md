@@ -137,3 +137,14 @@ This is an append-only log of key architectural and security decisions. Existing
   2. Enforce `NOLOGIN` on `datapilot_data`'s owner in all provisioning branches without silently disabling `LOGIN` on existing schema/DB owners (transferring ownership to `datapilot_data_owner` instead, and rejecting explicit `LOGIN` overrides).
   3. Capture `(_external_epoch, _external_generations[conn.id])` under `_lock` **before** waiting on `_external_init_locks[conn.id]` and re-verify immediately after acquiring it.
 - **Status:** Accepted
+
+---
+
+## ADR-013: Name-Scoped Semantic Metadata, Deterministic Retrieval & No Embeddings in Phase 6
+- **Date:** 2026-12-29
+- **Context:** Phase 6 adds semantic metadata (descriptions, synonyms, metrics, terms, business rules) and question-based context retrieval on top of Phase 3's discovered schema metadata, which deletes and re-inserts `Discovered*` rows on refresh.
+- **Decision:**
+  1. Key semantic metadata by `(connection_id, schema_name, table_name[, column_name])` rather than `discovered_table_id` FK so user-confirmed metadata survives schema refreshes and can be flagged `is_stale=True` when objects disappear.
+  2. Use deterministic token/identifier/synonym/description/FK-proximity ranking and BFS join-path discovery without introducing `pgvector` or external embedding services in Phase 6.
+  3. Store metric expressions and business rules strictly as non-executed definitions (with safe structural validation only).
+- **Status:** Accepted
