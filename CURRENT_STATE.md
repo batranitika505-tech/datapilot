@@ -4,7 +4,7 @@
 **Current Branch:** `main`
 **Latest Verified Commit:** `09d153d` (`docs: add backend setup and API documentation`)
 **Uncommitted Changes:** Phase 3 implementation, migrations, tests, and tracker documentation (plus `datapilot.zip` untracked in root)
-**Current Phase / Milestone:** Phase 3 — Database Connection and Management (Completed & Verified)
+**Current Phase / Milestone:** Phase 4 — CSV-to-Database Ingestion (Completed & Verified)
 
 ---
 
@@ -52,7 +52,8 @@ backend/app/
 ## 3. Existing Application Database Design & Migrations
 
 - **Database Engine:** PostgreSQL 18.4 via `postgresql+psycopg` (`SQLAlchemy==2.1.8`).
-- **Alembic Head:** `44aa0e9b2789` (`create schema metadata tables`, revising `74a2d4b2a52c` -> `f424885817e6`).
+- **Alembic Head:** `ded6ebb3354e` (`create dataset_imports table and datapilot_data schema`, revising `44aa0e9b2789` -> `74a2d4b2a52c` -> `f424885817e6`).
+- **Managed Data Schema:** `datapilot_data` (stores imported CSV PostgreSQL tables).
 - **Tables:**
   - `datasets`
   - `database_connections`
@@ -91,7 +92,7 @@ backend/app/
   TEST_DATABASE_URL="postgresql+psycopg://postgres:<password>@localhost:5432/datapilot_test" \
   PYTHONPATH=backend .venv/bin/python -m unittest discover -s tests -v
   ```
-- **Latest Verified Result:** **87 tests passed in 3.005s** (`test_config.py`: 7, `test_database_lifecycle.py`: 5, `test_dataset_service.py`: 17, `test_datasets_api.py`: 22, `test_profiling.py`: 5, `test_system_api.py`: 5, `test_connection_architecture.py`: 10, `test_schema_discovery.py`: 4, `test_schema_metadata.py`: 10, `test_connections_api.py`: 2).
+- **Latest Verified Result:** **97 tests passed in 3.297s** (Phases 1–3: 87 tests; Phase 4: `test_type_inference.py`: 6, `test_ingestion_api.py`: 4).
 
 ---
 

@@ -131,6 +131,7 @@ Configuration is loaded from environment variables and an optional `.env` file v
 | `DB_POOL_TIMEOUT` | `int` | `30` | Pool checkout timeout in seconds (`1`–`300`). |
 | `DB_POOL_RECYCLE` | `int` | `1800` | Idle connection recycle seconds (`60`–`86400`). |
 | `DATAPILOT_ENCRYPTION_KEY` | `str \| None` | `None` | Fernet base64 encryption key required to encrypt/decrypt external database credentials. |
+| `MAX_UPLOAD_SIZE_BYTES` | `int` | `10485760` | Configurable maximum CSV upload size in bytes (`1024`–`524288000`, default 10 MB). |
 | `TEST_DATABASE_URL` | `str \| None` | `None` | **Isolated test database URL**. Required for integration tests; must end with `_test`. |
 
 ---
@@ -183,9 +184,15 @@ Interactive documentation:
 
 All dataset endpoints are prefixed with `/api/datasets`:
 - `POST /api/datasets/inspect` — In-memory CSV inspection & profiling (`200 OK`). Does not enforce the 255-character filename limit.
-- `POST /api/datasets/upload` — Exclusive file creation (`open("xb")`) and PostgreSQL persistence (`201 Created`). Enforces filename length `<= 255` characters.
+- `POST /api/datasets/upload` — Exclusive file creation (`open("xb")`) with chunked streaming size enforcement and PostgreSQL persistence (`201 Created`). Enforces filename length `<= 255` characters.
 - `GET /api/datasets/` — List uploaded datasets ordered by `created_at` descending (`200 OK`).
 - `GET /api/datasets/{dataset_id}` — Retrieve dataset details by UUID (`200 OK`, `404 Not Found`, `422 Unprocessable Entity`).
+- `POST /api/datasets/{dataset_id}/import/preview` — Stream CSV from disk to infer normalized PostgreSQL column names, types (preserving leading-zero identifiers as `TEXT`), sample values, and proposed versioned table name in `datapilot_data` (`200 OK`, `404 Not Found`, `400 Bad Request`).
+- `POST /api/datasets/{dataset_id}/import` — Atomically create `datapilot_data."<table>"`, bulk-load rows via PostgreSQL `COPY FROM STDIN`, verify row/column counts and types, and record `DatasetImport` lineage (`201 Created`, `400 Bad Request`, `404 Not Found`, `409 Conflict`, `500 Internal Server Error`).
+- `GET /api/datasets/{dataset_id}/imports` — List import lineage and version history for a dataset (`200 OK`, `404 Not Found`).
+- `GET /api/datasets/{dataset_id}/imports/{import_id}` — Retrieve detailed import lineage record (`200 OK`, `404 Not Found`).
+
+See [docs/CSV_INGESTION_DESIGN.md](docs/CSV_INGESTION_DESIGN.md) for full type inference, identifier normalization, conflict, and transactionality rules.
 
 ### Database Connection & Schema Inspection Endpoints
 
@@ -252,4 +259,10 @@ PYTHONPATH=backend python -m unittest tests/test_schema_metadata.py -v
 
 TEST_DATABASE_URL="postgresql+psycopg://postgres:your_password@localhost:5432/datapilot_test" \
 PYTHONPATH=backend python -m unittest tests/test_connections_api.py -v
+
+# Phase 4 CSV-to-Database ingestion & type inference tests
+PYTHONPATH=backend python -m unittest tests/test_type_inference.py -v
+
+TEST_DATABASE_URL="postgresql+psycopg://postgres:your_password@localhost:5432/datapilot_test" \
+PYTHONPATH=backend python -m unittest tests/test_ingestion_api.py -v
 ```

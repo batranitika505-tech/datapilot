@@ -29,6 +29,17 @@ All notable verified changes to the project are documented in this file.
 
 ---
 
+## [Phase 4 Completed — CSV-to-Database Ingestion] — 2026-12-29
+
+### Added
+- `docs/CSV_INGESTION_DESIGN.md` and `ADR-007` defining the `datapilot_data` managed schema, identifier normalization, streaming type inference, and `COPY FROM STDIN` ingestion architecture.
+- `DatasetImport` ORM model (`backend/app/models/dataset_import.py`), Pydantic import preview/execution/lineage schemas (`backend/app/schemas/dataset_import.py`), and Alembic migration `ded6ebb3354e` creating `dataset_imports` and `datapilot_data`.
+- `backend/app/services/type_inference.py` for safe PostgreSQL identifier normalization and bounded-memory streaming type inference with leading-zero preservation.
+- `backend/app/services/ingestion.py` for schema preview, atomic `CREATE TABLE` + `COPY FROM STDIN` bulk loading, post-import row/column/type validation, versioned re-imports (`{base}_v1`, `{base}_v2`), concurrency locking (`SELECT ... FOR UPDATE`), and post-rollback failure lineage recording.
+- `MAX_UPLOAD_SIZE_BYTES` configuration and chunked streaming upload size enforcement in `backend/app/api/datasets.py`.
+- Import endpoints: `POST /api/datasets/{dataset_id}/import/preview`, `POST /api/datasets/{dataset_id}/import`, `GET /api/datasets/{dataset_id}/imports`, and `GET /api/datasets/{dataset_id}/imports/{import_id}`.
+- `tests/test_type_inference.py` (6 tests) and `tests/test_ingestion_api.py` (4 real PostgreSQL integration & end-to-end acceptance tests); total suite 97/97 passing.
+
 ## [Phase 3 Completion & Hardening] — 2026-12-29
 
 ### Fixed

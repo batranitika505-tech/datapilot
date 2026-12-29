@@ -2,9 +2,9 @@
 
 **Project Name:** DataPilot AI
 **Product Purpose:** Evidence-driven AI data investigation platform (`Question → Plan → Query and retrieve → Analyze → Verify → Explain`)
-**Current Phase:** Phase 3 — Database Connection and Management
-**Current Milestone:** Phase 3 Completed (Milestones 3.1–3.5 Verified)
-**Overall Progress:** Phases 1, 2, and 3 Completed
+**Current Phase:** Phase 4 — CSV-to-Database Ingestion (Completed & Verified)
+**Current Milestone:** Phase 4 Completed (Milestones 4.1–4.3 Verified)
+**Overall Progress:** Phases 1, 2, 3, and 4 Completed
 **Last Updated:** 2026-12-29
 
 ---
@@ -16,7 +16,8 @@
 | Phase 1 | Data Foundation | Completed | CSV inspection, upload, profiling, metadata persistence, listing, detail retrieval, Alembic setup, and upload hardening. |
 | Phase 2 | Backend Architecture & Reliability | Completed | Test DB safety, router/app factory reorganization, config & pool lifecycle, dataset service layer, global error handling, and README. |
 | Phase 3 | Database Connection and Management | Completed | External PostgreSQL connection management, Fernet credential encryption, catalog-based schema discovery, metadata persistence, SHA-256 fingerprinting, inspection APIs, and security/acceptance tests. |
-| Future | NL-to-SQL, RAG, Analysis & Frontend | Not Started | Out of scope for Phase 3. |
+| Phase 4 | CSV-to-Database Ingestion | Completed | Import design, `datapilot_data` managed schema, streaming type inference, PostgreSQL `COPY` bulk loading, preview/import/lineage APIs, versioning, and real PostgreSQL acceptance tests. |
+| Future | NL-to-SQL, RAG, Analysis & Frontend | Not Started | Out of scope for Phase 4. |
 
 ---
 
@@ -89,9 +90,9 @@
 
 ## Progress Summary
 
-- **Completed Milestones:** Phase 1 (all), Phase 2 (2.1–2.6), Phase 3 (3.1–3.5)
+- **Completed Milestones:** Phase 1 (all), Phase 2 (2.1–2.6), Phase 3 (3.1–3.5), Phase 4 (4.1–4.3)
 - **Pending Milestones:** Future phases (NL-to-SQL, RAG, Analysis, Frontend)
-- **Currently Active Milestone:** Phase 3 Completed — Ready for Review
+- **Currently Active Milestone:** Phase 4 Completed — Ready for Review
 - **Blocked Items:** None
-- **Latest Completed Work:** Phase 3 Database Connection & Management (Milestones 3.1–3.5, 87/87 tests passing)
-- **Next Recommended Task:** Review uncommitted Phase 3 changes and commit when ready, then plan Phase 4 (NL-to-SQL / Query & Analysis)
+- **Latest Completed Work:** Phase 4 CSV-to-Database Ingestion (Milestones 4.1–4.3, 97/97 tests passing)
+- **Next Recommended Task:** Review Phase 4 commits and plan Phase 5 (NL-to-SQL / Query & Analysis)

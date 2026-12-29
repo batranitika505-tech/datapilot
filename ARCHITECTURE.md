@@ -14,7 +14,10 @@ flowchart TB
     FastAPI --> ConnectionsAPI["Connections Router (/api/connections/*)"]
 
     DatasetsAPI --> DatasetSvc["Dataset Service (CSV parse, profile, 'xb' storage)"]
-    DatasetSvc --> AppDB[("DataPilot Application PostgreSQL DB")]
+    DatasetsAPI --> IngestionSvc["Ingestion Service (Type Inference + COPY FROM STDIN)"]
+    DatasetSvc --> AppDB[("DataPilot Application PostgreSQL DB (public)")]
+    IngestionSvc -- "Atomic DDL + COPY" --> ManagedSchema[("datapilot_data Managed Schema")]
+    IngestionSvc --> AppDB
 
     ConnectionsAPI --> ConnSvc["Connection Service & Fernet Crypto"]
     ConnectionsAPI --> MetaSvc["Schema Metadata & Fingerprint Service"]

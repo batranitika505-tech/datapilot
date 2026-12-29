@@ -34,6 +34,12 @@ DataPilot investigates actual structured data and documents and surfaces verifia
 - **Read-Only Catalog Discovery**: Discovers user schemas, tables, views, materialized views, PostgreSQL column types (including arrays, enums, `jsonb`, `uuid`, `timestamptz`, `numeric`), composite primary/foreign keys with exact column ordering, indexes (column vs. expression), and comments.
 - **Metadata Persistence & Fingerprinting**: Stores normalized metadata in DataPilot's internal database, computes deterministic SHA-256 schema fingerprints, detects structural diffs on refresh, and preserves metadata for inaccessible schemas during partial discovery.
 
+### Phase 4 — CSV-to-Database Ingestion
+- Streaming CSV type inference (`BOOLEAN`, `INTEGER`, `BIGINT`, `NUMERIC`, `UUID`, `DATE`, `TIMESTAMP`, `TIMESTAMPTZ`, `TEXT`) with leading-zero preservation and safe SQL identifier normalization.
+- Schema preview (`POST /api/datasets/{dataset_id}/import/preview`) with user type/name overrides.
+- Atomic PostgreSQL `COPY FROM STDIN` ingestion into the dedicated `datapilot_data` schema (`POST /api/datasets/{dataset_id}/import`) with post-import row/column/type verification.
+- Versioned imports (`{base}_v1`, `{base}_v2`), `DatasetImport` lineage history/detail APIs, and source CSV preservation.
+
 ---
 
 ## 4. Security & Non-Functional Requirements
