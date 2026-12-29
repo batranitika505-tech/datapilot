@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+import os
 from pathlib import Path
 import sys
 import unittest
@@ -25,6 +26,7 @@ from app.llm import (
 )
 from app.main import app as fastapi_app
 from app.models.connection import DatabaseConnection
+from app.models.natural_language_query import NaturalLanguageQuery
 from app.models.semantic import (
     SemanticBusinessRule,
     SemanticMetric,
@@ -769,6 +771,42 @@ class TestPhase7NovaLabBenchmark(unittest.TestCase, DatasetAPITestBase):
                 self.assertEqual(data["status"], case.expected_status, f"{case.case_id}: {data}")
                 if case.expected_rows is not None:
                     self.assertEqual(data["rows"], case.expected_rows, f"{case.case_id}: {data}")
+
+    @unittest.skipUnless(
+        bool(
+            (os.getenv("OPENAI_API_KEY") or "").strip()
+            or (settings.OPENAI_API_KEY or "").strip()
+        )
+        and os.getenv("RUN_LIVE_OPENAI_TESTS") == "1",
+        "Optional live OpenAI E2E test requires OPENAI_API_KEY and RUN_LIVE_OPENAI_TESTS=1",
+    )
+    def test_optional_live_openai_end_to_end_novalab(self):
+        fastapi_app.dependency_overrides.pop(get_nl_sql_provider, None)
+        orig_key = settings.OPENAI_API_KEY
+        if not settings.OPENAI_API_KEY and os.getenv("OPENAI_API_KEY"):
+            settings.OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
+        try:
+            resp = self.client.post(
+                "/api/nl-sql/ask",
+                json={
+                    "connection_id": str(self.connection_id),
+                    "question": "What is the average metric_value for each treatment_name in novalab_bench?",
+                },
+            )
+        finally:
+            settings.OPENAI_API_KEY = orig_key
+
+        self.assertEqual(resp.status_code, 200, resp.text)
+        data = resp.json()
+        self.assertEqual(data["status"], "completed", data)
+        self.assertEqual(data["llm_provider"], "openai")
+        self.assertIsNotNone(data["query_execution_id"])
+        self.assertGreater(data["row_count"], 0)
+        self.assertTrue(bool(data["answer_summary"]))
+        with self.TestingSessionLocal() as db:
+            saved = db.get(NaturalLanguageQuery, uuid.UUID(data["nl_query_id"]))
+            self.assertIsNotNone(saved)
+            self.assertEqual(saved.status, "completed")
 
 
 if __name__ == "__main__":

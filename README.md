@@ -274,6 +274,15 @@ SET datapilot.managed_schema_ingestion_role = 'custom_ingestion_login';
 
 - `POST /api/nl-sql/ask` — Translates a natural-language question into a parameterized PostgreSQL `SELECT` query using `OpenAIProvider` (Structured Outputs via `OPENAI_API_KEY`/`OPENAI_MODEL`), Phase 6 context retrieval, deterministic relative date resolution, `pglast` AST + discovered-schema validation, Phase 5 restricted read-only execution (`$N` → `%s` parameter binding), bounded SQL error correction retries (`NL_SQL_MAX_CORRECTION_ATTEMPTS`), grounded result explanation, and `NaturalLanguageQuery` persistence (`200`, `400`, `404`, `422`, `503`). See [docs/PHASE7_NL_SQL_DESIGN.md](docs/PHASE7_NL_SQL_DESIGN.md).
 
+#### OpenAI Configuration & Live Integration Tests
+- Create an OpenAI API key in the OpenAI Platform dashboard (API billing is separate from a ChatGPT subscription) and set `OPENAI_API_KEY` in your untracked `.env` file (default model: `OPENAI_MODEL=gpt-4o-mini`, `OPENAI_TIMEOUT_SECONDS=30`, `OPENAI_MAX_RETRIES=2`, `OPENAI_MAX_OUTPUT_TOKENS=4000`).
+- Normal automated test runs use mocked `OpenAIProvider` responses and never incur API charges.
+- To run the opt-in live provider smoke test (all three structured outputs) and end-to-end PostgreSQL NL-to-SQL test (incurs API usage costs):
+  ```bash
+  RUN_LIVE_OPENAI_TESTS=1 PYTHONPATH=backend .venv/bin/python -m unittest tests.test_llm_provider.TestOpenAIProvider.test_optional_live_openai_smoke -v
+  RUN_LIVE_OPENAI_TESTS=1 TEST_DATABASE_URL="postgresql+psycopg://postgres:your_password@localhost:5432/datapilot_test" PYTHONPATH=backend .venv/bin/python -m unittest tests.test_phase7_benchmark.TestPhase7NovaLabBenchmark.test_optional_live_openai_end_to_end_novalab -v
+  ```
+
 ---
 
 ## Validation, Security & Error Handling
