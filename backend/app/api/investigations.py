@@ -35,6 +35,7 @@ from app.services.investigation import (
     InvestigationNotFoundError,
     InvestigationServiceError,
 )
+from app.services.investigation_executor import InvestigationConflictError
 from app.services.investigation_planner import PlanValidationError
 
 router = APIRouter(
@@ -145,6 +146,8 @@ def resume_investigation(
         )
     except InvestigationNotFoundError as exc:
         raise HTTPException(status_code=404, detail=exc.message)
+    except InvestigationConflictError as exc:
+        raise HTTPException(status_code=409, detail=exc.message)
 
 
 @router.post("", response_model=InvestigationResponse, status_code=201)

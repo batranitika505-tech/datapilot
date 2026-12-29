@@ -303,6 +303,7 @@ class TestPhase12OrchestrationAndRecovery(unittest.TestCase, DatasetAPITestBase)
         self.assertEqual(ev_step["status"], "blocked")
 
         # 3. Upload a new document version (source drift) and resume incomplete investigation
+        # WITHOUT manually resetting blocked steps; verify completed doc_retrieve is reused!
         with self.TestingSessionLocal() as db:
             from starlette.datastructures import UploadFile as StarletteUploadFile
             upload_and_ingest_document(
@@ -314,34 +315,87 @@ class TestPhase12OrchestrationAndRecovery(unittest.TestCase, DatasetAPITestBase)
                 embedding_provider=_NovaLabP12Embedder(),
                 storage_dir=self.doc_dir,
             )
-            # Reset blocked steps to pending so resume can re-run sql_exec cleanly
-            inv_id = uuid.UUID(fail_body["investigation_id"])
-            for st in db.execute(select(InvestigationStep).where(InvestigationStep.investigation_id == inv_id)).scalars().all():
-                if st.status == "blocked":
-                    st.status = "pending"
-            db.commit()
 
+        reuse_embedder = _NovaLabP12Embedder()
+        fastapi_app.dependency_overrides[get_orchestration_embedding_provider] = lambda: reuse_embedder
         fastapi_app.dependency_overrides[get_orchestration_llm_provider] = lambda: _StubOrchestrationLLM(sql=sql_ok)
         res_resume = self.client.post(f"/api/investigations/{fail_body['investigation_id']}/resume")
         self.assertEqual(res_resume.status_code, 200, res_resume.text)
         resumed = res_resume.json()
         self.assertEqual(resumed["status"], "completed")
         self.assertTrue(any("document versions changed" in w for w in resumed["source_drift_warnings"]))
+        # doc_retrieve was already completed in run 1 -> reused without re-calling embedder!
+        self.assertEqual(reuse_embedder.calls, 0)
 
-        # 4. Concurrent resume requests on completed investigation are serialized & idempotent
-        r_concur: list[int] = []
+        # 4. Genuine concurrent resume on an INCOMPLETE investigation using two separate PostgreSQL sessions
+        llm_fail_once = _StubOrchestrationLLM(sql=sql_ok, fail_sql_times=1, fail_category="billing_quota_exceeded")
+        fastapi_app.dependency_overrides[get_orchestration_llm_provider] = lambda: llm_fail_once
+        fastapi_app.dependency_overrides[get_orchestration_embedding_provider] = lambda: _NovaLabP12Embedder()
+        inc_resp = self.client.post(
+            "/api/investigations/orchestrate",
+            json={
+                "question": "Why did the average score decrease in September, and do the notes mention a procedure change?",
+                "connection_id": str(self.conn_id),
+                "document_ids": [str(self.doc_id)],
+            },
+        )
+        self.assertEqual(inc_resp.status_code, 200)
+        inc_id = uuid.UUID(inc_resp.json()["investigation_id"])
+        self.assertEqual(inc_resp.json()["status"], "failed")
+        inc_doc_step = [s for s in inc_resp.json()["steps"] if s["step_key"] == "doc_retrieve"][0]
+        self.assertEqual(inc_doc_step["status"], "completed", f"steps={inc_resp.json()['steps']}")
 
-        def _resume_call():
-            r = self.client.post(f"/api/investigations/{fail_body['investigation_id']}/resume")
-            r_concur.append(r.status_code)
+        from app.services.investigation_executor import InvestigationConflictError, resume_investigation
+        concur_llm = _StubOrchestrationLLM(sql=sql_ok)
+        concur_emb = _NovaLabP12Embedder()
+        barrier = threading.Barrier(2, timeout=10)
+        concur_statuses: list[str] = []
+        concur_conflicts: list[str] = []
+        concur_errors: list[Exception] = []
+        concur_lock = threading.Lock()
 
-        t1 = threading.Thread(target=_resume_call)
-        t2 = threading.Thread(target=_resume_call)
+        def _concurrent_resume_worker():
+            db_sess = self.TestingSessionLocal()
+            try:
+                barrier.wait()
+                out = resume_investigation(
+                    db_sess,
+                    inc_id,
+                    llm_provider=concur_llm,
+                    embedding_provider=concur_emb,
+                )
+                with concur_lock:
+                    concur_statuses.append(out.status)
+            except InvestigationConflictError as exc:
+                with concur_lock:
+                    concur_conflicts.append(exc.category)
+            except Exception as exc:
+                with concur_lock:
+                    concur_errors.append(exc)
+            finally:
+                db_sess.close()
+
+        t1 = threading.Thread(target=_concurrent_resume_worker)
+        t2 = threading.Thread(target=_concurrent_resume_worker)
         t1.start()
         t2.start()
-        t1.join(timeout=10)
-        t2.join(timeout=10)
-        self.assertEqual(r_concur, [200, 200])
+        t1.join(timeout=15)
+        t2.join(timeout=15)
+        self.assertEqual(concur_errors, [])
+        self.assertIn("completed", concur_statuses)
+        self.assertEqual(len(concur_statuses) + len(concur_conflicts), 2)
+        # SELECT FOR UPDATE + atomic status='running' ensured sql_exec ran ONLY ONCE
+        self.assertEqual(concur_llm.sql_calls, 1)
+        self.assertEqual(concur_emb.calls, 0)
+
+        # 5. Real PostgreSQL database schema drift detection
+        with self.engine.begin() as conn:
+            conn.execute(text(f"ALTER TABLE {self.schema}.scores ADD COLUMN audit_note TEXT"))
+        with self.TestingSessionLocal() as db:
+            refresh_connection_schema(db, self.conn_id)
+        drift_resp = self.client.post(f"/api/investigations/{inc_id}/resume")
+        self.assertEqual(drift_resp.status_code, 200)
+        self.assertTrue(any("schema fingerprint changed" in w for w in drift_resp.json()["source_drift_warnings"]))
 
 
 if __name__ == "__main__":

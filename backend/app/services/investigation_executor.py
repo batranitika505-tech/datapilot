@@ -38,7 +38,11 @@ from app.services.embedding_service import EmbeddingProvider, EmbeddingProviderE
 from app.services.evidence_comparison import compare_sql_and_document_evidence
 from app.services.investigation import InvestigationNotFoundError
 from app.services.investigation_planner import build_investigation_plan
-from app.services.nl_sql import ask_natural_language_question
+from app.services.nl_sql import (
+    NLSQLConfigurationError,
+    NLSQLValidationError,
+    ask_natural_language_question,
+)
 from app.services.question_router import route_investigation_question
 from app.services.rag_service import ask_documents
 
@@ -65,6 +69,15 @@ class StepExecutionError(Exception):
         self.category = category
         self.message = message
         self.retryable = retryable
+
+
+class InvestigationConflictError(Exception):
+    """Raised when concurrent execution already owns an in-progress investigation."""
+
+    def __init__(self, category: str, message: str):
+        super().__init__(message)
+        self.category = category
+        self.message = message
 
 
 def _current_schema_fingerprint(db: Session, connection_id: uuid.UUID | None) -> str | None:
@@ -146,16 +159,19 @@ def _execute_single_step(
     if stype == StepType.SQL_INVESTIGATION.value:
         if conn_id is None:
             raise StepExecutionError("missing_database_source", "No connection_id configured.")
-        nl_res = ask_natural_language_question(
-            db,
-            request=NLSQLAskRequest(
-                connection_id=conn_id,
-                investigation_id=inv.id,
-                question=question,
-                max_rows=max_rows,
-            ),
-            provider=llm_provider,
-        )
+        try:
+            nl_res = ask_natural_language_question(
+                db,
+                request=NLSQLAskRequest(
+                    connection_id=conn_id,
+                    investigation_id=inv.id,
+                    question=question,
+                    max_rows=max_rows,
+                ),
+                provider=llm_provider,
+            )
+        except (NLSQLConfigurationError, NLSQLValidationError) as exc:
+            raise StepExecutionError(exc.category, exc.message, retryable=False) from exc
         if nl_res.status == "failed":
             cat = nl_res.error_category or "sql_error"
             raise StepExecutionError(
@@ -601,6 +617,12 @@ def resume_investigation(
     if inv.document_versions_json is not None and cur_doc_vers != inv.document_versions_json:
         drift_warnings.append("Available document versions changed since the original investigation run.")
 
+    if inv.status == "running":
+        raise InvestigationConflictError(
+            "already_running",
+            "Investigation is already running in another request.",
+        )
+
     if inv.status == "completed":
         steps = list(
             db.execute(
@@ -625,6 +647,10 @@ def resume_investigation(
             source_drift_warnings=drift_warnings,
             steps=[_to_step_response(s) for s in steps],
         )
+
+    # Atomically claim execution ownership before releasing the FOR UPDATE lock
+    inv.status = "running"
+    db.commit()
 
     return _run_steps_with_checkpoints(
         db,
