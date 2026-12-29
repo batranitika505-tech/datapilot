@@ -30,6 +30,12 @@ from app.schemas.investigation import (
     InvestigationListResponse,
     InvestigationResponse,
 )
+from app.schemas.visualization import (
+    VisualizationAxis,
+    VisualizationMethodology,
+    VisualizationResponse,
+    VisualizationSeries,
+)
 from app.schemas.query import (
     QueryColumnMetadata,
     QueryExecuteRequest,
@@ -113,6 +119,10 @@ __all__ = [
     "InvestigationResponse",
     "InvestigationDetailResponse",
     "InvestigationListResponse",
+    "VisualizationAxis",
+    "VisualizationMethodology",
+    "VisualizationResponse",
+    "VisualizationSeries",
     "AmbiguityWarning",
     "ColumnContextItem",
     "ContextRetrieveRequest",
