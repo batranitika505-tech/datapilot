@@ -97,6 +97,7 @@ class RestrictedQueryEnginePool:
         self._managed_init_lock = threading.Lock()
         self._external_init_locks: dict[uuid.UUID, threading.Lock] = {}
         self._external_generations: dict[uuid.UUID, int] = {}
+        self._external_epoch: int = 0
         self._managed_engine: tuple[str, Engine] | None = None
         self._external_engines: dict[uuid.UUID, tuple[str, Engine]] = {}
 
@@ -195,6 +196,7 @@ class RestrictedQueryEnginePool:
                     cached_sig, cached_eng = cached
                     if cached_sig == sig:
                         return cached_eng
+                start_epoch = self._external_epoch
                 start_gen = self._external_generations.get(conn.id, 0)
 
             try:
@@ -217,9 +219,14 @@ class RestrictedQueryEnginePool:
             old_eng: Engine | None = None
             stale = False
             with self._lock:
+                current_epoch = self._external_epoch
                 current_gen = self._external_generations.get(conn.id, 0)
                 existing = self._external_engines.get(conn.id)
-                if current_gen != start_gen or (existing is not None and existing[0] != sig):
+                if (
+                    current_epoch != start_epoch
+                    or current_gen != start_gen
+                    or (existing is not None and existing[0] != sig)
+                ):
                     stale = True
                 else:
                     if existing is not None:
@@ -250,11 +257,9 @@ class RestrictedQueryEnginePool:
             managed = self._managed_engine
             self._managed_engine = None
             externals = list(self._external_engines.values())
-            for conn_id in set(self._external_engines.keys()) | set(self._external_generations.keys()):
-                self._external_generations[conn_id] = (
-                    self._external_generations.get(conn_id, 0) + 1
-                )
+            self._external_epoch += 1
             self._external_engines.clear()
+            self._external_generations.clear()
             self._external_init_locks.clear()
         if managed is not None:
             managed[1].dispose()

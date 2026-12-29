@@ -794,6 +794,80 @@ class TestQueriesAPIAndPostgreSQLSecurity(unittest.TestCase, DatasetAPITestBase)
         # 10. Subsequent lookup returns eng_new
         self.assertIs(query_engine_pool.get_external_engine(conn_new), eng_new)
 
+    def test_dispose_all_during_external_engine_initialization_does_not_publish_stale_engine(self):
+        from app.services.crypto import encrypt_secret
+        from app.services.query_execution import QueryConfigurationError
+
+        query_engine_pool.dispose_all()
+        # Use a previously uncached connection ID absent from _external_engines and _external_generations
+        conn_id = uuid.uuid4()
+        conn = DatabaseConnection(
+            id=conn_id,
+            name="dispose-race-conn",
+            db_type="postgresql",
+            host=self.test_url.host or "localhost",
+            port=self.test_url.port or 5432,
+            database_name=self.test_url.database,
+            username=self.test_url.username or "postgres",
+            encrypted_password=encrypt_secret(self.test_url.password or ""),
+            execution_username=self.reader_role,
+            encrypted_execution_password=encrypt_secret(self.reader_pw),
+        )
+
+        entered = threading.Event()
+        release = threading.Event()
+        built: list[object] = []
+        orig_build = query_engine_pool._build_engine
+
+        def paused_build(url):
+            eng = orig_build(url)
+            built.append(eng)
+            entered.set()
+            self.assertTrue(release.wait(timeout=5))
+            return eng
+
+        t1_res: list[object] = []
+        t1_err: list[Exception] = []
+
+        def run_t1():
+            try:
+                t1_res.append(query_engine_pool.get_external_engine(conn))
+            except Exception as exc:
+                t1_err.append(exc)
+
+        with patch.object(query_engine_pool, "_build_engine", side_effect=paused_build):
+            t1 = threading.Thread(target=run_t1)
+            t1.start()
+            # 1-2. Wait until Thread A is inside _build_engine for the uncached connection
+            self.assertTrue(entered.wait(timeout=5))
+
+            # 3. Call dispose_all() from Thread B while Thread A is mid-build
+            disposed_done = threading.Event()
+            t2 = threading.Thread(target=lambda: (query_engine_pool.dispose_all(), disposed_done.set()))
+            t2.start()
+            self.assertTrue(disposed_done.wait(timeout=5))
+            t2.join(timeout=5)
+
+            stale_eng = built[0]
+            with patch.object(stale_eng, "dispose", wraps=stale_eng.dispose) as dispose_spy:
+                # 4. Release Thread A
+                release.set()
+                t1.join(timeout=5)
+
+        # 5-7. Thread A cannot publish or return the pre-disposal engine; stale engine is disposed
+        self.assertEqual(t1_res, [])
+        self.assertEqual(len(t1_err), 1)
+        self.assertIsInstance(t1_err[0], QueryConfigurationError)
+        self.assertEqual(t1_err[0].category, "stale_execution_credentials")
+        dispose_spy.assert_called_once()
+        self.assertNotIn(conn_id, query_engine_pool._external_engines)
+
+        # 8-9. Subsequent initialization succeeds and caches the newly built engine
+        fresh_eng = query_engine_pool.get_external_engine(conn)
+        self.assertIsNot(fresh_eng, stale_eng)
+        self.assertIs(query_engine_pool._external_engines[conn_id][1], fresh_eng)
+        self.assertIs(query_engine_pool.get_external_engine(conn), fresh_eng)
+
 
 if __name__ == "__main__":
     unittest.main()
