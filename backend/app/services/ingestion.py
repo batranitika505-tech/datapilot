@@ -330,8 +330,35 @@ def execute_dataset_import(
     }
 
     try:
-        # Ensure managed schema exists within transaction
-        db.execute(text(f"CREATE SCHEMA IF NOT EXISTS {MANAGED_DATA_SCHEMA}"))
+        # Check whether managed schema exists and resolve its owner before DDL
+        schema_row = db.execute(
+            text(
+                """
+                SELECT r.rolname AS schema_owner, current_user AS cur_user
+                FROM pg_namespace n
+                JOIN pg_roles r ON r.oid = n.nspowner
+                WHERE n.nspname = :schema_name
+                """
+            ),
+            {"schema_name": MANAGED_DATA_SCHEMA},
+        ).mappings().first()
+
+        if schema_row is None:
+            db.execute(text(f"CREATE SCHEMA IF NOT EXISTS {MANAGED_DATA_SCHEMA}"))
+            schema_row = db.execute(
+                text(
+                    """
+                    SELECT r.rolname AS schema_owner, current_user AS cur_user
+                    FROM pg_namespace n
+                    JOIN pg_roles r ON r.oid = n.nspowner
+                    WHERE n.nspname = :schema_name
+                    """
+                ),
+                {"schema_name": MANAGED_DATA_SCHEMA},
+            ).mappings().one()
+
+        schema_owner = str(schema_row["schema_owner"])
+        cur_user = str(schema_row["cur_user"])
 
         # Build safe parameterized/quoted CREATE TABLE DDL via psycopg.sql
         sa_conn = db.connection()
@@ -358,7 +385,12 @@ def execute_dataset_import(
         )
 
         is_text_col = [spec["selected_type"] == "TEXT" for spec in resolved_specs]
+        switched_role = False
         with raw_conn.cursor() as cur:
+            if schema_owner and schema_owner != cur_user:
+                cur.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(schema_owner)))
+                switched_role = True
+
             cur.execute(create_stmt)
 
             with cur.copy(copy_stmt) as copy:
@@ -384,6 +416,9 @@ def execute_dataset_import(
             )
             cur.execute(count_stmt)
             imported_row_count = int(cur.fetchone()[0])
+
+            if switched_role:
+                cur.execute("RESET ROLE")
 
         if imported_row_count != inferred.total_rows:
             raise IngestionValidationError(
