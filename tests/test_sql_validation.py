@@ -74,17 +74,29 @@ class TestSQLValidation(unittest.TestCase):
         blocked = [
             "SELECT pg_sleep(5)",
             "SELECT pg_catalog.pg_sleep(5)",
+            "SELECT public.pg_sleep(5)",
             "SELECT pg_read_file('/etc/passwd')",
+            "SELECT pg_catalog.pg_read_file('/etc/passwd')",
             "SELECT pg_ls_dir('.')",
             "SELECT lo_import('/etc/passwd')",
             "SELECT pg_advisory_lock(1)",
             "SELECT set_config('statement_timeout', '0', false)",
             "SELECT nextval('my_seq')",
+            "SELECT query_to_xml('SELECT 1', false, true, '')",
         ]
         for query in blocked:
             with self.assertRaises(SQLValidationError) as ctx:
                 validate_read_only_sql(query)
             self.assertEqual(ctx.exception.category, "blocked_function")
+
+    def test_safe_analytical_functions_allowed(self):
+        safe_queries = [
+            "SELECT COUNT(*), SUM(amount), AVG(amount), MIN(amount), MAX(amount) FROM datapilot_data.orders_q",
+            "SELECT DATE_TRUNC('day', created_at), LOWER(COALESCE(status, 'unknown')) FROM datapilot_data.orders_q",
+        ]
+        for query in safe_queries:
+            res = validate_read_only_sql(query)
+            self.assertEqual(res.statement_type, "SELECT")
 
     def test_sql_max_length_enforced(self):
         with self.assertRaises(SQLValidationError) as ctx:
