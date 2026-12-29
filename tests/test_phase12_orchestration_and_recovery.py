@@ -1,0 +1,348 @@
+from io import BytesIO
+import json
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+import uuid
+
+from sqlalchemy import select, text
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+BACKEND_DIR = ROOT_DIR / "backend"
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+from app.api.investigations import (
+    get_orchestration_embedding_provider,
+    get_orchestration_llm_provider,
+)
+from app.llm import (
+    CombinedSynthesisOutput,
+    LLMProvider,
+    LLMProviderError,
+    LLMResult,
+    LLMUsage,
+    QuestionInterpretationOutput,
+    RAGAnswerOutput,
+    ResultExplanationOutput,
+    SQLGenerationOutput,
+)
+from app.main import app as fastapi_app
+from app.models.investigation import Investigation
+from app.models.investigation_step import InvestigationStep
+from app.services import document_storage
+from app.services.crypto import encrypt_secret
+from app.services.document_ingestion import upload_and_ingest_document
+from app.services.embedding_service import (
+    EmbeddingBatchResult,
+    EmbeddingProvider,
+    EmbeddingProviderError,
+)
+from app.services.investigation_executor import MAX_STEP_ATTEMPTS
+from app.services.schema_metadata import refresh_connection_schema
+
+try:
+    from tests.fixtures import DatasetAPITestBase
+except ImportError:
+    from fixtures import DatasetAPITestBase
+
+
+class _NovaLabP12Embedder(EmbeddingProvider):
+    provider_name = "novalab-p12"
+    model_name = "text-embedding-3-small"
+    dimensions = 1536
+
+    def __init__(self, *, fail_times: int = 0, fail_category: str = "timeout"):
+        self._fail_times = fail_times
+        self._fail_category = fail_category
+        self.calls = 0
+
+    def embed_texts(self, texts: list[str]) -> EmbeddingBatchResult:
+        self.calls += 1
+        if self.calls <= self._fail_times:
+            raise EmbeddingProviderError(self._fail_category, f"Simulated {self._fail_category}")
+        vecs: list[list[float]] = []
+        for t in texts:
+            v = [0.0] * self.dimensions
+            tl = t.lower()
+            v[0] = 1.0 if ("september" in tl or "decline" in tl or "score" in tl) else 0.1
+            v[1] = 1.0 if ("alpha" in tl or "procedure" in tl) else 0.1
+            vecs.append(v)
+        return EmbeddingBatchResult(vectors=vecs, model=self.model_name, dimensions=self.dimensions, total_tokens=10)
+
+
+class _StubOrchestrationLLM(LLMProvider):
+    provider_name = "stub-p12"
+
+    def __init__(
+        self,
+        *,
+        sql: str,
+        fail_sql_times: int = 0,
+        fail_category: str = "timeout",
+    ):
+        self._sql = sql
+        self._fail_sql_times = fail_sql_times
+        self._fail_category = fail_category
+        self.sql_calls = 0
+
+    def _usage(self):
+        return LLMUsage(provider="stub-p12", model="gpt-4o-mini", input_tokens=15, output_tokens=10, total_tokens=25, latency_ms=2)
+
+    def interpret_question(self, *, question: str, context_summary: str | None = None):
+        return LLMResult(
+            parsed=QuestionInterpretationOutput(intent="analytical_query", is_answerable=True),
+            usage=self._usage(),
+        )
+
+    def generate_sql(self, **kwargs):
+        self.sql_calls += 1
+        if self.sql_calls <= self._fail_sql_times:
+            raise LLMProviderError(self._fail_category, f"Simulated {self._fail_category}")
+        return LLMResult(
+            parsed=SQLGenerationOutput(status="generated", sql=self._sql, parameters=[]),
+            usage=self._usage(),
+        )
+
+    def explain_results(self, **kwargs):
+        return LLMResult(
+            parsed=ResultExplanationOutput(explanation="Alpha declined in September."),
+            usage=self._usage(),
+        )
+
+    def answer_from_documents(self, *, question: str, passages_json: str):
+        passages = json.loads(passages_json)
+        return LLMResult(
+            parsed=RAGAnswerOutput(
+                answer="Procedure changed in September.",
+                insufficient_evidence=False,
+                cited_chunk_ids=[passages[0]["chunk_id"]] if passages else [],
+            ),
+            usage=self._usage(),
+        )
+
+    def synthesize_combined_investigation(self, *, question: str, evidence_json: str):
+        payload = json.loads(evidence_json)
+        docs = payload.get("document_evidence", [])
+        sql_id = payload["sql_evidence"].get("query_execution_id")
+        return LLMResult(
+            parsed=CombinedSynthesisOutput(
+                summary="Alpha scores declined in September; notes describe a September procedure change without causal proof.",
+                agreements=["September overlap."],
+                possible_explanations=["Procedure change may relate to score decline."],
+                causation_established=False,
+                cited_query_execution_ids=[sql_id] if sql_id else [],
+                cited_chunk_ids=[d["chunk_id"] for d in docs[:1]],
+            ),
+            usage=self._usage(),
+        )
+
+
+class TestPhase12OrchestrationAndRecovery(unittest.TestCase, DatasetAPITestBase):
+    @classmethod
+    def setUpClass(cls):
+        from cryptography.fernet import Fernet
+        import os
+        from app.config import settings
+        if not settings.DATAPILOT_ENCRYPTION_KEY:
+            key = Fernet.generate_key().decode("ascii")
+            os.environ["DATAPILOT_ENCRYPTION_KEY"] = key
+            settings.DATAPILOT_ENCRYPTION_KEY = key
+        cls.init_test_database()
+        cls.schema = f"novalab_p12_{uuid.uuid4().hex[:8]}"
+        cls.conn_id = uuid.uuid4()
+        with cls.engine.begin() as conn:
+            conn.execute(text(f"CREATE SCHEMA {cls.schema}"))
+            conn.execute(
+                text(
+                    f"""
+                    CREATE TABLE {cls.schema}.scores (
+                        id SERIAL PRIMARY KEY,
+                        month TEXT NOT NULL,
+                        group_name TEXT NOT NULL,
+                        avg_score NUMERIC(5,2) NOT NULL
+                    )
+                    """
+                )
+            )
+            conn.execute(
+                text(
+                    f"""
+                    INSERT INTO {cls.schema}.scores (month, group_name, avg_score)
+                    VALUES ('2025-08', 'Alpha', 91.00), ('2025-09', 'Alpha', 72.50)
+                    """
+                )
+            )
+        with cls.TestingSessionLocal() as db:
+            from app.models.connection import DatabaseConnection
+            u = cls.engine.url
+            db.add(
+                DatabaseConnection(
+                    id=cls.conn_id,
+                    name=f"NovaLab P12 {cls.schema}",
+                    host=u.host or "localhost",
+                    port=u.port or 5432,
+                    database_name=u.database or "datapilot_test",
+                    username=u.username or "postgres",
+                    encrypted_password=encrypt_secret(u.password or ""),
+                    execution_username=u.username or "postgres",
+                    encrypted_execution_password=encrypt_secret(u.password or ""),
+                )
+            )
+            db.commit()
+            refresh_connection_schema(db, cls.conn_id)
+
+    @classmethod
+    def tearDownClass(cls):
+        with cls.engine.begin() as conn:
+            conn.execute(text(f"DROP SCHEMA IF EXISTS {cls.schema} CASCADE"))
+        with cls.TestingSessionLocal() as db:
+            db.execute(text("DELETE FROM investigation_step_attempts"))
+            db.execute(text("DELETE FROM investigation_steps"))
+            db.execute(text("DELETE FROM investigations"))
+            db.execute(text("DELETE FROM database_connections WHERE id = :cid"), {"cid": cls.conn_id})
+            db.commit()
+        cls.teardown_test_database()
+
+    def setUp(self):
+        self.tmp_dir = tempfile.TemporaryDirectory()
+        self.doc_dir = Path(self.tmp_dir.name)
+        self.p1 = patch.object(document_storage, "DOCUMENT_UPLOAD_DIR", self.doc_dir)
+        self.p2 = patch("app.services.document_ingestion.DOCUMENT_UPLOAD_DIR", self.doc_dir)
+        self.p1.start()
+        self.p2.start()
+        with self.TestingSessionLocal() as db:
+            db.execute(text("DELETE FROM investigation_step_attempts"))
+            db.execute(text("DELETE FROM investigation_steps"))
+            db.execute(text("DELETE FROM investigations"))
+            db.execute(text("DELETE FROM document_chunks"))
+            db.execute(text("DELETE FROM documents"))
+            db.commit()
+            from starlette.datastructures import UploadFile as StarletteUploadFile
+            doc = upload_and_ingest_document(
+                db,
+                upload_file=StarletteUploadFile(
+                    filename="p12_notes.txt",
+                    file=BytesIO(b"In September 2025, Alpha underwent a procedure change."),
+                ),
+                embedding_provider=_NovaLabP12Embedder(),
+                storage_dir=self.doc_dir,
+            )
+            self.doc_id = doc.id
+
+    def tearDown(self):
+        fastapi_app.dependency_overrides.pop(get_orchestration_llm_provider, None)
+        fastapi_app.dependency_overrides.pop(get_orchestration_embedding_provider, None)
+        self.p1.stop()
+        self.p2.stop()
+        self.tmp_dir.cleanup()
+
+    def test_end_to_end_orchestration_retries_checkpoints_resume_and_concurrency(self):
+        sql_ok = f"SELECT month, group_name, avg_score FROM {self.schema}.scores ORDER BY month"
+
+        # 1. End-to-end combined multi-step orchestration succeeds + retry on transient doc timeout
+        llm_stub = _StubOrchestrationLLM(sql=sql_ok)
+        emb_flaky_once = _NovaLabP12Embedder(fail_times=1, fail_category="timeout")
+        fastapi_app.dependency_overrides[get_orchestration_llm_provider] = lambda: llm_stub
+        fastapi_app.dependency_overrides[get_orchestration_embedding_provider] = lambda: emb_flaky_once
+
+        res = self.client.post(
+            "/api/investigations/orchestrate",
+            json={
+                "question": "Why did the average score decrease in September, and do the notes mention a procedure change?",
+                "connection_id": str(self.conn_id),
+                "document_ids": [str(self.doc_id)],
+            },
+        )
+        self.assertEqual(res.status_code, 200, res.text)
+        body = res.json()
+        self.assertEqual(body["status"], "completed")
+        self.assertEqual(body["route"], "combined_sql_documents")
+        self.assertIsNotNone(body["query_execution_id"])
+        self.assertEqual(len(body["cited_chunk_ids"]), 1)
+        self.assertEqual(len(body["steps"]), 6)
+
+        # Verify doc_retrieve retried once and succeeded on attempt 2
+        doc_step = [s for s in body["steps"] if s["step_key"] == "doc_retrieve"][0]
+        self.assertEqual(doc_step["attempt_count"], 2)
+        self.assertEqual(len(doc_step["attempts"]), 2)
+
+        # Inspect plan endpoint
+        plan_resp = self.client.get(f"/api/investigations/{body['investigation_id']}/plan")
+        self.assertEqual(plan_resp.status_code, 200)
+        self.assertEqual(len(plan_resp.json()["steps"]), 6)
+
+        # Phase 8 investigation detail remains compatible
+        p8_resp = self.client.get(f"/api/investigations/{body['investigation_id']}")
+        self.assertEqual(p8_resp.status_code, 200)
+
+        # 2. Required SQL step non-retryable billing error fails & blocks downstream, then resumes safely
+        llm_billing = _StubOrchestrationLLM(sql=sql_ok, fail_sql_times=5, fail_category="billing_quota_exceeded")
+        fastapi_app.dependency_overrides[get_orchestration_llm_provider] = lambda: llm_billing
+        fastapi_app.dependency_overrides[get_orchestration_embedding_provider] = lambda: _NovaLabP12Embedder()
+
+        res_fail = self.client.post(
+            "/api/investigations/orchestrate",
+            json={
+                "question": "Why did the average score decrease in September, and do the notes mention a procedure change?",
+                "connection_id": str(self.conn_id),
+            },
+        )
+        self.assertEqual(res_fail.status_code, 200)
+        fail_body = res_fail.json()
+        self.assertEqual(fail_body["status"], "failed")
+        # Non-retryable error is NOT retried (attempt_count == 1)
+        sql_step = [s for s in fail_body["steps"] if s["step_key"] == "sql_exec"][0]
+        self.assertEqual(sql_step["attempt_count"], 1)
+        self.assertEqual(sql_step["status"], "failed")
+        # Downstream ev_validate & report blocked
+        ev_step = [s for s in fail_body["steps"] if s["step_key"] == "ev_validate"][0]
+        self.assertEqual(ev_step["status"], "blocked")
+
+        # 3. Upload a new document version (source drift) and resume incomplete investigation
+        with self.TestingSessionLocal() as db:
+            from starlette.datastructures import UploadFile as StarletteUploadFile
+            upload_and_ingest_document(
+                db,
+                upload_file=StarletteUploadFile(
+                    filename="p12_notes.txt",
+                    file=BytesIO(b"Updated v2 notes for September."),
+                ),
+                embedding_provider=_NovaLabP12Embedder(),
+                storage_dir=self.doc_dir,
+            )
+            # Reset blocked steps to pending so resume can re-run sql_exec cleanly
+            inv_id = uuid.UUID(fail_body["investigation_id"])
+            for st in db.execute(select(InvestigationStep).where(InvestigationStep.investigation_id == inv_id)).scalars().all():
+                if st.status == "blocked":
+                    st.status = "pending"
+            db.commit()
+
+        fastapi_app.dependency_overrides[get_orchestration_llm_provider] = lambda: _StubOrchestrationLLM(sql=sql_ok)
+        res_resume = self.client.post(f"/api/investigations/{fail_body['investigation_id']}/resume")
+        self.assertEqual(res_resume.status_code, 200, res_resume.text)
+        resumed = res_resume.json()
+        self.assertEqual(resumed["status"], "completed")
+        self.assertTrue(any("document versions changed" in w for w in resumed["source_drift_warnings"]))
+
+        # 4. Concurrent resume requests on completed investigation are serialized & idempotent
+        r_concur: list[int] = []
+
+        def _resume_call():
+            r = self.client.post(f"/api/investigations/{fail_body['investigation_id']}/resume")
+            r_concur.append(r.status_code)
+
+        t1 = threading.Thread(target=_resume_call)
+        t2 = threading.Thread(target=_resume_call)
+        t1.start()
+        t2.start()
+        t1.join(timeout=10)
+        t2.join(timeout=10)
+        self.assertEqual(r_concur, [200, 200])
+
+
+if __name__ == "__main__":
+    unittest.main()

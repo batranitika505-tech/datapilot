@@ -257,6 +257,23 @@ class TestPhase4MigrationDowngradeSafety(unittest.TestCase):
         self._run_alembic("upgrade", "head")
         self._run_alembic("check")
 
+    def test_phase12_orchestration_migration_upgrade_downgrade(self):
+        self._run_alembic("upgrade", "head")
+        insp = inspect(self.scratch_engine)
+        self.assertIn("investigation_steps", insp.get_table_names())
+        self.assertIn("investigation_step_attempts", insp.get_table_names())
+        inv_cols = {c["name"] for c in insp.get_columns("investigations")}
+        self.assertTrue({"route", "schema_fingerprint", "plan_json"}.issubset(inv_cols))
+
+        # Downgrade Phase 12 -> 41c1dca2815f (preserves Phase 11 combined_investigations)
+        self._run_alembic("downgrade", "41c1dca2815f")
+        insp_down = inspect(self.scratch_engine)
+        self.assertNotIn("investigation_steps", insp_down.get_table_names())
+        self.assertIn("combined_investigations", insp_down.get_table_names())
+
+        self._run_alembic("upgrade", "head")
+        self._run_alembic("check")
+
 
 if __name__ == "__main__":
     unittest.main()
