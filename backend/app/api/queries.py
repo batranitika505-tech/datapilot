@@ -36,13 +36,14 @@ def execute_sql_query(
     db: Session = Depends(get_db),
 ):
     try:
-        return query_service.execute_query(
+        record = query_service.execute_query(
             db,
             sql_text=payload.sql,
             connection_id=payload.connection_id,
             parameters=payload.parameters,
             investigation_id=payload.investigation_id,
         )
+        return query_service.build_reopen_response(db, record)
     except ConnectionNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except SQLValidationError as exc:

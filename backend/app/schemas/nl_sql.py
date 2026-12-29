@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.schemas.context import AmbiguityWarning
 from app.schemas.query import QueryColumnMetadata, SQLParamScalar
+from app.schemas.visualization import VisualizationResponse
 
 
 class NLSQLAskRequest(BaseModel):
@@ -84,5 +85,6 @@ class NLSQLAskResponse(BaseModel):
     llm_provider: str | None = None
     llm_model: str | None = None
     token_usage: NLSQLTokenUsage | None = None
+    visualization: VisualizationResponse | None = None
     error_category: str | None = None
     error_message: str | None = None

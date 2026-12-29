@@ -106,6 +106,8 @@ from app.services.question_understanding import (
     interpret_user_question,
     resolve_relative_date_range,
 )
+from app.services.chart_selection import build_visualization
+from app.services.result_interpretation import interpret_query_result
 from app.services.schema_metadata import (
     AmbiguousTableError,
     MetadataPersistenceError,

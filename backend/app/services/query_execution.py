@@ -25,6 +25,7 @@ from app.models.investigation import Investigation
 from app.models.query_execution import QueryExecution
 from app.models.schema_metadata import DiscoveredTable
 from app.schemas.query import QueryExecutionResponse, RerunEligibility
+from app.services.chart_selection import build_visualization
 from app.services.connection import ConnectionNotFoundError, get_connection
 from app.services.connection_manager import build_external_url, classify_driver_error
 from app.services.crypto import CryptoError, decrypt_secret
@@ -888,6 +889,16 @@ def build_reopen_response(db: Session, record: QueryExecution) -> QueryExecution
             "the full database result. Rerun to execute again."
         )
     resp.rerun_eligibility = evaluate_rerun_eligibility(db, record)
+    if record.status == "completed":
+        resp.visualization = build_visualization(
+            record.columns or [],
+            record.rows or [],
+            query_execution_id=record.id,
+            title_hint=record.original_question,
+            result_truncated=bool(record.truncated),
+        )
+    else:
+        resp.visualization = None
     return resp
 
 

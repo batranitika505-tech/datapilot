@@ -4,6 +4,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.schemas.visualization import VisualizationResponse
+
 
 SQLParamScalar = int | float | bool | str | None
 
@@ -78,6 +80,7 @@ class QueryExecutionResponse(BaseModel):
     result_size_bytes: int | None = None
     result_snapshot_note: str | None = None
     rerun_eligibility: RerunEligibility | None = None
+    visualization: VisualizationResponse | None = None
 
 
 class QueryHistoryItem(BaseModel):

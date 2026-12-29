@@ -25,6 +25,7 @@ from app.schemas.nl_sql import (
     NLSQLTokenUsage,
 )
 from app.schemas.query import QueryColumnMetadata
+from app.services.chart_selection import build_visualization
 from app.services.connection import get_connection
 from app.services.context_retrieval import retrieve_context_for_question
 from app.services.generated_sql_validation import (
@@ -753,6 +754,14 @@ def ask_natural_language_question(
     exec_record.natural_language_query_id = record.id
     db.commit()
 
+    visualization = build_visualization(
+        exec_record.columns or [],
+        rows_for_response,
+        query_execution_id=exec_record.id,
+        title_hint=request.question,
+        result_truncated=truncated_flag,
+    )
+
     return NLSQLAskResponse(
         nl_query_id=record.id,
         connection_id=request.connection_id,
@@ -780,4 +789,5 @@ def ask_natural_language_question(
         llm_provider=usage.provider,
         llm_model=usage.model,
         token_usage=usage.to_schema(),
+        visualization=visualization,
     )
