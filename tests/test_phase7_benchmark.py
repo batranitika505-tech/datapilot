@@ -782,9 +782,9 @@ class TestPhase7NovaLabBenchmark(unittest.TestCase, DatasetAPITestBase):
     )
     def test_optional_live_openai_end_to_end_novalab(self):
         fastapi_app.dependency_overrides.pop(get_nl_sql_provider, None)
-        orig_key = settings.OPENAI_API_KEY
-        if not settings.OPENAI_API_KEY and os.getenv("OPENAI_API_KEY"):
-            settings.OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
+        prev_key = settings.OPENAI_API_KEY
+        real_key = (self.orig_openai_key or "").strip() or (os.getenv("OPENAI_API_KEY") or "").strip()
+        settings.OPENAI_API_KEY = real_key
         try:
             resp = self.client.post(
                 "/api/nl-sql/ask",
@@ -794,7 +794,7 @@ class TestPhase7NovaLabBenchmark(unittest.TestCase, DatasetAPITestBase):
                 },
             )
         finally:
-            settings.OPENAI_API_KEY = orig_key
+            settings.OPENAI_API_KEY = prev_key
 
         self.assertEqual(resp.status_code, 200, resp.text)
         data = resp.json()
