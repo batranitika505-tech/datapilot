@@ -162,6 +162,63 @@ class TestPhase4MigrationDowngradeSafety(unittest.TestCase):
         self.assertIn("natural_language_queries", inspect(self.scratch_engine).get_table_names())
         self._run_alembic("check")
 
+    def test_phase8_migration_upgrade_downgrade_and_preserves_phase7_rows(self):
+        # 1. Upgrade to Phase 7 head (b2a5a8399cea) and insert pre-existing rows
+        self._run_alembic("downgrade", "b2a5a8399cea")
+        conn_id = uuid.uuid4()
+        qe_id = uuid.uuid4()
+        nl_id = uuid.uuid4()
+        with self.scratch_engine.begin() as conn:
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO database_connections
+                    (id, name, db_type, host, port, database_name, username, encrypted_password, status)
+                    VALUES (:id, :name, 'postgresql', 'localhost', 5432, 'db', 'u', 'enc', 'untested')
+                    """
+                ),
+                {"id": conn_id, "name": f"mig-p8-{conn_id.hex[:8]}"},
+            )
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO query_executions
+                    (id, connection_id, target_type, sql_text, status, started_at, columns, rows, row_count, truncated, timed_out)
+                    VALUES (:id, :cid, 'external', 'SELECT 1', 'completed', now(), '[]', '[]', 0, false, false)
+                    """
+                ),
+                {"id": qe_id, "cid": conn_id},
+            )
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO natural_language_queries
+                    (id, connection_id, question, status, clarification_questions, retry_count, query_execution_id)
+                    VALUES (:id, :cid, 'Count rows', 'completed', '[]', 0, :qe_id)
+                    """
+                ),
+                {"id": nl_id, "cid": conn_id, "qe_id": qe_id},
+            )
+
+        # 2. Upgrade to Phase 8 head (19d5e7bdd298) -> verify existing rows preserved
+        self._run_alembic("upgrade", "head")
+        insp = inspect(self.scratch_engine)
+        self.assertIn("investigations", insp.get_table_names())
+        qe_cols = {c["name"] for c in insp.get_columns("query_executions")}
+        self.assertTrue({"investigation_id", "parent_execution_id", "schema_fingerprint", "dataset_provenance_json"}.issubset(qe_cols))
+        with self.scratch_engine.connect() as conn:
+            src = conn.execute(
+                text("SELECT query_source FROM query_executions WHERE id = :id"),
+                {"id": qe_id},
+            ).scalar_one()
+            self.assertEqual(src, "manual")
+
+        # 3. Downgrade back to b2a5a8399cea and re-upgrade to head cleanly
+        self._run_alembic("downgrade", "b2a5a8399cea")
+        self.assertNotIn("investigations", inspect(self.scratch_engine).get_table_names())
+        self._run_alembic("upgrade", "head")
+        self._run_alembic("check")
+
 
 if __name__ == "__main__":
     unittest.main()
