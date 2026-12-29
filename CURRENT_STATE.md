@@ -94,7 +94,7 @@ backend/app/
 - `POST /api/connections/{connection_id}/refresh` — Refresh schema metadata & compute diff/fingerprint (`200` / `404` / `502` / `503`)
 
 ### SQL Query Execution & History (Phase 5)
-- `POST /api/queries/execute` — Validate SQL via `pglast` AST, execute against managed `datapilot_data` (`QUERY_EXECUTION_DATABASE_URL`) or a connection's dedicated `execution_username`/`execution_password`, enforce read-only + `statement_timeout` + `QUERY_MAX_ROWS + 1` bounded fetch, persist `QueryExecution`, and return structured JSON results (`200` / `400` / `404` / `408` / `422` / `500` / `503`).
+- `POST /api/queries/execute` — Validate SQL via `pglast` AST, execute against managed `datapilot_data` (`QUERY_EXECUTION_DATABASE_URL`) or a connection's dedicated `execution_username`/`execution_password`, enforce read-only + `statement_timeout` + `QUERY_MAX_ROWS` and `QUERY_MAX_RESULT_BYTES` (UTF-8 JSON byte limit), persist bounded `QueryExecution`, and return structured JSON results (`200` / `400` / `403` / `404` / `422` / `500` / `503` / `504`).
 - `GET /api/queries/history` — List persisted query execution metadata ordered by `created_at` descending (`200`, optional `?connection_id=...&limit=...&offset=...`).
 - `GET /api/queries/{query_id}` — Retrieve full query execution metadata and stored bounded result snapshot (`200` / `404` / `422`).
 
@@ -107,7 +107,7 @@ backend/app/
   TEST_DATABASE_URL="postgresql+psycopg://postgres:<password>@localhost:5432/datapilot_test" \
   PYTHONPATH=backend .venv/bin/python -m unittest discover -s tests -v
   ```
-- **Latest Verified Result:** **115 tests passed in 11.586s** (Phases 1–4: 105 tests + `test_migrations.py` Phase 5 migration test; Phase 5: `test_sql_validation.py`: 5, `test_queries_api.py`: 4).
+- **Latest Verified Result:** **118 tests passed** (full suite re-run after Phase 5 security hardening: `test_sql_validation.py`: 6, `test_queries_api.py`: 6, `test_migrations.py`: 2, plus Phases 1–4).
 
 ---
 

@@ -97,3 +97,11 @@ This is an append-only log of key architectural and security decisions. Existing
 - **Alternatives Considered:** Regex-based SQL filtering (fragile and bypassable); reusing `DATABASE_URL` or Phase 3 inspection credentials (insufficient least-privilege isolation); `COUNT(*)` pre-queries (expensive on large tables).
 - **Consequences:** Requires `pglast==8.9`, configuring `QUERY_EXECUTION_DATABASE_URL` for managed queries, and supplying dedicated execution credentials on external connections before running queries against them.
 - **Status:** Accepted
+
+---
+
+## ADR-009: Phase 5 Security Hardening (Role Isolation, Function Privileges, Payload Bounds & Engine Locking)
+- **Date:** 2026-12-29
+- **Context:** Audit of Phase 5 identified four hardening gaps: (1) `provision_query_role.sql` lacked `NOBYPASSRLS`, `ALTER ROLE` on existing roles, and `PUBLIC` schema/function revocations; (2) `QUERY_MAX_ROWS` alone did not bound oversized `TEXT`/`JSON` payloads; (3) `RestrictedQueryEnginePool` could create competing engines under concurrent cold-start initialization; and (4) `tests/test_migrations.py` used a fixed scratch database name.
+- **Decision:** Enforce `NOBYPASSRLS` and `ALTER ROLE` idempotently, revoke `USAGE` on `public` and `EXECUTE` on functions via global `ALTER DEFAULT PRIVILEGES FOR ROLE <owner> REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC`, enforce `QUERY_MAX_RESULT_BYTES` (UTF-8 JSON bytes) incrementally during cursor fetching before history persistence, serialize engine initialization per target via double-checked locking (`_managed_init_lock`, `_external_init_lock`), and isolate scratch migration databases with per-run UUIDs.
+- **Status:** Accepted

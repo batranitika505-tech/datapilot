@@ -134,7 +134,8 @@ Configuration is loaded from environment variables and an optional `.env` file v
 | `DATAPILOT_ENCRYPTION_KEY` | `str \| None` | `None` | Fernet base64 encryption key required to encrypt/decrypt external database credentials. |
 | `MAX_UPLOAD_SIZE_BYTES` | `int` | `10485760` | Configurable maximum CSV upload size in bytes (`1024`–`524288000`, default 10 MB). |
 | `QUERY_EXECUTION_DATABASE_URL` | `str \| None` | `None` | Restricted read-only PostgreSQL URL (`datapilot_query_reader`) for querying `datapilot_data`. |
-| `QUERY_MAX_ROWS` | `int` | `1000` | Maximum returned rows per query (`1`–`10000`); fetches `QUERY_MAX_ROWS + 1` to detect truncation. |
+| `QUERY_MAX_ROWS` | `int` | `1000` | Maximum returned rows per query (`1`–`10000`). |
+| `QUERY_MAX_RESULT_BYTES` | `int` | `1048576` | Maximum serialized UTF-8 JSON result payload in bytes (`1024`–`52428800`, default 1 MB). |
 | `QUERY_TIMEOUT_SECONDS` | `int` | `10` | Server-enforced PostgreSQL `statement_timeout` in seconds (`1`–`300`). |
 | `QUERY_MAX_SQL_LENGTH` | `int` | `20000` | Maximum allowed SQL query text length in characters (`100`–`100000`). |
 | `QUERY_CONNECTION_TIMEOUT_SECONDS` | `int` | `5` | TCP/PostgreSQL `connect_timeout` in seconds (`1`–`60`) for query execution engines. |
@@ -227,7 +228,7 @@ All query endpoints are prefixed with `/api/queries`:
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `POST` | `/api/queries/execute` | Validate SQL with `pglast` AST, execute against `datapilot_data` (`connection_id=null`) or an external connection's dedicated `execution_username`/`execution_password`, enforce read-only + `statement_timeout` + `QUERY_MAX_ROWS + 1` bounded fetch, persist `QueryExecution`, and return results (`200`, `400`, `404`, `408`, `422`, `500`, `503`). |
+| `POST` | `/api/queries/execute` | Validate SQL with `pglast` AST, execute against `datapilot_data` (`connection_id=null`) or an external connection's dedicated `execution_username`/`execution_password`, enforce read-only + `statement_timeout` + `QUERY_MAX_ROWS` and `QUERY_MAX_RESULT_BYTES` limits, persist bounded `QueryExecution`, and return results (`200`, `400`, `403`, `404`, `422`, `500`, `503`, `504`). |
 | `GET` | `/api/queries/history` | List persisted query execution metadata ordered by `created_at` descending (`200`, optional `?connection_id=...&limit=...&offset=...`). |
 | `GET` | `/api/queries/{query_id}` | Retrieve full query execution metadata and stored bounded result snapshot (`200`, `404`, `422`). |
 
@@ -235,6 +236,11 @@ Provision the restricted managed-query role before executing queries against `da
 ```bash
 psql -d datapilot -f scripts/provision_query_role.sql
 ```
+
+#### Query Role Permission Boundary, Payload Limits & Engine Lifecycle
+- **Role Isolation (`datapilot_query_reader`)**: Provisioned and hardened on re-run with `LOGIN`, `NOSUPERUSER`, `NOCREATEDB`, `NOCREATEROLE`, `NOINHERIT`, `NOREPLICATION`, and `NOBYPASSRLS`. Revokes `USAGE`/`CREATE` on `public` from both `datapilot_query_reader` and `PUBLIC` (preserving `public` for the application owner), revokes `EXECUTE` on functions in `public` and `datapilot_data` (including global `ALTER DEFAULT PRIVILEGES ... REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC` for future UDFs/`SECURITY DEFINER` functions), and grants `SELECT` strictly on existing and future `datapilot_data` tables. Standard built-in `pg_catalog` analytical functions (`COUNT`, `SUM`, `AVG`, `MIN`, `MAX`, `DATE_TRUNC`, `LOWER`, etc.) remain usable, while dangerous functions are blocked by the `pglast` AST validator. External query isolation depends on the user-supplied `execution_username` PostgreSQL role's own privileges.
+- **Bounded Result Payloads**: Queries stream in bounded batches and enforce both `QUERY_MAX_ROWS` and `QUERY_MAX_RESULT_BYTES` (measured on serialized UTF-8 JSON bytes) before materialization or history persistence. If adding a row (including a single oversized row) would exceed `QUERY_MAX_RESULT_BYTES`, streaming stops immediately and `truncated=true` is returned without storing oversized rows in `public.query_executions`.
+- **Concurrency-Safe Engine Pool**: `RestrictedQueryEnginePool` uses double-checked initialization locking (`_managed_init_lock`, `_external_init_lock`) so concurrent requests for the same configuration share one engine without competing initialization or premature disposal, and obsolete engines are disposed outside `_lock` on credential/config changes.
 
 ---
 

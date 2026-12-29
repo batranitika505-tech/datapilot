@@ -4,6 +4,18 @@ All notable verified changes to the project are documented in this file.
 
 ---
 
+## [Phase 5 Security Hardening & Audit Corrections] — 2026-12-29
+
+### Security & Fixes
+- **PostgreSQL query role hardening** (`scripts/provision_query_role.sql`): Added `NOBYPASSRLS`, enforced `ALTER ROLE` attributes on pre-existing roles, revoked `USAGE`/`CREATE` on `public` from both `datapilot_query_reader` and `PUBLIC` (preserving `public` for the app owner), and used dynamic `current_database()` / `current_user`.
+- **Function execution security** (`scripts/provision_query_role.sql`, `backend/app/services/sql_validation.py`): Revoked `EXECUTE` on functions in `public` and `datapilot_data` including global `ALTER DEFAULT PRIVILEGES ... REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC`, and expanded AST function denylist (`query_to_xml`, `query_to_json`, `pg_execute_server_program`, etc.) while keeping analytical aggregates/functions usable.
+- **Maximum result payload size** (`backend/app/config.py`, `backend/app/services/query_execution.py`, `.env.example`): Added `QUERY_MAX_RESULT_BYTES` (`1048576` default UTF-8 JSON bytes) enforced incrementally during batched cursor streaming before materialization or `QueryExecution` history persistence.
+- **Concurrency-safe engine initialization** (`backend/app/services/query_execution.py`): Added `_managed_init_lock` and `_external_init_lock` double-checked locking in `RestrictedQueryEnginePool` and disposed obsolete engines outside `_lock`.
+- **Migration scratch DB isolation** (`tests/test_migrations.py`): Switched to unique `uuid4` scratch DB names, verified non-existence before `CREATE DATABASE`, and only dropped databases created by the test.
+- **Documentation**: Corrected query timeout HTTP status (`504` instead of `408`) and documented `QUERY_MAX_RESULT_BYTES`, role permission boundaries, function restrictions, and engine lifecycle.
+
+---
+
 ## [Phase 5 Completed — SQL Query Engine] — 2026-12-29
 
 ### Added
