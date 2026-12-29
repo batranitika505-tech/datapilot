@@ -1,0 +1,290 @@
+from datetime import datetime, timezone
+import logging
+from pathlib import Path
+import uuid
+
+from fastapi import UploadFile
+from sqlalchemy import func, select
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.models.document import Document
+from app.models.document_chunk import DocumentChunk
+from app.services.document_chunking import DocumentChunkingError, chunk_extracted_document
+from app.services.document_extraction import DocumentExtractionError, extract_document_text
+from app.services.document_storage import (
+    DOCUMENT_UPLOAD_DIR,
+    DocumentStorageError,
+    remove_stored_document,
+    stream_document_to_storage,
+)
+from app.services.embedding_service import (
+    EmbeddingProvider,
+    EmbeddingProviderError,
+    OpenAIEmbeddingProvider,
+)
+
+logger = logging.getLogger(__name__)
+
+
+class DocumentServiceError(Exception):
+    """Base exception for document management and ingestion errors."""
+
+    def __init__(self, category: str, message: str):
+        super().__init__(message)
+        self.category = category
+        self.message = message
+
+
+class DocumentNotFoundError(DocumentServiceError):
+    """Raised when a requested document does not exist."""
+
+
+class DocumentValidationError(DocumentServiceError):
+    """Raised when document upload, extraction, or chunking fails validation."""
+
+
+def get_embedding_provider() -> EmbeddingProvider:
+    """Return the configured EmbeddingProvider instance."""
+    return OpenAIEmbeddingProvider()
+
+
+def upload_and_ingest_document(
+    db: Session,
+    *,
+    upload_file: UploadFile,
+    title: str | None = None,
+    embedding_provider: EmbeddingProvider | None = None,
+    storage_dir: Path | None = None,
+) -> Document:
+    """
+    Stream upload to disk, create versioned Document record, extract text,
+    chunk deterministically, generate embeddings in bounded batches, and
+    persist DocumentChunks in PostgreSQL.
+    """
+    target_dir = storage_dir if storage_dir is not None else DOCUMENT_UPLOAD_DIR
+    try:
+        stored = stream_document_to_storage(upload_file, target_dir=target_dir)
+    except DocumentStorageError as exc:
+        raise DocumentValidationError(exc.category, exc.message) from exc
+
+    # Determine next version for original_filename
+    latest_doc = db.execute(
+        select(Document)
+        .where(Document.original_filename == stored.original_filename)
+        .order_by(Document.version.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+
+    next_version = (latest_doc.version + 1) if latest_doc is not None else 1
+    parent_id = latest_doc.id if latest_doc is not None else None
+
+    doc = Document(
+        id=stored.document_id,
+        original_filename=stored.original_filename,
+        storage_key=stored.storage_key,
+        mime_type=stored.mime_type,
+        file_extension=stored.extension,
+        file_size_bytes=stored.file_size_bytes,
+        checksum_sha256=stored.checksum_sha256,
+        version=next_version,
+        parent_document_id=parent_id,
+        title=title.strip() if title and title.strip() else stored.original_filename,
+        status="processing",
+        extraction_status="pending",
+        embedding_status="pending",
+    )
+    try:
+        db.add(doc)
+        db.commit()
+        db.refresh(doc)
+    except SQLAlchemyError as exc:
+        db.rollback()
+        remove_stored_document(stored.storage_key, target_dir=target_dir)
+        raise DocumentServiceError("database_error", "Failed to persist document metadata.") from exc
+
+    # 1. Extract text
+    try:
+        extracted = extract_document_text(stored.file_path, stored.extension)
+        doc.extraction_status = "completed"
+        doc.page_count = extracted.page_count
+        doc.extraction_metadata_json = {
+            "library": extracted.library_name,
+            "library_version": extracted.library_version,
+            "extracted_at": datetime.now(timezone.utc).isoformat(),
+            "page_count": extracted.page_count,
+            "total_chars": extracted.total_chars,
+            "chunk_size": settings.DOCUMENT_CHUNK_SIZE,
+            "chunk_overlap": settings.DOCUMENT_CHUNK_OVERLAP,
+            "warnings": extracted.warnings,
+        }
+    except DocumentExtractionError as exc:
+        doc.status = "failed"
+        doc.extraction_status = "failed"
+        doc.error_category = exc.category
+        doc.error_message = exc.message
+        db.commit()
+        db.refresh(doc)
+        return doc
+
+    # 2. Chunk deterministically
+    try:
+        chunks = chunk_extracted_document(extracted)
+    except DocumentChunkingError as exc:
+        doc.status = "failed"
+        doc.extraction_status = "failed"
+        doc.error_category = exc.category
+        doc.error_message = exc.message
+        db.commit()
+        db.refresh(doc)
+        return doc
+
+    # 3. Generate embeddings in bounded batches
+    try:
+        active_embedder = embedding_provider or get_embedding_provider()
+        embed_result = active_embedder.embed_texts([c.content for c in chunks])
+        if embed_result.dimensions != settings.OPENAI_EMBEDDING_DIMENSIONS:
+            raise EmbeddingProviderError(
+                "embedding_dimension_mismatch",
+                f"Expected {settings.OPENAI_EMBEDDING_DIMENSIONS} embedding dimensions, got {embed_result.dimensions}.",
+                model=embed_result.model,
+            )
+    except EmbeddingProviderError as exc:
+        doc.status = "failed"
+        doc.embedding_status = "failed"
+        doc.error_category = exc.category
+        doc.error_message = exc.message
+        db.commit()
+        db.refresh(doc)
+        return doc
+
+    # 4. Persist chunks + embeddings atomically and mark document ready
+    try:
+        for chunk_rec, vec in zip(chunks, embed_result.vectors):
+            db.add(
+                DocumentChunk(
+                    document_id=doc.id,
+                    document_version=doc.version,
+                    chunk_index=chunk_rec.chunk_index,
+                    page_start=chunk_rec.page_start,
+                    page_end=chunk_rec.page_end,
+                    char_start=chunk_rec.char_start,
+                    char_end=chunk_rec.char_end,
+                    content=chunk_rec.content,
+                    embedding_model=embed_result.model,
+                    embedding_dimensions=embed_result.dimensions,
+                    embedding=vec,
+                )
+            )
+        doc.chunk_count = len(chunks)
+        doc.embedding_model = embed_result.model
+        doc.embedding_dimensions = embed_result.dimensions
+        doc.embedding_status = "completed"
+        doc.status = "ready"
+        doc.error_category = None
+        doc.error_message = None
+        db.commit()
+        db.refresh(doc)
+        return doc
+    except SQLAlchemyError as exc:
+        db.rollback()
+        doc_fresh = db.get(Document, doc.id)
+        if doc_fresh is not None:
+            doc_fresh.status = "failed"
+            doc_fresh.embedding_status = "failed"
+            doc_fresh.error_category = "database_error"
+            doc_fresh.error_message = "Failed to persist document chunks and embeddings."
+            db.commit()
+            db.refresh(doc_fresh)
+            return doc_fresh
+        raise DocumentServiceError("database_error", "Failed to persist document chunks.") from exc
+
+
+def list_documents(
+    db: Session,
+    *,
+    status: str | None = None,
+    limit: int = 20,
+    offset: int = 0,
+) -> tuple[list[Document], int]:
+    filters = []
+    if status is not None:
+        filters.append(Document.status == status)
+    total = int(db.execute(select(func.count(Document.id)).where(*filters)).scalar_one())
+    items = list(
+        db.execute(
+            select(Document)
+            .where(*filters)
+            .order_by(Document.created_at.desc(), Document.id.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+        .scalars()
+        .all()
+    )
+    return items, total
+
+
+def get_document(db: Session, document_id: uuid.UUID) -> Document:
+    doc = db.get(Document, document_id)
+    if doc is None:
+        raise DocumentNotFoundError("not_found", "Document not found.")
+    return doc
+
+
+def list_document_versions(db: Session, document_id: uuid.UUID) -> list[Document]:
+    doc = get_document(db, document_id)
+    return list(
+        db.execute(
+            select(Document)
+            .where(Document.original_filename == doc.original_filename)
+            .order_by(Document.version.desc())
+        )
+        .scalars()
+        .all()
+    )
+
+
+def list_document_chunks(
+    db: Session,
+    document_id: uuid.UUID,
+    *,
+    limit: int = 50,
+    offset: int = 0,
+) -> tuple[Document, list[DocumentChunk], int]:
+    doc = get_document(db, document_id)
+    total = int(
+        db.execute(
+            select(func.count(DocumentChunk.id)).where(DocumentChunk.document_id == document_id)
+        ).scalar_one()
+    )
+    items = list(
+        db.execute(
+            select(DocumentChunk)
+            .where(DocumentChunk.document_id == document_id)
+            .order_by(DocumentChunk.chunk_index.asc())
+            .limit(limit)
+            .offset(offset)
+        )
+        .scalars()
+        .all()
+    )
+    return doc, items, total
+
+
+def delete_document(
+    db: Session,
+    document_id: uuid.UUID,
+    *,
+    storage_dir: Path | None = None,
+) -> None:
+    doc = get_document(db, document_id)
+    storage_key = doc.storage_key
+    try:
+        db.delete(doc)
+        db.commit()
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise DocumentServiceError("database_error", "Failed to delete document.") from exc
+    remove_stored_document(storage_key, target_dir=storage_dir)
