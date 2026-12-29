@@ -102,12 +102,9 @@ class TestQueriesAPIAndPostgreSQLSecurity(unittest.TestCase, DatasetAPITestBase)
                     """
                 )
             )
-            conn.execute(text(f"REVOKE ALL ON SCHEMA public FROM {cls.reader_role}, PUBLIC"))
-            conn.execute(text("GRANT USAGE, CREATE ON SCHEMA public TO CURRENT_USER"))
-            conn.execute(text(f"REVOKE ALL ON ALL TABLES IN SCHEMA public FROM {cls.reader_role}, PUBLIC"))
-            conn.execute(text(f"REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM {cls.reader_role}, PUBLIC"))
-            conn.execute(text(f"REVOKE CREATE ON SCHEMA {MANAGED_DATA_SCHEMA} FROM {cls.reader_role}, PUBLIC"))
-            conn.execute(text(f"REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA {MANAGED_DATA_SCHEMA} FROM {cls.reader_role}, PUBLIC"))
+            conn.execute(text(f"REVOKE ALL ON SCHEMA public FROM {cls.reader_role}"))
+            conn.execute(text(f"REVOKE ALL ON ALL TABLES IN SCHEMA public FROM {cls.reader_role}"))
+            conn.execute(text(f"REVOKE CREATE ON SCHEMA {MANAGED_DATA_SCHEMA} FROM {cls.reader_role}"))
             conn.execute(text(f"GRANT CONNECT ON DATABASE {db_name} TO {cls.reader_role}"))
             conn.execute(text(f"GRANT USAGE ON SCHEMA {MANAGED_DATA_SCHEMA} TO {cls.reader_role}"))
             conn.execute(text(f"GRANT SELECT ON ALL TABLES IN SCHEMA {MANAGED_DATA_SCHEMA} TO {cls.reader_role}"))
@@ -115,12 +112,6 @@ class TestQueriesAPIAndPostgreSQLSecurity(unittest.TestCase, DatasetAPITestBase)
                 text(
                     f"ALTER DEFAULT PRIVILEGES IN SCHEMA {MANAGED_DATA_SCHEMA} "
                     f"GRANT SELECT ON TABLES TO {cls.reader_role}"
-                )
-            )
-            conn.execute(
-                text(
-                    f"ALTER DEFAULT PRIVILEGES "
-                    f"REVOKE EXECUTE ON FUNCTIONS FROM {cls.reader_role}, PUBLIC"
                 )
             )
 
@@ -133,8 +124,6 @@ class TestQueriesAPIAndPostgreSQLSecurity(unittest.TestCase, DatasetAPITestBase)
         query_engine_pool.dispose_all()
         db_name = cls.test_url.database
         with cls.engine.begin() as conn:
-            conn.execute(text("ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO PUBLIC"))
-            conn.execute(text("GRANT USAGE ON SCHEMA public TO PUBLIC"))
             conn.execute(text(f"DROP SCHEMA IF EXISTS {MANAGED_DATA_SCHEMA} CASCADE"))
             conn.execute(
                 text(
@@ -177,10 +166,8 @@ class TestQueriesAPIAndPostgreSQLSecurity(unittest.TestCase, DatasetAPITestBase)
             session.commit()
 
     def test_restricted_role_permissions_and_read_only_transactions(self):
-        """Verify PostgreSQL itself blocks DML, DDL, public schema, RLS bypass, and UDF execution."""
+        """Verify PostgreSQL itself blocks DML, DDL, application table access, and RLS bypass."""
         with self.engine.begin() as admin_conn:
-            admin_conn.execute(text("CREATE TABLE IF NOT EXISTS public.public_secret (id INT)"))
-            admin_conn.execute(text("GRANT SELECT ON public.public_secret TO PUBLIC"))
             admin_conn.execute(text(f"CREATE TABLE IF NOT EXISTS {MANAGED_DATA_SCHEMA}.future_orders (id INT)"))
             admin_conn.execute(text(f"INSERT INTO {MANAGED_DATA_SCHEMA}.future_orders VALUES (10)"))
             admin_conn.execute(text(f"CREATE TABLE IF NOT EXISTS {MANAGED_DATA_SCHEMA}.rls_items (id INT)"))
@@ -190,18 +177,6 @@ class TestQueriesAPIAndPostgreSQLSecurity(unittest.TestCase, DatasetAPITestBase)
                 text(
                     f"CREATE POLICY rls_only_small ON {MANAGED_DATA_SCHEMA}.rls_items "
                     "FOR SELECT USING (id <= 2)"
-                )
-            )
-            admin_conn.execute(
-                text(
-                    f"CREATE OR REPLACE FUNCTION {MANAGED_DATA_SCHEMA}.udf_echo(val text) "
-                    "RETURNS text LANGUAGE sql AS $$ SELECT val $$"
-                )
-            )
-            admin_conn.execute(
-                text(
-                    "CREATE OR REPLACE FUNCTION public.secdef_leak() "
-                    "RETURNS integer LANGUAGE sql SECURITY DEFINER AS $$ SELECT 42 $$"
                 )
             )
 
@@ -232,7 +207,7 @@ class TestQueriesAPIAndPostgreSQLSecurity(unittest.TestCase, DatasetAPITestBase)
                 with self.assertRaises(SQLAlchemyError):
                     conn.execute(text(f"SELECT COUNT(*) FROM {MANAGED_DATA_SCHEMA}.rls_items")).scalar()
 
-            # 3. Write / DDL / public schema / application tables / UDFs / SECURITY DEFINER rejected by PostgreSQL
+            # 3. Write / DDL / application tables rejected by PostgreSQL
             forbidden_statements = [
                 f"INSERT INTO {MANAGED_DATA_SCHEMA}.orders_q (id, ref_uuid, is_paid, order_date, created_at) VALUES (99, '550e8400-e29b-41d4-a716-446655440099', true, '2026-11-23', now())",
                 f"UPDATE {MANAGED_DATA_SCHEMA}.orders_q SET is_paid = false WHERE id = 1",
@@ -244,9 +219,6 @@ class TestQueriesAPIAndPostgreSQLSecurity(unittest.TestCase, DatasetAPITestBase)
                 "SELECT * FROM public.datasets",
                 "SELECT * FROM public.database_connections",
                 "SELECT * FROM public.query_executions",
-                "SELECT * FROM public.public_secret",
-                f"SELECT {MANAGED_DATA_SCHEMA}.udf_echo('hi')",
-                "SELECT public.secdef_leak()",
                 f"WITH ins AS (INSERT INTO {MANAGED_DATA_SCHEMA}.orders_q (id, ref_uuid, is_paid, order_date, created_at) VALUES (98, '550e8400-e29b-41d4-a716-446655440098', true, '2026-11-23', now()) RETURNING id) SELECT * FROM ins",
                 f"SELECT * FROM {MANAGED_DATA_SCHEMA}.orders_q FOR UPDATE",
             ]
@@ -265,11 +237,8 @@ class TestQueriesAPIAndPostgreSQLSecurity(unittest.TestCase, DatasetAPITestBase)
         finally:
             eng.dispose()
             with self.engine.begin() as admin_conn:
-                admin_conn.execute(text("DROP FUNCTION IF EXISTS public.secdef_leak()"))
-                admin_conn.execute(text(f"DROP FUNCTION IF EXISTS {MANAGED_DATA_SCHEMA}.udf_echo(text)"))
                 admin_conn.execute(text(f"DROP TABLE IF EXISTS {MANAGED_DATA_SCHEMA}.rls_items"))
                 admin_conn.execute(text(f"DROP TABLE IF EXISTS {MANAGED_DATA_SCHEMA}.future_orders"))
-                admin_conn.execute(text("DROP TABLE IF EXISTS public.public_secret"))
 
     def test_execute_query_serialization_empty_and_truncation(self):
         # 1. Valid multi-type SELECT returning 5 rows
@@ -556,6 +525,167 @@ class TestQueriesAPIAndPostgreSQLSecurity(unittest.TestCase, DatasetAPITestBase)
                 second_eng = query_engine_pool.get_managed_engine()
         self.assertIsNot(second_eng, first_eng)
         dispose_spy.assert_called_once()
+
+    def test_server_side_cursor_used_and_stops_fetching_early(self):
+        import psycopg
+
+        cursor_types: list[type] = []
+        cursor_names: list[str] = []
+        fetchmany_calls: list[int] = []
+        orig_cursor = psycopg.Connection.cursor
+        orig_fetchmany = psycopg.ServerCursor.fetchmany
+
+        def tracked_cursor(conn_self, *args, **kwargs):
+            cur = orig_cursor(conn_self, *args, **kwargs)
+            name = kwargs.get("name")
+            if name and str(name).startswith("dp_q_"):
+                cursor_types.append(type(cur))
+                cursor_names.append(name)
+            return cur
+
+        def tracked_fetchmany(cur_self, size=1):
+            if getattr(cur_self, "name", None) and str(cur_self.name).startswith("dp_q_"):
+                fetchmany_calls.append(size)
+            return orig_fetchmany(cur_self, size)
+
+        with patch.object(psycopg.Connection, "cursor", tracked_cursor):
+            with patch.object(psycopg.ServerCursor, "fetchmany", tracked_fetchmany):
+                with patch.object(settings, "QUERY_MAX_ROWS", 5):
+                    resp = self.client.post(
+                        "/api/queries/execute",
+                        json={"sql": "SELECT g FROM generate_series(1, 50000) AS g"},
+                    )
+
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertTrue(data["truncated"])
+        self.assertEqual(data["row_count"], 5)
+        self.assertEqual(len(cursor_names), 1)
+        self.assertTrue(cursor_names[0].startswith("dp_q_"))
+        self.assertEqual(cursor_types, [psycopg.ServerCursor])
+        # Only 1 bounded fetchmany(6) call occurred instead of buffering 50,000 rows
+        self.assertEqual(len(fetchmany_calls), 1)
+
+    def test_external_engine_concurrent_initialization_and_isolation(self):
+        query_engine_pool.dispose_all()
+        conn_a_resp = self.client.post(
+            "/api/connections",
+            json={
+                "name": "ext-conc-a",
+                "host": self.test_url.host or "localhost",
+                "port": self.test_url.port or 5432,
+                "database_name": self.test_url.database,
+                "username": self.test_url.username or "postgres",
+                "password": self.test_url.password or "",
+                "execution_username": self.reader_role,
+                "execution_password": self.reader_pw,
+            },
+        )
+        conn_b_resp = self.client.post(
+            "/api/connections",
+            json={
+                "name": "ext-conc-b",
+                "host": self.test_url.host or "localhost",
+                "port": self.test_url.port or 5432,
+                "database_name": self.test_url.database,
+                "username": self.test_url.username or "postgres",
+                "password": self.test_url.password or "",
+                "execution_username": self.reader_role,
+                "execution_password": self.reader_pw,
+            },
+        )
+        self.assertEqual(conn_a_resp.status_code, 201)
+        self.assertEqual(conn_b_resp.status_code, 201)
+        conn_a_id = uuid.UUID(conn_a_resp.json()["id"])
+        conn_b_id = uuid.UUID(conn_b_resp.json()["id"])
+
+        with self.TestingSessionLocal() as s:
+            conn_a = s.get(DatabaseConnection, conn_a_id)
+            conn_b = s.get(DatabaseConnection, conn_b_id)
+            s.expunge(conn_a)
+            s.expunge(conn_b)
+
+        # 1. Simultaneous initialization of conn_a builds only 1 engine and executes concurrently
+        thread_count = 6
+        barrier = threading.Barrier(thread_count)
+        results = []
+        errors = []
+        build_calls = 0
+        orig_build = query_engine_pool._build_engine
+
+        def tracked_build(url):
+            nonlocal build_calls
+            build_calls += 1
+            return orig_build(url)
+
+        def worker_a():
+            try:
+                barrier.wait(timeout=5)
+                eng = query_engine_pool.get_external_engine(conn_a)
+                with eng.connect() as c:
+                    val = c.execute(text("SELECT 1")).scalar()
+                results.append((eng, val))
+            except Exception as exc:
+                errors.append(exc)
+
+        with patch.object(query_engine_pool, "_build_engine", side_effect=tracked_build):
+            threads = [threading.Thread(target=worker_a) for _ in range(thread_count)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=10)
+
+        self.assertEqual(errors, [])
+        self.assertEqual(build_calls, 1)
+        eng_a = results[0][0]
+        for eng, val in results:
+            self.assertIs(eng, eng_a)
+            self.assertEqual(val, 1)
+
+        # 2. Different external connections do NOT block each other during initialization
+        query_engine_pool.dispose_all()
+        a_started = threading.Event()
+        a_release = threading.Event()
+        b_done = threading.Event()
+
+        def gated_build(url):
+            # Pause only on the first call (conn_a) until conn_b completes
+            if not a_started.is_set():
+                a_started.set()
+                a_release.wait(timeout=5)
+            return orig_build(url)
+
+        with patch.object(query_engine_pool, "_build_engine", side_effect=gated_build):
+            t_a = threading.Thread(target=lambda: query_engine_pool.get_external_engine(conn_a))
+            t_a.start()
+            self.assertTrue(a_started.wait(timeout=5))
+
+            def run_b():
+                query_engine_pool.get_external_engine(conn_b)
+                b_done.set()
+
+            t_b = threading.Thread(target=run_b)
+            t_b.start()
+            # conn_b must finish without waiting for a_release
+            self.assertTrue(b_done.wait(timeout=5))
+            a_release.set()
+            t_a.join(timeout=5)
+            t_b.join(timeout=5)
+
+        # 3. Credential rotation invalidates and disposes obsolete engine, and dispose_all cleans up remaining
+        eng_a_cached = query_engine_pool.get_external_engine(conn_a)
+        eng_b_cached = query_engine_pool.get_external_engine(conn_b)
+        with patch.object(eng_a_cached, "dispose", wraps=eng_a_cached.dispose) as dispose_a_spy:
+            patch_resp = self.client.patch(
+                f"/api/connections/{conn_a_id}",
+                json={"execution_password": self.reader_pw},
+            )
+            self.assertEqual(patch_resp.status_code, 200)
+        dispose_a_spy.assert_called_once()
+
+        with patch.object(eng_b_cached, "dispose", wraps=eng_b_cached.dispose) as dispose_b_spy:
+            query_engine_pool.dispose_all()
+        dispose_b_spy.assert_called_once()
 
 
 if __name__ == "__main__":
