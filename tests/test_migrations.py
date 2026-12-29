@@ -67,10 +67,11 @@ class TestPhase4MigrationDowngradeSafety(unittest.TestCase):
             conn.execute(text("CREATE TABLE datapilot_data.user_orders (id INTEGER, note TEXT)"))
             conn.execute(text("INSERT INTO datapilot_data.user_orders VALUES (1, 'keep_me'), (2, 'safe')"))
 
-        # 3. Downgrade Phase 4 migration (-1 to 44aa0e9b2789)
-        self._run_alembic("downgrade", "-1")
+        # 3. Downgrade past Phase 5 and Phase 4 to 44aa0e9b2789
+        self._run_alembic("downgrade", "44aa0e9b2789")
 
         insp_after = inspect(self.scratch_engine)
+        self.assertNotIn("query_executions", insp_after.get_table_names())
         self.assertNotIn("dataset_imports", insp_after.get_table_names())
         self.assertIn("datapilot_data", insp_after.get_schema_names())
         self.assertIn("user_orders", insp_after.get_table_names(schema="datapilot_data"))
@@ -79,22 +80,54 @@ class TestPhase4MigrationDowngradeSafety(unittest.TestCase):
             rows = conn.execute(text("SELECT id, note FROM datapilot_data.user_orders ORDER BY id")).all()
         self.assertEqual(rows, [(1, "keep_me"), (2, "safe")])
 
-        # 4. Upgrade back to head -> dataset_imports recreated, user data intact
+        # 4. Upgrade back to head -> dataset_imports and query_executions recreated, user data intact
         self._run_alembic("upgrade", "head")
         insp_reup = inspect(self.scratch_engine)
         self.assertIn("dataset_imports", insp_reup.get_table_names())
+        self.assertIn("query_executions", insp_reup.get_table_names())
         with self.scratch_engine.connect() as conn:
             rows_after = conn.execute(text("SELECT id, note FROM datapilot_data.user_orders ORDER BY id")).all()
         self.assertEqual(rows_after, [(1, "keep_me"), (2, "safe")])
 
-        # 5. When datapilot_data is empty, downgrade drops the empty schema cleanly
+        # 5. When datapilot_data is empty, downgrade to 44aa0e9b2789 drops the empty schema cleanly
         with self.scratch_engine.begin() as conn:
             conn.execute(text("DROP TABLE datapilot_data.user_orders"))
-        self._run_alembic("downgrade", "-1")
+        self._run_alembic("downgrade", "44aa0e9b2789")
         self.assertNotIn("datapilot_data", inspect(self.scratch_engine).get_schema_names())
 
         # Leave scratch DB at head
         self._run_alembic("upgrade", "head")
+
+    def test_phase5_migration_upgrade_downgrade_and_check(self):
+        self._run_alembic("upgrade", "head")
+        insp = inspect(self.scratch_engine)
+        self.assertIn("query_executions", insp.get_table_names())
+        conn_cols = {c["name"] for c in insp.get_columns("database_connections")}
+        self.assertIn("execution_username", conn_cols)
+        self.assertIn("encrypted_execution_password", conn_cols)
+
+        # Verify alembic check reports no drift at head
+        self._run_alembic("check")
+
+        # Create user table in datapilot_data and verify Phase 5 downgrade preserves it
+        with self.scratch_engine.begin() as conn:
+            conn.execute(text("CREATE TABLE datapilot_data.phase5_keep (id INTEGER)"))
+            conn.execute(text("INSERT INTO datapilot_data.phase5_keep VALUES (42)"))
+
+        self._run_alembic("downgrade", "ded6ebb3354e")
+        insp_down = inspect(self.scratch_engine)
+        self.assertNotIn("query_executions", insp_down.get_table_names())
+        conn_cols_down = {c["name"] for c in insp_down.get_columns("database_connections")}
+        self.assertNotIn("execution_username", conn_cols_down)
+        self.assertNotIn("encrypted_execution_password", conn_cols_down)
+        self.assertIn("dataset_imports", insp_down.get_table_names())
+        self.assertIn("phase5_keep", insp_down.get_table_names(schema="datapilot_data"))
+
+        # Re-upgrade to head and clean up test table
+        self._run_alembic("upgrade", "head")
+        with self.scratch_engine.begin() as conn:
+            conn.execute(text("DROP TABLE datapilot_data.phase5_keep"))
+        self._run_alembic("check")
 
 
 if __name__ == "__main__":
