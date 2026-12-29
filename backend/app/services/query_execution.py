@@ -96,6 +96,7 @@ class RestrictedQueryEnginePool:
         self._lock = threading.Lock()
         self._managed_init_lock = threading.Lock()
         self._external_init_locks: dict[uuid.UUID, threading.Lock] = {}
+        self._external_generations: dict[uuid.UUID, int] = {}
         self._managed_engine: tuple[str, Engine] | None = None
         self._external_engines: dict[uuid.UUID, tuple[str, Engine]] = {}
 
@@ -194,6 +195,7 @@ class RestrictedQueryEnginePool:
                     cached_sig, cached_eng = cached
                     if cached_sig == sig:
                         return cached_eng
+                start_gen = self._external_generations.get(conn.id, 0)
 
             try:
                 exec_pw = decrypt_secret(conn.encrypted_execution_password)
@@ -213,17 +215,31 @@ class RestrictedQueryEnginePool:
             )
             new_eng = self._build_engine(url)
             old_eng: Engine | None = None
+            stale = False
             with self._lock:
+                current_gen = self._external_generations.get(conn.id, 0)
                 existing = self._external_engines.get(conn.id)
-                if existing is not None:
-                    old_eng = existing[1]
-                self._external_engines[conn.id] = (sig, new_eng)
+                if current_gen != start_gen or (existing is not None and existing[0] != sig):
+                    stale = True
+                else:
+                    if existing is not None:
+                        old_eng = existing[1]
+                    self._external_engines[conn.id] = (sig, new_eng)
+            if stale:
+                new_eng.dispose()
+                raise QueryConfigurationError(
+                    "stale_execution_credentials",
+                    "External connection credentials were invalidated during engine initialization.",
+                )
             if old_eng is not None:
                 old_eng.dispose()
             return new_eng
 
     def invalidate_external(self, connection_id: uuid.UUID) -> None:
         with self._lock:
+            self._external_generations[connection_id] = (
+                self._external_generations.get(connection_id, 0) + 1
+            )
             cached = self._external_engines.pop(connection_id, None)
             self._external_init_locks.pop(connection_id, None)
         if cached is not None:
@@ -234,6 +250,10 @@ class RestrictedQueryEnginePool:
             managed = self._managed_engine
             self._managed_engine = None
             externals = list(self._external_engines.values())
+            for conn_id in set(self._external_engines.keys()) | set(self._external_generations.keys()):
+                self._external_generations[conn_id] = (
+                    self._external_generations.get(conn_id, 0) + 1
+                )
             self._external_engines.clear()
             self._external_init_locks.clear()
         if managed is not None:

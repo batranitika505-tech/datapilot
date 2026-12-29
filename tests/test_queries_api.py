@@ -687,6 +687,113 @@ class TestQueriesAPIAndPostgreSQLSecurity(unittest.TestCase, DatasetAPITestBase)
             query_engine_pool.dispose_all()
         dispose_b_spy.assert_called_once()
 
+    def test_external_engine_invalidation_race_never_publishes_stale_engine(self):
+        from app.services.crypto import encrypt_secret
+        from app.services.query_execution import QueryConfigurationError
+
+        query_engine_pool.dispose_all()
+        conn_id = uuid.uuid4()
+        conn_old = DatabaseConnection(
+            id=conn_id,
+            name="race-conn",
+            db_type="postgresql",
+            host=self.test_url.host or "localhost",
+            port=self.test_url.port or 5432,
+            database_name=self.test_url.database,
+            username=self.test_url.username or "postgres",
+            encrypted_password=encrypt_secret(self.test_url.password or ""),
+            execution_username=self.reader_role,
+            encrypted_execution_password=encrypt_secret(self.reader_pw),
+        )
+        conn_new = DatabaseConnection(
+            id=conn_id,
+            name="race-conn",
+            db_type="postgresql",
+            host=self.test_url.host or "localhost",
+            port=self.test_url.port or 5432,
+            database_name=self.test_url.database,
+            username=self.test_url.username or "postgres",
+            encrypted_password=encrypt_secret(self.test_url.password or ""),
+            execution_username=self.reader_role,
+            encrypted_execution_password=encrypt_secret(self.reader_pw),
+        )
+
+        first_entered = threading.Event()
+        first_release = threading.Event()
+        second_done = threading.Event()
+        built_engines: list[tuple[int, object]] = []
+        build_counter = 0
+        orig_build = query_engine_pool._build_engine
+
+        def raced_build(url):
+            nonlocal build_counter
+            build_counter += 1
+            idx = build_counter
+            eng = orig_build(url)
+            built_engines.append((idx, eng))
+            if idx == 1:
+                first_entered.set()
+                self.assertTrue(first_release.wait(timeout=5))
+            return eng
+
+        first_result: list[object] = []
+        first_errors: list[Exception] = []
+        second_result: list[object] = []
+        second_errors: list[Exception] = []
+
+        def run_first():
+            try:
+                first_result.append(query_engine_pool.get_external_engine(conn_old))
+            except Exception as exc:
+                first_errors.append(exc)
+
+        def run_second():
+            try:
+                second_result.append(query_engine_pool.get_external_engine(conn_new))
+            except Exception as exc:
+                second_errors.append(exc)
+            finally:
+                second_done.set()
+
+        with patch.object(query_engine_pool, "_build_engine", side_effect=raced_build):
+            t1 = threading.Thread(target=run_first)
+            t1.start()
+            # 1-2. Wait until Thread A is inside _build_engine for conn_old
+            self.assertTrue(first_entered.wait(timeout=5))
+
+            # 3. Invalidate conn_id (removes init lock and increments generation)
+            query_engine_pool.invalidate_external(conn_id)
+
+            # 4-5. Start Thread C with updated credentials and let it publish eng_new
+            t2 = threading.Thread(target=run_second)
+            t2.start()
+            self.assertTrue(second_done.wait(timeout=5))
+            t2.join(timeout=5)
+            self.assertEqual(second_errors, [])
+            eng_new = second_result[0]
+
+            # Wrap eng_old.dispose to verify the stale engine is disposed when Thread A resumes
+            eng_old = built_engines[0][1]
+            with patch.object(eng_old, "dispose", wraps=eng_old.dispose) as stale_dispose_spy:
+                # 6. Release Thread A
+                first_release.set()
+                t1.join(timeout=5)
+
+        # 7. Thread A must NOT return or publish the stale engine
+        self.assertEqual(first_result, [])
+        self.assertEqual(len(first_errors), 1)
+        self.assertIsInstance(first_errors[0], QueryConfigurationError)
+        self.assertEqual(first_errors[0].category, "stale_execution_credentials")
+
+        # 8. Cache must still contain eng_new
+        self.assertIs(query_engine_pool._external_engines[conn_id][1], eng_new)
+
+        # 9. Stale engine was disposed
+        stale_dispose_spy.assert_called_once()
+
+        # 10. Subsequent lookup returns eng_new
+        self.assertIs(query_engine_pool.get_external_engine(conn_new), eng_new)
+
 
 if __name__ == "__main__":
     unittest.main()
