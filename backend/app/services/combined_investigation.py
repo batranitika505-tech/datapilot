@@ -25,7 +25,11 @@ from app.services.document_retrieval import retrieve_relevant_chunks
 from app.services.embedding_service import EmbeddingProvider, EmbeddingProviderError
 from app.services.evidence_comparison import compare_sql_and_document_evidence
 from app.services.investigation import InvestigationNotFoundError
-from app.services.nl_sql import ask_natural_language_question
+from app.services.nl_sql import (
+    NLSQLConfigurationError,
+    NLSQLValidationError,
+    ask_natural_language_question,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -104,67 +108,78 @@ def run_combined_investigation(
             include_explanation=request.include_explanation,
             max_rows=request.max_rows,
         )
-        nl_res = ask_natural_language_question(db, request=nl_req, provider=llm_provider)
-        schema_fp: str | None = None
-        if nl_res.query_execution_id is not None:
-            qe_row = db.get(QueryExecution, nl_res.query_execution_id)
-            if qe_row is not None:
-                schema_fp = qe_row.schema_fingerprint
-        sql_ev = SQLEvidenceSummary(
-            query_execution_id=nl_res.query_execution_id,
-            nl_query_id=nl_res.nl_query_id,
-            connection_id=nl_res.connection_id,
-            status=nl_res.status,
-            generated_sql=nl_res.generated_sql,
-            columns=nl_res.columns,
-            rows=nl_res.rows,
-            row_count=nl_res.row_count,
-            truncated=nl_res.truncated,
-            schema_fingerprint=schema_fp,
-            answer_summary=nl_res.answer_summary,
-            error_category=nl_res.error_category,
-            error_message=nl_res.error_message,
-            limitations=nl_res.limitations,
-        )
-        clarification_questions.extend(nl_res.clarification_questions)
-        visualization = nl_res.visualization
-        limitations.extend(nl_res.limitations)
-
-        if nl_res.query_execution_id is not None:
-            evidence_items.append(
-                EvidenceItem(
-                    evidence_id=f"sql:{nl_res.query_execution_id}",
-                    source_type="sql_result",
-                    source_id=nl_res.query_execution_id,
-                    source_version=None,
-                    source_reference=schema_fp or str(nl_res.connection_id),
-                    retrieved_at=now,
-                    metadata={
-                        "nl_query_id": str(nl_res.nl_query_id),
-                        "row_count": nl_res.row_count,
-                        "truncated": nl_res.truncated,
-                    },
-                    content={
-                        "sql": nl_res.generated_sql,
-                        "columns": [c.model_dump() for c in nl_res.columns],
-                        "rows": nl_res.rows[:50],
-                    },
-                    limitations=nl_res.limitations,
-                )
+        try:
+            nl_res = ask_natural_language_question(db, request=nl_req, provider=llm_provider)
+            schema_fp: str | None = None
+            if nl_res.query_execution_id is not None:
+                qe_row = db.get(QueryExecution, nl_res.query_execution_id)
+                if qe_row is not None:
+                    schema_fp = qe_row.schema_fingerprint
+            sql_ev = SQLEvidenceSummary(
+                query_execution_id=nl_res.query_execution_id,
+                nl_query_id=nl_res.nl_query_id,
+                connection_id=nl_res.connection_id,
+                status=nl_res.status,
+                generated_sql=nl_res.generated_sql,
+                columns=nl_res.columns,
+                rows=nl_res.rows,
+                row_count=nl_res.row_count,
+                truncated=nl_res.truncated,
+                schema_fingerprint=schema_fp,
+                answer_summary=nl_res.answer_summary,
+                error_category=nl_res.error_category,
+                error_message=nl_res.error_message,
+                limitations=nl_res.limitations,
             )
-            if visualization is not None:
+            clarification_questions.extend(nl_res.clarification_questions)
+            visualization = nl_res.visualization
+            limitations.extend(nl_res.limitations)
+
+            if nl_res.query_execution_id is not None:
                 evidence_items.append(
                     EvidenceItem(
-                        evidence_id=f"viz:{nl_res.query_execution_id}",
-                        source_type="visualization",
+                        evidence_id=f"sql:{nl_res.query_execution_id}",
+                        source_type="sql_result",
                         source_id=nl_res.query_execution_id,
                         source_version=None,
-                        source_reference=f"chart:{visualization.chart_type}",
+                        source_reference=schema_fp or str(nl_res.connection_id),
                         retrieved_at=now,
-                        metadata={"chart_type": visualization.chart_type},
-                        content={"title": visualization.title, "summary": visualization.pattern_summary},
+                        metadata={
+                            "nl_query_id": str(nl_res.nl_query_id),
+                            "row_count": nl_res.row_count,
+                            "truncated": nl_res.truncated,
+                        },
+                        content={
+                            "sql": nl_res.generated_sql,
+                            "columns": [c.model_dump() for c in nl_res.columns],
+                            "rows": nl_res.rows[:50],
+                        },
+                        limitations=nl_res.limitations,
                     )
                 )
+                if visualization is not None:
+                    evidence_items.append(
+                        EvidenceItem(
+                            evidence_id=f"viz:{nl_res.query_execution_id}",
+                            source_type="visualization",
+                            source_id=nl_res.query_execution_id,
+                            source_version=None,
+                            source_reference=f"chart:{visualization.chart_type}",
+                            retrieved_at=now,
+                            metadata={"chart_type": visualization.chart_type},
+                            content={"title": visualization.title, "summary": visualization.pattern_summary},
+                        )
+                    )
+        except (NLSQLConfigurationError, NLSQLValidationError) as exc:
+            msg = f"SQL investigation failed ({exc.category}): {exc.message}"
+            sql_ev = SQLEvidenceSummary(
+                connection_id=request.connection_id,
+                status="failed",
+                error_category=exc.category,
+                error_message=exc.message,
+                limitations=[msg],
+            )
+            limitations.append(msg)
     else:
         sql_ev = SQLEvidenceSummary(
             status="skipped",

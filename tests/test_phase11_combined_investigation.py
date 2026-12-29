@@ -441,7 +441,44 @@ class TestPhase11CombinedInvestigation(unittest.TestCase, DatasetAPITestBase):
         self.assertEqual(resp_doc_fail.json()["sql_status"], "completed")
         self.assertEqual(resp_doc_fail.json()["document_status"], "failed")
 
+        # Scenario B: Document retrieval succeeds while SQL fails (both SQL execution failure and NLSQLConfigurationError)
+        fastapi_app.dependency_overrides[get_combined_llm_provider] = lambda: _StubCombinedLLM(
+            sql="SELECT * FROM nonexistent_table_xyz"
+        )
+        fastapi_app.dependency_overrides[get_combined_embedding_provider] = lambda: _NovaLabEmbedder()
+        resp_sql_fail_doc_ok = self.client.post(
+            "/api/investigations/combined",
+            json={
+                "question": "Why did September decline?",
+                "connection_id": str(self.conn_id),
+                "document_ids": [str(self.doc_v1_id)],
+            },
+        )
+        self.assertEqual(resp_sql_fail_doc_ok.status_code, 200, resp_sql_fail_doc_ok.text)
+        b_data = resp_sql_fail_doc_ok.json()
+        self.assertEqual(b_data["status"], "partial")
+        self.assertEqual(b_data["sql_status"], "failed")
+        self.assertEqual(b_data["document_status"], "completed")
+        self.assertEqual(b_data["sql_evidence"]["rows"], [])
+        self.assertEqual(len(b_data["document_evidence"]), 1)
+
+        from app.services.nl_sql import NLSQLConfigurationError
+        with patch("app.services.combined_investigation.ask_natural_language_question", side_effect=NLSQLConfigurationError("configuration_error", "Missing key")):
+            resp_cfg_fail = self.client.post(
+                "/api/investigations/combined",
+                json={
+                    "question": "Why did September decline?",
+                    "connection_id": str(self.conn_id),
+                    "document_ids": [str(self.doc_v1_id)],
+                },
+            )
+        self.assertEqual(resp_cfg_fail.status_code, 200, resp_cfg_fail.text)
+        self.assertEqual(resp_cfg_fail.json()["status"], "partial")
+        self.assertEqual(resp_cfg_fail.json()["sql_status"], "failed")
+        self.assertEqual(resp_cfg_fail.json()["document_status"], "completed")
+
         # 13: Both sources fail -> failed
+        fastapi_app.dependency_overrides[get_combined_embedding_provider] = lambda: _NovaLabEmbedder(fail=True)
         fastapi_app.dependency_overrides[get_combined_llm_provider] = lambda: _StubCombinedLLM(
             sql="SELECT * FROM nonexistent_table_xyz"
         )
