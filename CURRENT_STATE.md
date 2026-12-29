@@ -61,7 +61,7 @@ backend/app/
 ## 3. Existing Application Database Design & Migrations
 
 - **Database Engine:** PostgreSQL 18.4 via `postgresql+psycopg` (`SQLAlchemy==2.1.8`) with `pgvector` v0.8.1 (`pgvector==0.5.1`).
-- **Alembic Head:** `41c1dca2815f` (`create combined_investigations table`, revising `0a273f03d535` -> `fbf7cd1dd885` -> `19d5e7bdd298` -> `b2a5a8399cea` -> `aa03e3bf9a4c` -> `dd874c78b736` -> `ded6ebb3354e` -> `44aa0e9b2789` -> `74a2d4b2a52c` -> `f424885817e6`).
+- **Alembic Head:** `00f240f5a3da` (`add investigation_steps and orchestration fields`, revising `41c1dca2815f` -> `0a273f03d535` -> `fbf7cd1dd885` -> `19d5e7bdd298` -> `b2a5a8399cea` -> `aa03e3bf9a4c` -> `dd874c78b736` -> `ded6ebb3354e` -> `44aa0e9b2789` -> `74a2d4b2a52c` -> `f424885817e6`).
 - **Managed Data Schema:** `datapilot_data` (stores imported CSV PostgreSQL tables).
 - **Tables (`public` schema):**
   - `public.datasets`
@@ -74,6 +74,7 @@ backend/app/
   - `public.investigations` (Phase 8 lightweight investigation grouping for manual and NL-to-SQL queries)
   - `public.documents`, `public.document_chunks` (Phase 10 uploaded document metadata, versioning, page-aware text chunks, and `pgvector` `Vector(1536)` embeddings with HNSW cosine index)
   - `public.combined_investigations` (Phase 11 combined SQL + document investigation reports, evidence references, and comparison summaries)
+  - `public.investigation_steps`, `public.investigation_step_attempts` (Phase 12 validated plan steps, dependencies, checkpoints, and bounded retry attempts)
 - **Managed Data Schema (`datapilot_data`):**
   - Stores user-imported CSV relational tables (`{base}_v1`, `{base}_v2`, etc.).
   - Phase 4 Alembic downgrade (`ded6ebb3354e`) drops `public.dataset_imports` and only drops `datapilot_data` if it contains zero objects, preserving imported user tables on rollback.
@@ -124,7 +125,7 @@ backend/app/
   TEST_DATABASE_URL="postgresql+psycopg://postgres:<password>@localhost:5432/datapilot_test" \
   PYTHONPATH=backend .venv/bin/python -m unittest discover -s tests -v
   ```
-- **Latest Verified Result:** **198 tests run — 196 passed, 0 failed, 2 skipped** (mocked OpenAI + real PostgreSQL 18.4 / `pgvector` v0.8.1 integration tests: verified; billing exhaustion: correctly handled; live OpenAI smoke, E2E NL-SQL, and live embedding/RAG/combined calls: pending successful API billing).
+- **Latest Verified Result:** **202 tests run — 200 passed, 0 failed, 2 skipped** (mocked OpenAI + real PostgreSQL 18.4 / `pgvector` v0.8.1 integration tests: verified; billing exhaustion: correctly handled; live OpenAI smoke, E2E NL-SQL, and live embedding/RAG/combined/orchestration calls: pending successful API billing).
 
 ---
 

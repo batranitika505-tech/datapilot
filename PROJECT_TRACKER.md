@@ -186,8 +186,22 @@
 
 ---
 
+## Phase 12 — Investigation Planner and Controlled Orchestration (Implemented & Verified; Live OpenAI Pending Billing)
+
+- **Status:** Tested (Mocked OpenAI + real PostgreSQL 18.4/`pgvector` v0.8.1)
+- **Milestones:**
+  - [x] 12.1 — Architecture & lifecycle (`docs/PHASE12_INVESTIGATION_ORCHESTRATION_DESIGN.md`, `ADR-018`)
+  - [x] 12.2 — Question routing (`backend/app/services/question_router.py`, `InvestigationRoute` enum)
+  - [x] 12.3 — Validated DAG planner (`backend/app/services/investigation_planner.py`, `StepType` enum)
+  - [x] 12.4 — Controlled executor & bounded retries (`backend/app/services/investigation_executor.py`)
+  - [x] 12.5 — Checkpoints, `InvestigationStep`/`InvestigationStepAttempt` & recovery (Alembic `00f240f5a3da`)
+  - [x] 12.6 — `/api/investigations/orchestrate`, `/plan`, `/resume` APIs & benchmarks (`test_phase12_routing_and_planning.py`, `test_phase12_orchestration_and_recovery.py`)
+  - [x] 12.7 — Documentation & full regression suite verification
+
+---
+
 ## Progress Summary
 
-- **Completed & Tested:** Phases 1–11 (mocked OpenAI + real PostgreSQL/`pgvector` suite: 196 passed, 0 failed, 2 skipped)
+- **Completed & Tested:** Phases 1–12 (mocked OpenAI + real PostgreSQL/`pgvector` suite: 200 passed, 0 failed, 2 skipped)
 - **Deferred:** Multi-user isolation / RBAC (Phase 16)
 - **Pending External Dependency:** Live OpenAI API verification (awaiting OpenAI Platform billing credits)

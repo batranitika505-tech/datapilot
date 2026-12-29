@@ -70,7 +70,13 @@ flowchart TB
     CombinedSvc --> RAGSvc
     CombinedSvc --> AppDB
 
-    FastAPI -. "Future Phase 12+" .-> Investigation["Investigation Planner, Python Analysis & Verification (Planned)"]
+    InvAPI --> OrchSvc["Investigation Router, DAG Planner & Checkpointed Executor (Phase 12)"]
+    OrchSvc --> NLSQLSvc
+    OrchSvc --> RAGSvc
+    OrchSvc --> CombinedSvc
+    OrchSvc --> AppDB
+
+    FastAPI -. "Future Phase 13+" .-> Investigation["Python Statistical Analysis, Verification & Frontend (Planned)"]
 ```
 
 ---

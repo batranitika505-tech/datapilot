@@ -311,6 +311,10 @@ SET datapilot.managed_schema_ingestion_role = 'custom_ingestion_login';
 
 - `POST /api/investigations/combined`, `GET /api/investigations/combined/{combined_id}` — Coordinates Phase 7 NL-to-SQL (`ask_natural_language_question`), Phase 10 `pgvector` document retrieval (`retrieve_relevant_chunks`), deterministic temporal/group/contradiction comparison (`evidence_comparison.py`), bounded LLM synthesis (`CombinedSynthesisOutput`), strict SQL-execution-ID and chunk-ID validation, causality-claim enforcement (`causation_established=False` for observational correlation), and `CombinedInvestigation` persistence (`41c1dca2815f`). See [docs/PHASE11_COMBINED_INVESTIGATION_DESIGN.md](docs/PHASE11_COMBINED_INVESTIGATION_DESIGN.md).
 
+### Controlled Investigation Planner & Orchestration (Phase 12)
+
+- `POST /api/investigations/orchestrate`, `GET /api/investigations/{investigation_id}/plan`, `POST /api/investigations/{investigation_id}/resume` — Classifies questions into strict `InvestigationRoute` values (`sql_only`, `document_only`, `combined_sql_documents`, `statistical_analysis`, `unanswerable`, `clarification_required`), builds and validates bounded step DAGs (`MAX_PLAN_STEPS=8`, cycle & source checks), executes steps sequentially with checkpoints (`investigation_steps`, `investigation_step_attempts`, Alembic `00f240f5a3da`), retries only transient errors (`MAX_STEP_ATTEMPTS=2`), detects schema/document drift on resume, and serializes concurrent resume requests with `SELECT FOR UPDATE`. See [docs/PHASE12_INVESTIGATION_ORCHESTRATION_DESIGN.md](docs/PHASE12_INVESTIGATION_ORCHESTRATION_DESIGN.md).
+
 ### Outstanding Limitations and Deferred Guarantees
 
 | Item | Correct Status | Details |

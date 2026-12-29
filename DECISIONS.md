@@ -196,3 +196,14 @@ This is an append-only log of key architectural and security decisions. Existing
   3. Introduce a provider-independent `EmbeddingProvider` backed by `OpenAIEmbeddingProvider` (`text-embedding-3-small`, `1536` dims) and extend `LLMProvider` with `answer_from_documents()` using Pydantic Structured Outputs and deterministic citation validation.
   4. Keep retrieval filtering (`status='ready'`, `embedding_model`, optional `document_ids`/`version`) inside SQL, operating within the current single-user boundary until Phase 16 RBAC.
 - **Status:** Accepted
+
+---
+
+## ADR-018: Controlled Service-Based Investigation Orchestration Extending Phase 8 Persistence (Phase 12)
+- **Date:** 2026-12-30
+- **Context:** Phase 12 requires multi-step investigation routing, planning, dependency execution, checkpoints, and safe resumption without introducing LangGraph, microservices, or duplicate investigation tables.
+- **Decision:**
+  1. Implement orchestration as explicit deterministic services (`question_router.py`, `investigation_planner.py`, `investigation_executor.py`) inside the existing FastAPI monolith, using strict `InvestigationRoute` and `StepType` enums so the LLM cannot invent executable tools or step types.
+  2. Extend Phase 8's existing `Investigation` model (`public.investigations`) and `/api/investigations` router rather than creating a competing investigation system, adding `investigation_steps` and `investigation_step_attempts` (Alembic `00f240f5a3da`).
+  3. Execute plan steps sequentially in topological order with checkpoints after plan persistence and each step, bounded retries (`MAX_STEP_ATTEMPTS=2`) for transient errors only, and row-locked (`SELECT FOR UPDATE`) resume with schema/document drift warnings.
+- **Status:** Accepted

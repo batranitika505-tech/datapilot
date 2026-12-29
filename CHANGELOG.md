@@ -4,6 +4,16 @@ All notable verified changes to the project are documented in this file.
 
 ---
 
+## [Phase 12 Completed — Investigation Planner & Controlled Orchestration] — 2026-12-30
+
+### Added
+- **Design & ADR** (`docs/PHASE12_INVESTIGATION_ORCHESTRATION_DESIGN.md`, `ADR-018` in `DECISIONS.md`): Defined controlled service-based orchestration extending Phase 8 `Investigation` without LangGraph or autonomous multi-agent frameworks.
+- **Question Routing & Validated DAG Planning** (`backend/app/schemas/orchestration.py`, `backend/app/services/question_router.py`, `investigation_planner.py`, `backend/app/llm/base.py`): Added strict `InvestigationRoute` and `StepType` enums, Phase 13 statistical capability limitation reporting, and DAG validation (cycles, missing dependencies, duplicate keys, max 8 steps, max depth 6, source availability).
+- **Models, Migration, Executor, Checkpoints & Recovery** (`backend/app/models/investigation.py`, `investigation_step.py`, Alembic `00f240f5a3da`, `backend/app/services/investigation_executor.py`, `backend/app/api/investigations.py`): Added `InvestigationStep` and `InvestigationStepAttempt`, sequential dependency execution, bounded transient retries (`MAX_STEP_ATTEMPTS=2`), `POST /api/investigations/orchestrate`, `GET /api/investigations/{id}/plan`, and `POST /api/investigations/{id}/resume` with `SELECT FOR UPDATE` and schema/document drift detection.
+- **Tests** (`tests/test_phase12_routing_and_planning.py`, `test_phase12_orchestration_and_recovery.py`, `test_migrations.py`): Verified 11 routing cases, 12 planning cases, retries, checkpoints, source drift, concurrent resume, and `00f240f5a3da` upgrade/downgrade/check.
+
+---
+
 ## [Phase 11 Completed — Combined Database + Document Investigation] — 2026-12-30
 
 ### Added
