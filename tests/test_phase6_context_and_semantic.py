@@ -1,3 +1,4 @@
+import threading
 import unittest
 import uuid
 from unittest.mock import patch
@@ -453,6 +454,130 @@ class TestPhase6ContextAndSemanticIntegration(unittest.TestCase, DatasetAPITestB
         self.assertEqual(self.client.delete(f"/api/connections/{conn1_id}/semantic/metrics/{m1['id']}").status_code, 204)
         self.assertEqual(self.client.delete(f"/api/connections/{conn1_id}/semantic/terms/{t1['id']}").status_code, 204)
         self.assertEqual(self.client.delete(f"/api/connections/{conn1_id}/semantic/rules/{r1['id']}").status_code, 204)
+
+    def test_audit_regressions_term_metrics_bridge_tables_byte_budget_and_upsert_concurrency(self):
+        conn1_id = self._register_and_refresh("p6-audit-1")
+        conn2_id = self._register_and_refresh("p6-audit-2")
+
+        m1 = self.client.post(
+            f"/api/connections/{conn1_id}/semantic/metrics",
+            json={
+                "name": "audit_rev",
+                "description": "Audit revenue",
+                "expression": "SUM(sales.orders.total_amt)",
+                "referenced_tables": ["sales.orders"],
+                "referenced_columns": ["sales.orders.total_amt"],
+            },
+        ).json()
+
+        # 1. Term related_metric_ids validation (invalid UUID, missing UUID, cross-connection ID)
+        self.assertEqual(
+            self.client.post(
+                f"/api/connections/{conn1_id}/semantic/terms",
+                json={"term": "bad_uuid", "definition": "x", "related_metric_ids": ["not-a-uuid"]},
+            ).status_code,
+            400,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/connections/{conn1_id}/semantic/terms",
+                json={"term": "missing_mid", "definition": "x", "related_metric_ids": [str(uuid.uuid4())]},
+            ).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/connections/{conn2_id}/semantic/terms",
+                json={"term": "cross_conn_mid", "definition": "x", "related_metric_ids": [m1["id"]]},
+            ).status_code,
+            404,
+        )
+        good_term = self.client.post(
+            f"/api/connections/{conn1_id}/semantic/terms",
+            json={"term": "valid_mid", "definition": "x", "related_metric_ids": [m1["id"]]},
+        )
+        self.assertEqual(good_term.status_code, 201)
+        self.assertEqual(
+            self.client.patch(
+                f"/api/connections/{conn1_id}/semantic/terms/{good_term.json()['id']}",
+                json={"related_metric_ids": [str(uuid.uuid4())]},
+            ).status_code,
+            404,
+        )
+
+        # 2. Intermediate bridge tables included + preloaded relationships reused (no extra DB queries)
+        from app.services import context_retrieval as cr_mod
+
+        orig_discover = cr_mod.discover_join_paths
+        discover_calls = []
+
+        def tracked_discover(*args, **kwargs):
+            discover_calls.append(kwargs)
+            return orig_discover(*args, **kwargs)
+
+        with patch.object(cr_mod, "discover_join_paths", side_effect=tracked_discover):
+            bridge_resp = self.client.post(
+                f"/api/connections/{conn1_id}/context/retrieve",
+                json={"question": "List customers and products", "max_join_depth": 4, "max_tables": 8},
+            )
+        self.assertEqual(bridge_resp.status_code, 200)
+        bridge_data = bridge_resp.json()
+        returned_tables = {t["full_name"] for t in bridge_data["tables"]}
+        self.assertIn("sales.customers", returned_tables)
+        self.assertIn("sales.products", returned_tables)
+        self.assertIn("sales.orders", returned_tables)
+        self.assertIn("sales.order_items", returned_tables)
+        self.assertTrue(len(discover_calls) >= 1)
+        self.assertTrue(all(c.get("relationships") is not None and c.get("skip_connection_check") is True for c in discover_calls))
+
+        # 3. Strict CONTEXT_MAX_RESPONSE_BYTES enforcement even for 1 table
+        with patch.object(settings, "CONTEXT_MAX_RESPONSE_BYTES", 4096):
+            tight_resp = self.client.post(
+                f"/api/connections/{conn1_id}/context/retrieve",
+                json={"question": "customers orders products payments tickets"},
+            )
+            self.assertEqual(tight_resp.status_code, 200)
+            self.assertLessEqual(len(tight_resp.content), 4096)
+            self.assertTrue(tight_resp.json()["truncated"])
+
+        # 4. Concurrent table & column semantic upserts do not raise 500 IntegrityError
+        barrier = threading.Barrier(2)
+        tbl_statuses: list[int] = []
+        col_statuses: list[int] = []
+
+        def worker_tbl(idx: int):
+            barrier.wait(timeout=5)
+            r = self.client.put(
+                f"/api/connections/{conn1_id}/semantic/tables/sales/products",
+                json={"business_description": f"Concurrent table desc {idx}"},
+            )
+            tbl_statuses.append(r.status_code)
+
+        t1 = threading.Thread(target=worker_tbl, args=(1,))
+        t2 = threading.Thread(target=worker_tbl, args=(2,))
+        t1.start()
+        t2.start()
+        t1.join(timeout=5)
+        t2.join(timeout=5)
+        self.assertEqual(tbl_statuses, [200, 200])
+
+        barrier2 = threading.Barrier(2)
+
+        def worker_col(idx: int):
+            barrier2.wait(timeout=5)
+            r = self.client.put(
+                f"/api/connections/{conn1_id}/semantic/tables/sales/products/columns/unit_price",
+                json={"business_description": f"Concurrent col desc {idx}"},
+            )
+            col_statuses.append(r.status_code)
+
+        c1 = threading.Thread(target=worker_col, args=(1,))
+        c2 = threading.Thread(target=worker_col, args=(2,))
+        c1.start()
+        c2.start()
+        c1.join(timeout=5)
+        c2.join(timeout=5)
+        self.assertEqual(col_statuses, [200, 200])
 
 
 if __name__ == "__main__":

@@ -166,6 +166,11 @@ class TestJoinPathDiscovery(unittest.TestCase, DatasetAPITestBase):
             missing = discover_join_paths(db, conn_id, "sales.customers", "sales.orphan")
             self.assertEqual(missing, [])
 
+            # 6. max_paths caps returned paths deterministically without unbounded enumeration
+            capped = discover_join_paths(db, conn_id, "sales.customers", "sales.regions", max_depth=3, max_paths=1)
+            self.assertEqual(len(capped), 1)
+            self.assertEqual(capped[0].path_length, 1)
+
 
 if __name__ == "__main__":
     unittest.main()
