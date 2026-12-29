@@ -4,6 +4,16 @@ All notable verified changes to the project are documented in this file.
 
 ---
 
+## [Phase 11 Completed — Combined Database + Document Investigation] — 2026-12-30
+
+### Added
+- **Design** (`docs/PHASE11_COMBINED_INVESTIGATION_DESIGN.md`): Defined typed evidence structures, deterministic SQL + document comparison, grounded synthesis, `ON DELETE SET NULL` persistence, and partial-failure semantics.
+- **Evidence Schemas, Comparison & LLM Synthesis** (`backend/app/schemas/combined_investigation.py`, `backend/app/services/evidence_comparison.py`, `backend/app/llm/prompts/combined_investigation.py`, `backend/app/llm/base.py`, `openai_provider.py`): Implemented `EvidenceItem`, deterministic temporal/group/contradiction checks (`compare_sql_and_document_evidence`), and `CombinedSynthesisOutput` Structured Outputs.
+- **Model, Migration, Service & APIs** (`backend/app/models/combined_investigation.py`, Alembic `41c1dca2815f`, `backend/app/services/combined_investigation.py`, `backend/app/api/investigations.py`): Added `POST /api/investigations/combined` and `GET /api/investigations/combined/{combined_id}` coordinating Phase 7 NL-to-SQL and Phase 10 `pgvector` retrieval with strict SQL-ID/chunk-ID validation and causality-claim enforcement.
+- **Benchmark & Migration Tests** (`tests/test_phase11_combined_investigation.py`, `tests/test_migrations.py`): Verified all 20 NovaLab combined investigation scenarios and `41c1dca2815f` upgrade/downgrade/check.
+
+---
+
 ## [Phase 10 Independent Audit & Corrections] — 2026-12-30
 
 ### Fixed & Added

@@ -307,6 +307,10 @@ SET datapilot.managed_schema_ingestion_role = 'custom_ingestion_login';
   - Scoped `pgvector` cosine similarity search over `status="ready"` documents, prompt-injection isolation (`<document_evidence>` data-only framing), OpenAI Structured Outputs (`RAGAnswerOutput`), strict citation validation against retrieved chunks, and explicit `insufficient_evidence` responses when evidence is missing or retrieval fails.
   - See [docs/PHASE10_DOCUMENT_INGESTION_RAG_DESIGN.md](docs/PHASE10_DOCUMENT_INGESTION_RAG_DESIGN.md).
 
+### Combined Database + Document Investigation (Phase 11)
+
+- `POST /api/investigations/combined`, `GET /api/investigations/combined/{combined_id}` — Coordinates Phase 7 NL-to-SQL (`ask_natural_language_question`), Phase 10 `pgvector` document retrieval (`retrieve_relevant_chunks`), deterministic temporal/group/contradiction comparison (`evidence_comparison.py`), bounded LLM synthesis (`CombinedSynthesisOutput`), strict SQL-execution-ID and chunk-ID validation, causality-claim enforcement (`causation_established=False` for observational correlation), and `CombinedInvestigation` persistence (`41c1dca2815f`). See [docs/PHASE11_COMBINED_INVESTIGATION_DESIGN.md](docs/PHASE11_COMBINED_INVESTIGATION_DESIGN.md).
+
 ### Outstanding Limitations and Deferred Guarantees
 
 | Item | Correct Status | Details |

@@ -65,7 +65,12 @@ flowchart TB
     RAGSvc --> AppDB
     RAGSvc --> LLM
 
-    FastAPI -. "Future Phase 11+" .-> Investigation["Python Analysis, Combined SQL+RAG & Investigation Planner (Planned)"]
+    InvAPI --> CombinedSvc["Combined Investigation (SQL + RAG + Evidence Comparison + Synthesis)"]
+    CombinedSvc --> NLSQLSvc
+    CombinedSvc --> RAGSvc
+    CombinedSvc --> AppDB
+
+    FastAPI -. "Future Phase 12+" .-> Investigation["Investigation Planner, Python Analysis & Verification (Planned)"]
 ```
 
 ---

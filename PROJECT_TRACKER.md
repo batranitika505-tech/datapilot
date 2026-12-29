@@ -173,8 +173,21 @@
 
 ---
 
+## Phase 11 — Combined Database + Document Investigation (Implemented & Verified; Live OpenAI Pending Billing)
+
+- **Status:** Tested (Mocked OpenAI + real PostgreSQL 18.4/`pgvector` v0.8.1)
+- **Milestones:**
+  - [x] 11.1 — Architecture & design (`docs/PHASE11_COMBINED_INVESTIGATION_DESIGN.md`)
+  - [x] 11.2 — Typed evidence schemas (`backend/app/schemas/combined_investigation.py`)
+  - [x] 11.3 — SQL & RAG coordination (`backend/app/services/combined_investigation.py`)
+  - [x] 11.4 — Deterministic evidence comparison (`backend/app/services/evidence_comparison.py`)
+  - [x] 11.5 — Grounded synthesis, validation & persistence (`CombinedInvestigation` + Alembic `41c1dca2815f`)
+  - [x] 11.6 — `/api/investigations/combined` APIs & 20-scenario NovaLab benchmark (`tests/test_phase11_combined_investigation.py`)
+
+---
+
 ## Progress Summary
 
-- **Completed & Tested:** Phases 1–10 (mocked OpenAI + real PostgreSQL/`pgvector` suite: 191 passed, 0 failed, 2 skipped)
+- **Completed & Tested:** Phases 1–11 (mocked OpenAI + real PostgreSQL/`pgvector` suite: 196 passed, 0 failed, 2 skipped)
 - **Deferred:** Multi-user isolation / RBAC (Phase 16)
 - **Pending External Dependency:** Live OpenAI API verification (awaiting OpenAI Platform billing credits)
