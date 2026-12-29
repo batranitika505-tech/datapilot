@@ -330,7 +330,7 @@ def execute_dataset_import(
     }
 
     try:
-        # Check whether managed schema exists and resolve its owner before DDL
+        # Resolve administrator-provisioned managed schema and its owner (never create it here)
         schema_row = db.execute(
             text(
                 """
@@ -344,18 +344,26 @@ def execute_dataset_import(
         ).mappings().first()
 
         if schema_row is None:
-            db.execute(text(f"CREATE SCHEMA IF NOT EXISTS {MANAGED_DATA_SCHEMA}"))
-            schema_row = db.execute(
-                text(
-                    """
-                    SELECT r.rolname AS schema_owner, current_user AS cur_user
-                    FROM pg_namespace n
-                    JOIN pg_roles r ON r.oid = n.nspowner
-                    WHERE n.nspname = :schema_name
-                    """
-                ),
-                {"schema_name": MANAGED_DATA_SCHEMA},
-            ).mappings().one()
+            msg = (
+                f"Managed data schema '{MANAGED_DATA_SCHEMA}' is not provisioned. "
+                "Run database migrations and administrator provisioning before importing datasets."
+            )
+            db.rollback()
+            _record_failed_import(
+                db,
+                dataset=dataset,
+                destination_database=db_name,
+                destination_table=destination_table,
+                import_config=import_config,
+                column_mapping=column_mapping,
+                inferred_types=inferred_types,
+                confirmed_types=confirmed_types,
+                source_row_count=inferred.total_rows,
+                started_at=started_at,
+                failure_category="schema_not_provisioned",
+                failure_message=msg,
+            )
+            raise IngestionExecutionError(msg)
 
         schema_owner = str(schema_row["schema_owner"])
         cur_user = str(schema_row["cur_user"])

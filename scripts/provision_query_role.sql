@@ -1,5 +1,5 @@
 -- Administrator script to provision the restricted read-only analytical query role
--- and controlled non-superuser managed-schema ownership for DataPilot AI (`datapilot_data`).
+-- and controlled non-superuser NOLOGIN managed-schema ownership for DataPilot AI (`datapilot_data`).
 --
 -- Usage (production default query reader 'datapilot_query_reader'):
 --   Replace 'CHANGE_ME_STRONG_PASSWORD' with a strong secret password.
@@ -8,27 +8,29 @@
 --
 -- Optional configurable overrides (safe identifiers via session settings):
 --   SET datapilot.query_reader_role = 'custom_query_reader';
---   SET datapilot.managed_schema_owner = 'custom_managed_owner';
+--   SET datapilot.managed_schema_owner = 'custom_nologin_managed_owner';
 --   SET datapilot.managed_schema_ingestion_role = 'custom_ingestion_login';
 --   \i scripts/provision_query_role.sql
 --
--- Non-superuser managed-schema ownership & ingestion model:
---   - `datapilot_data` is owned by a single controlled non-superuser NOLOGIN role
+-- Non-superuser NOLOGIN managed-schema ownership & ingestion model:
+--   - `datapilot_data` is ALWAYS owned by a single controlled non-superuser NOLOGIN role
+--     satisfying: NOLOGIN, NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOINHERIT, NOREPLICATION, NOBYPASSRLS.
+--   - Existing schema or database owners that have LOGIN are NEVER silently converted to NOLOGIN;
+--     instead, ownership of `datapilot_data` is transferred to the dedicated NOLOGIN managed owner
 --     (`datapilot_data_owner` by default, or `datapilot.managed_schema_owner`).
---   - When `datapilot.managed_schema_ingestion_role` is configured, it must be an
---     existing non-superuser LOGIN role distinct from the owner and query reader.
---   - The ingestion login is granted `WITH INHERIT FALSE, SET TRUE, ADMIN FALSE`
---     membership in the managed owner so it does NOT inherit CREATE automatically,
---     and must execute `SET LOCAL ROLE <managed_owner>` inside the import transaction
---     (which `backend/app/services/ingestion.py` does before DDL/COPY, restoring via `RESET ROLE`
---     or transaction rollback).
+--   - If `datapilot.managed_schema_owner` is explicitly set to a role with LOGIN or SUPERUSER,
+--     provisioning fails with an explicit error rather than weakening the policy or mutating LOGIN.
+--   - When `datapilot.managed_schema_ingestion_role` is configured, it must be an existing
+--     non-superuser LOGIN role distinct from the owner and query reader, granted
+--     `WITH INHERIT FALSE, SET TRUE, ADMIN FALSE` membership in the managed owner.
+--   - `backend/app/services/ingestion.py` does NOT create `datapilot_data`; it requires the
+--     administrator-provisioned schema, executes `SET LOCAL ROLE <managed_owner>` before
+--     DDL/COPY, and restores via `RESET ROLE` (or `db.rollback()` on failure).
 --   - `CREATE` on `datapilot_data` is revoked from `PUBLIC` and all other non-superuser roles,
---     and any unintended role memberships in `v_managed_owner` are revoked from non-superuser
---     roles so no unauthorized role can inherit or `SET ROLE` into `v_managed_owner`.
+--     and unintended memberships in `v_managed_owner` (`pg_auth_members`) are revoked.
 --   - Global `ALTER DEFAULT PRIVILEGES` revokes `EXECUTE ON FUNCTIONS FROM PUBLIC` and grants
 --     `SELECT ON TABLES` for the actual object-creating roles (`v_managed_owner`, plus
---     `current_user` only if superuser/admin). The ingestion login is NOT granted default
---     function privileges because it cannot create objects without `SET ROLE` to `v_managed_owner`.
+--     `current_user` only if superuser).
 --   - Limitation: PostgreSQL superusers inherently bypass schema ACL and `SET ROLE` checks;
 --     do not use additional superuser roles to create untrusted objects in `datapilot_data`.
 --
@@ -45,14 +47,19 @@ DECLARE
     v_current_super    boolean := false;
     v_db_owner         text;
     v_db_owner_super   boolean := false;
+    v_db_owner_login   boolean := false;
     v_schema_owner     text;
     v_schema_super     boolean := false;
+    v_schema_login     boolean := false;
     v_explicit_owner   text := NULLIF(btrim(current_setting('datapilot.managed_schema_owner', true)), '');
     v_explicit_super   boolean;
+    v_explicit_login   boolean;
     v_ingestion_role   text := NULLIF(btrim(current_setting('datapilot.managed_schema_ingestion_role', true)), '');
     v_ing_super        boolean;
     v_ing_login        boolean;
     v_managed_owner    text;
+    v_fallback_super   boolean;
+    v_fallback_login   boolean;
     v_reader_role      text := COALESCE(
         NULLIF(btrim(current_setting('datapilot.query_reader_role', true)), ''),
         'datapilot_query_reader'
@@ -68,8 +75,8 @@ BEGIN
 
     SELECT rolsuper INTO v_current_super FROM pg_roles WHERE rolname = v_current_user;
 
-    SELECT r.rolname, r.rolsuper
-      INTO v_db_owner, v_db_owner_super
+    SELECT r.rolname, r.rolsuper, r.rolcanlogin
+      INTO v_db_owner, v_db_owner_super, v_db_owner_login
       FROM pg_database d
       JOIN pg_roles r ON r.oid = d.datdba
      WHERE d.datname = v_db_name;
@@ -113,24 +120,30 @@ BEGIN
     -- Ensure managed schema exists
     EXECUTE 'CREATE SCHEMA IF NOT EXISTS datapilot_data';
 
-    SELECT r.rolname, r.rolsuper
-      INTO v_schema_owner, v_schema_super
+    SELECT r.rolname, r.rolsuper, r.rolcanlogin
+      INTO v_schema_owner, v_schema_super, v_schema_login
       FROM pg_namespace n
       JOIN pg_roles r ON r.oid = n.nspowner
      WHERE n.nspname = 'datapilot_data';
 
-    -- Select a single controlled NON-SUPERUSER managed-schema owner
-    -- (distinct from v_reader_role and v_ingestion_role).
+    -- Select a single controlled NON-SUPERUSER NOLOGIN managed-schema owner.
+    -- Never silently disable LOGIN on an existing LOGIN schema or database owner.
     IF v_explicit_owner IS NOT NULL THEN
         IF v_explicit_owner = v_reader_role OR v_explicit_owner = v_ingestion_role THEN
             RAISE EXCEPTION 'Managed schema owner % must be distinct from query reader and ingestion roles', v_explicit_owner;
         END IF;
-        SELECT rolsuper INTO v_explicit_super FROM pg_roles WHERE rolname = v_explicit_owner;
+        SELECT rolsuper, rolcanlogin
+          INTO v_explicit_super, v_explicit_login
+          FROM pg_roles
+         WHERE rolname = v_explicit_owner;
         IF v_explicit_super IS NULL THEN
             RAISE EXCEPTION 'Configured managed_schema_owner % does not exist', v_explicit_owner;
         END IF;
         IF v_explicit_super THEN
             RAISE EXCEPTION 'Configured managed_schema_owner % must not be a PostgreSQL superuser', v_explicit_owner;
+        END IF;
+        IF v_explicit_login THEN
+            RAISE EXCEPTION 'Configured managed_schema_owner % must be NOLOGIN; refusing to disable LOGIN on an existing login role', v_explicit_owner;
         END IF;
         v_managed_owner := v_explicit_owner;
         EXECUTE format(
@@ -139,22 +152,39 @@ BEGIN
         );
     ELSIF v_schema_owner IS NOT NULL
       AND NOT v_schema_super
+      AND NOT v_schema_login
       AND v_schema_owner <> v_reader_role
       AND (v_ingestion_role IS NULL OR v_schema_owner <> v_ingestion_role) THEN
         v_managed_owner := v_schema_owner;
+        EXECUTE format(
+            'ALTER ROLE %I WITH NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS',
+            v_managed_owner
+        );
     ELSIF v_db_owner IS NOT NULL
       AND NOT v_db_owner_super
+      AND NOT v_db_owner_login
       AND v_db_owner <> v_reader_role
       AND (v_ingestion_role IS NULL OR v_db_owner <> v_ingestion_role) THEN
         v_managed_owner := v_db_owner;
+        EXECUTE format(
+            'ALTER ROLE %I WITH NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS',
+            v_managed_owner
+        );
     ELSE
         v_managed_owner := 'datapilot_data_owner';
-        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = v_managed_owner) THEN
+        SELECT rolsuper, rolcanlogin
+          INTO v_fallback_super, v_fallback_login
+          FROM pg_roles
+         WHERE rolname = v_managed_owner;
+        IF v_fallback_super IS NULL THEN
             EXECUTE format(
                 'CREATE ROLE %I WITH NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS',
                 v_managed_owner
             );
         ELSE
+            IF v_fallback_super OR v_fallback_login THEN
+                RAISE EXCEPTION 'Fallback managed_schema_owner % must be a non-superuser NOLOGIN role', v_managed_owner;
+            END IF;
             EXECUTE format(
                 'ALTER ROLE %I WITH NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS',
                 v_managed_owner
@@ -162,7 +192,7 @@ BEGIN
         END IF;
     END IF;
 
-    -- Transfer managed schema ownership to the controlled non-superuser owner if needed
+    -- Transfer managed schema ownership to the controlled non-superuser NOLOGIN owner if needed
     IF v_schema_owner IS DISTINCT FROM v_managed_owner THEN
         EXECUTE format('ALTER SCHEMA datapilot_data OWNER TO %I', v_managed_owner);
     END IF;
@@ -204,7 +234,7 @@ BEGIN
     END LOOP;
 
     -- 2. Revoke any unintended role memberships in v_managed_owner from non-superuser roles
-    --    (preserving only the explicitly authorized ingestion role, which will be granted SET-only below).
+    --    (preserving only the explicitly authorized ingestion role, which gets SET-only below).
     FOR v_member_role IN
         SELECT m.rolname
           FROM pg_auth_members am

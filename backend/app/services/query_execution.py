@@ -187,17 +187,28 @@ class RestrictedQueryEnginePool:
                 cached_sig, cached_eng = cached
                 if cached_sig == sig:
                     return cached_eng
+            start_epoch = self._external_epoch
+            start_gen = self._external_generations.get(conn.id, 0)
+            init_lock = self._external_init_locks.get(conn.id)
+            if init_lock is None:
+                init_lock = threading.Lock()
+                self._external_init_locks[conn.id] = init_lock
 
-        init_lock = self._get_external_init_lock(conn.id)
         with init_lock:
             with self._lock:
+                if (
+                    self._external_epoch != start_epoch
+                    or self._external_generations.get(conn.id, 0) != start_gen
+                ):
+                    raise QueryConfigurationError(
+                        "stale_execution_credentials",
+                        "External connection credentials were invalidated while waiting for initialization.",
+                    )
                 cached = self._external_engines.get(conn.id)
                 if cached is not None:
                     cached_sig, cached_eng = cached
                     if cached_sig == sig:
                         return cached_eng
-                start_epoch = self._external_epoch
-                start_gen = self._external_generations.get(conn.id, 0)
 
             try:
                 exec_pw = decrypt_secret(conn.encrypted_execution_password)
