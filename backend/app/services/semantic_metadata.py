@@ -119,6 +119,37 @@ def _validate_object_references(
         _validate_column_exists(db, connection_id, parts[0], parts[1], parts[2])
 
 
+def _validate_metric_ids(
+    db: Session,
+    connection_id: uuid.UUID,
+    metric_ids: list[str],
+) -> None:
+    if not metric_ids:
+        return
+    parsed_ids: list[uuid.UUID] = []
+    for raw_id in metric_ids:
+        try:
+            parsed_ids.append(uuid.UUID(str(raw_id)))
+        except ValueError as exc:
+            raise SemanticValidationError(f"Invalid metric UUID '{raw_id}'.") from exc
+
+    found_ids = set(
+        db.execute(
+            select(SemanticMetric.id).where(
+                SemanticMetric.connection_id == connection_id,
+                SemanticMetric.id.in_(parsed_ids),
+            )
+        )
+        .scalars()
+        .all()
+    )
+    missing = [str(mid) for mid in parsed_ids if mid not in found_ids]
+    if missing:
+        raise SemanticNotFoundError(
+            f"Referenced metric ID(s) not found for this connection: {', '.join(missing)}"
+        )
+
+
 def validate_metric_expression(expression: str) -> None:
     """
     Validate structural safety of a metric SQL expression using pglast AST parsing
@@ -221,6 +252,30 @@ def upsert_table_semantic(
             is_stale=False,
         )
         db.add(record)
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            existing = db.execute(
+                select(SemanticTableMetadata).where(
+                    SemanticTableMetadata.connection_id == connection_id,
+                    SemanticTableMetadata.schema_name == schema_name,
+                    SemanticTableMetadata.table_name == table_name,
+                )
+            ).scalar_one()
+            if existing.is_confirmed and existing.source == "user_confirmed" and payload.source == "system_inferred":
+                raise SemanticValidationError(
+                    "System-inferred metadata cannot overwrite a user-confirmed table description."
+                )
+            if existing.business_description != payload.business_description:
+                existing.previous_description = existing.business_description
+            existing.business_description = payload.business_description
+            existing.source = payload.source
+            existing.is_confirmed = payload.is_confirmed
+            existing.is_stale = False
+            existing.stale_reason = None
+            record = existing
+            db.commit()
     else:
         if existing.is_confirmed and existing.source == "user_confirmed" and payload.source == "system_inferred":
             raise SemanticValidationError(
@@ -234,8 +289,8 @@ def upsert_table_semantic(
         existing.is_stale = False
         existing.stale_reason = None
         record = existing
+        db.commit()
 
-    db.commit()
     db.refresh(record)
     resp = TableSemanticResponse.model_validate(record)
     resp.synonyms = _table_synonyms(db, connection_id, schema_name, table_name)
@@ -315,6 +370,33 @@ def upsert_column_semantic(
             is_stale=False,
         )
         db.add(record)
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            existing = db.execute(
+                select(SemanticColumnMetadata).where(
+                    SemanticColumnMetadata.connection_id == connection_id,
+                    SemanticColumnMetadata.schema_name == schema_name,
+                    SemanticColumnMetadata.table_name == table_name,
+                    SemanticColumnMetadata.column_name == column_name,
+                )
+            ).scalar_one()
+            if existing.is_confirmed and existing.source == "user_confirmed" and payload.source == "system_inferred":
+                raise SemanticValidationError(
+                    "System-inferred metadata cannot overwrite a user-confirmed column description."
+                )
+            if existing.business_description != payload.business_description:
+                existing.previous_description = existing.business_description
+            existing.business_description = payload.business_description
+            existing.semantic_classification = payload.semantic_classification
+            existing.unit_or_format = payload.unit_or_format
+            existing.source = payload.source
+            existing.is_confirmed = payload.is_confirmed
+            existing.is_stale = False
+            existing.stale_reason = None
+            record = existing
+            db.commit()
     else:
         if existing.is_confirmed and existing.source == "user_confirmed" and payload.source == "system_inferred":
             raise SemanticValidationError(
@@ -330,8 +412,8 @@ def upsert_column_semantic(
         existing.is_stale = False
         existing.stale_reason = None
         record = existing
+        db.commit()
 
-    db.commit()
     db.refresh(record)
     resp = ColumnSemanticResponse.model_validate(record)
     resp.synonyms = _column_synonyms(db, connection_id, schema_name, table_name, column_name)
@@ -727,6 +809,7 @@ def _term_synonyms(db: Session, connection_id: uuid.UUID, term_id: uuid.UUID) ->
 def create_term(db: Session, connection_id: uuid.UUID, payload: TermCreate) -> TermResponse:
     get_connection(db, connection_id)
     _validate_object_references(db, connection_id, payload.related_tables, payload.related_columns)
+    _validate_metric_ids(db, connection_id, payload.related_metric_ids)
     norm_term = normalize_semantic_key(payload.term)
     record = SemanticTerm(
         connection_id=connection_id,
@@ -817,7 +900,9 @@ def update_term(
 
     rel_tables = payload.related_tables if payload.related_tables is not None else record.related_tables
     rel_cols = payload.related_columns if payload.related_columns is not None else record.related_columns
+    rel_metrics = payload.related_metric_ids if payload.related_metric_ids is not None else record.related_metric_ids
     _validate_object_references(db, connection_id, rel_tables, rel_cols)
+    _validate_metric_ids(db, connection_id, rel_metrics)
 
     record.previous_definition = {
         "term": record.term,
