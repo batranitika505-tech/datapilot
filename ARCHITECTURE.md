@@ -101,8 +101,17 @@ flowchart TB
 
 ## 4. Planned / Deferred Architecture (Future Phases)
 
-- User authentication, authorization, and multi-tenant RBAC
-- Natural-language-to-SQL generation, query verification, and controlled analytical SQL execution
+- User authentication, authorization, and multi-tenant RBAC (Phase 16 — `investigations`, `query_executions`, and `natural_language_queries` will enforce principal ownership here)
 - Python-based statistical/analytical execution layer
 - Document ingestion, RAG, and `pgvector` embeddings
 - Next.js / React / Tailwind / Recharts frontend
+
+---
+
+## 5. Outstanding Limitations and Deferred Guarantees
+
+| Item | Correct Status |
+| :--- | :--- |
+| Multi-user isolation | Deferred to Phase 16 |
+| Historical schema reconstruction | Fingerprint available; full reconstruction unavailable unless snapshots are implemented |
+| Live OpenAI verification | Pending API billing credits |

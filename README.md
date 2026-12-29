@@ -290,7 +290,15 @@ SET datapilot.managed_schema_ingestion_role = 'custom_ingestion_login';
 - **Reopen Query (`GET /api/queries/{query_id}`)**: Returns `original_question`, `generated_sql` vs `executed_sql`, non-sensitive `connection_snapshot_json`, execution-time `schema_fingerprint`, `dataset_provenance_json` (versioned `datapilot_data` imports), bounded result snapshot metadata (`result_snapshot_note` when truncated), and `rerun_eligibility`.
 - **Safe Reruns (`POST /api/queries/{query_id}/rerun`)**: Revalidates stored SQL through `pglast` AST and discovered schema metadata, requires explicit parameter re-submission if `had_parameters=true`, rejects reruns (`409 Conflict`) if the live connection was deleted, executes via Phase 5 restricted roles, and creates a new `QueryExecution` linked via `parent_execution_id` without modifying the original record.
 - **Investigations (`/api/investigations`)**: `POST /api/investigations`, `GET /api/investigations`, `GET /api/investigations/{investigation_id}`, and `GET /api/investigations/{investigation_id}/queries` group related manual and NL-to-SQL executions.
-- **Limitations**: Full user authentication / multi-user isolation is scheduled for Phase 16 (Phase 8 operates within a single-user/local-development boundary); `schema_fingerprint` identifies the execution-time schema version without storing full historical DDL. See [docs/PHASE8_QUERY_HISTORY_DESIGN.md](docs/PHASE8_QUERY_HISTORY_DESIGN.md).
+- See [docs/PHASE8_QUERY_HISTORY_DESIGN.md](docs/PHASE8_QUERY_HISTORY_DESIGN.md).
+
+### Outstanding Limitations and Deferred Guarantees
+
+| Item | Correct Status | Details |
+| :--- | :--- | :--- |
+| Multi-user isolation | Deferred to Phase 16 | No user authentication or RBAC is implemented yet; Phase 8 operates within a single-user/local-development boundary and exposes no cross-user ownership claims. |
+| Historical schema reconstruction | Fingerprint available; full reconstruction unavailable | `QueryExecution.schema_fingerprint` preserves the execution-time schema version across refreshes, but full immutable DDL snapshots are not stored. |
+| Live OpenAI verification | Pending API billing credits | `OPENAI_API_KEY` loads and authenticates, and `billing_quota_exceeded` (429) is handled without unnecessary retries; live structured-output/E2E verification awaits API credits. |
 
 ---
 

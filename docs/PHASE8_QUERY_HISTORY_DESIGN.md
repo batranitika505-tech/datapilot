@@ -61,3 +61,13 @@ DataPilot AI does not yet implement user authentication or RBAC (scheduled for P
 - Phase 8 does **not** invent fake user IDs or claim cross-user history isolation.
 - All endpoints currently operate within a single-user/local-development security boundary.
 - `investigations` and `query_executions` are structured so an `owner_id` / `principal_id` column and authorization filter can be added cleanly in Phase 16.
+
+---
+
+## 6. Outstanding Limitations and Deferred Guarantees
+
+| Item | Correct Status |
+|---|---|
+| Multi-user isolation | Deferred to Phase 16 |
+| Historical schema reconstruction | Fingerprint available; full reconstruction unavailable unless snapshots are implemented |
+| Live OpenAI verification | Pending API billing credits |

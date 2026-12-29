@@ -116,27 +116,49 @@
 
 ---
 
-## Phase 7 — Natural Language to SQL (In Progress)
+## Phase 7 — Natural Language to SQL (Implemented; Live OpenAI Pending Billing)
 
-- **Status:** In Progress
+- **Status:** Implemented & Tested (Mocked/PostgreSQL); Pending External Dependency (OpenAI API billing credits)
 - **Milestones:**
   - [x] 7.0 — Architecture & design (`docs/PHASE7_NL_SQL_DESIGN.md`, `ADR-014`)
-  - [ ] 7.1 — OpenAI provider abstraction, config & structured outputs
-  - [ ] 7.2 — Question interpretation & deterministic date resolution
-  - [ ] 7.3 — Phase 6 context integration
-  - [ ] 7.4 — Structured SQL generation & reference validation
-  - [ ] 7.5 — Parameterized SQL validation & restricted execution
-  - [ ] 7.6 — Controlled bounded SQL correction
-  - [ ] 7.7 — Result explanation, `NaturalLanguageQuery` model/migration & `/api/nl-sql/ask`
-  - [ ] 7.8 — 25+ question benchmark, security tests & final verification
+  - [x] 7.1 — OpenAI provider abstraction, config, structured outputs & non-retryable billing error handling
+  - [x] 7.2 — Question interpretation & deterministic date resolution
+  - [x] 7.3 — Phase 6 context integration
+  - [x] 7.4 — Structured SQL generation & scope-aware CTE/subquery/schema validation
+  - [x] 7.5 — Parameterized SQL validation & restricted execution
+  - [x] 7.6 — Controlled bounded SQL correction
+  - [x] 7.7 — Result explanation, `NaturalLanguageQuery` model/migration (`b2a5a8399cea`) & `/api/nl-sql/ask`
+  - [x] 7.8 — 29-case NovaLab benchmark & security tests
+  - [ ] 7.9 — Live OpenAI structured-output & E2E verification (**Pending external dependency: OpenAI API billing credits**)
+
+---
+
+## Phase 8 — Query History and Reproducibility (Implemented & Verified)
+
+- **Status:** Implemented & Tested (single-user boundary; multi-user isolation deferred to Phase 16)
+- **Milestones:**
+  - [x] 8.1 — Architecture audit & design (`docs/PHASE8_QUERY_HISTORY_DESIGN.md`, `ADR-015`)
+  - [x] 8.2 — `Investigation` model, provenance columns & Alembic migration (`19d5e7bdd298`)
+  - [x] 8.3 — Provenance capture across manual SQL & NL-to-SQL (`schema_fingerprint`, `dataset_provenance_json`, `connection_snapshot_json`)
+  - [x] 8.4 — Lightweight filtered `/api/queries/history`, reopen provenance & `/api/investigations`
+  - [x] 8.5 — Safe revalidated reruns (`POST /api/queries/{query_id}/rerun`)
+  - [x] 8.6 — Security, connection deletion & schema/dataset preservation tests
+  - [ ] 8.7 — Multi-user isolation (**Deferred to Phase 16**)
+
+---
+
+## Outstanding Limitations and Deferred Guarantees
+
+| Item | Correct Status |
+|---|---|
+| Multi-user isolation | Deferred to Phase 16 |
+| Historical schema reconstruction | Fingerprint available; full reconstruction unavailable unless snapshots are implemented |
+| Live OpenAI verification | Pending API billing credits |
 
 ---
 
 ## Progress Summary
 
-- **Completed Milestones:** Phase 1–5 (all), Phase 6 (6.1–6.3)
-- **Pending Milestones:** Phase 7+ (NL-to-SQL, RAG, Analysis, Frontend)
-- **Currently Active Milestone:** Phase 6 Completed & Verified
-- **Blocked Items:** None
-- **Latest Completed Work:** Phase 6 Independent Audit & Corrections (`131/131` tests passing)
-- **Next Recommended Task:** Review Phase 5 commits and plan Phase 6 (NL-to-SQL / Investigation Orchestration)
+- **Completed & Tested:** Phases 1–8 (mocked/PostgreSQL suite: 164 passed, 0 failed, 2 skipped)
+- **Deferred:** Multi-user isolation / RBAC (Phase 16)
+- **Pending External Dependency:** Live OpenAI API verification (awaiting OpenAI Platform billing credits)

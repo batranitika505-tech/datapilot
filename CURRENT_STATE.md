@@ -101,6 +101,13 @@ backend/app/
 - `GET /api/queries/history` — List persisted query execution metadata ordered by `created_at` descending (`200`, optional `?connection_id=...&limit=...&offset=...`).
 - `GET /api/queries/{query_id}` — Retrieve full query execution metadata and stored bounded result snapshot (`200` / `404` / `422`).
 
+### NL-to-SQL & Query History / Reproducibility (Phases 7–8)
+- `POST /api/nl-sql/ask` — NL-to-SQL via `OpenAIProvider` (`openai==3.76.1`), Phase 6 context, `pglast` + schema validation, Phase 5 restricted execution, bounded retries, grounded explanation, and `NaturalLanguageQuery` persistence.
+- `GET /api/queries/history` — Lightweight paginated query history (`load_only`) filtered by `connection_id`, `investigation_id`, `status`, `query_source`, `dataset_id`, `start_date`, `end_date`.
+- `GET /api/queries/{query_id}` — Reopen historical execution with provenance, `schema_fingerprint`, `dataset_provenance_json`, `connection_snapshot_json`, `result_snapshot_note`, and `rerun_eligibility`.
+- `POST /api/queries/{query_id}/rerun` — Safe revalidated rerun creating a linked child `QueryExecution`.
+- `POST /api/investigations`, `GET /api/investigations`, `GET /api/investigations/{investigation_id}`, `GET /api/investigations/{investigation_id}/queries` — Lightweight investigation grouping.
+
 ---
 
 ## 5. Test Suite & Latest Verified Results
@@ -110,20 +117,14 @@ backend/app/
   TEST_DATABASE_URL="postgresql+psycopg://postgres:<password>@localhost:5432/datapilot_test" \
   PYTHONPATH=backend .venv/bin/python -m unittest discover -s tests -v
   ```
-- **Latest Verified Result:** **131 tests passed** (full suite re-run after Phase 6 independent audit & corrections: `test_join_path.py`: 1, `test_phase6_context_and_semantic.py`: 3, `test_migrations.py`: 2, plus Phases 1–5).
+- **Latest Verified Result:** **165 tests run — 163 passed, 0 failed, 2 skipped** (live OpenAI smoke & E2E tests skipped unless `RUN_LIVE_OPENAI_TESTS=1` and API credits are available).
 
 ---
 
-## 6. Known Limitations
+## 6. Outstanding Limitations and Deferred Guarantees
 
-- Only PostgreSQL external connections (`db_type="postgresql"`) are supported in Phase 3.
-- `DATAPILOT_ENCRYPTION_KEY` must be configured in `.env` / environment before registering or decrypting external connections.
-- Rotating `DATAPILOT_ENCRYPTION_KEY` requires re-entering stored connection passwords (single active Fernet key).
-- Schema refresh replaces the latest normalized snapshot in-place and returns the diff at refresh time rather than retaining historical snapshot rows.
-
----
-
-## 7. Exact Next Steps
-
-1. Review the uncommitted Phase 3 changes and commit them when ready.
-2. Begin planning Phase 4 (NL-to-SQL / controlled query execution & analysis) on top of this verified connection and schema metadata foundation.
+| Item | Correct Status |
+| :--- | :--- |
+| Multi-user isolation | Deferred to Phase 16 (single-user/local-development boundary; no fake ownership fields) |
+| Historical schema reconstruction | Fingerprint available; full reconstruction unavailable unless snapshots are implemented |
+| Live OpenAI verification | Pending API billing credits (`OPENAI_API_KEY` loads & authenticates; `billing_quota_exceeded` 429 handled without retry) |

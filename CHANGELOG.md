@@ -4,6 +4,15 @@ All notable verified changes to the project are documented in this file.
 
 ---
 
+## [Phase 8 Final Corrections & Limitation Management] — 2026-12-29
+
+### Fixed & Clarified
+- **Non-retryable OpenAI billing quota handling** (`backend/app/llm/openai_provider.py`, `tests/test_llm_provider.py`): Classified `RateLimitError` with `credit_balance_exhausted`, `insufficient_quota`, or `billing_hard_limit_reached` as `billing_quota_exceeded` and raised immediately without unnecessary retries.
+- **Secret-safety & schema-note regression tests** (`tests/test_phase8_query_history_and_reproducibility.py`): Added `test_phase8_endpoints_never_expose_secrets_and_reject_invalid_ids` and verified `schema_snapshot_note` persistence across schema refreshes.
+- **Outstanding Limitations & Deferred Guarantees**: Synchronized `README.md`, `ARCHITECTURE.md`, `CURRENT_STATE.md`, `PROJECT_TRACKER.md`, `DECISIONS.md`, and `docs/PHASE8_QUERY_HISTORY_DESIGN.md` to clearly distinguish implemented/tested behavior from Phase 16 multi-user isolation, fingerprint-only schema provenance, and pending OpenAI billing verification.
+
+---
+
 ## [Phase 8 Completed — Query History & Reproducibility] — 2026-12-29
 
 ### Added
