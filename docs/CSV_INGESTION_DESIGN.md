@@ -72,8 +72,8 @@ Inference streams the entire CSV row-by-row in bounded memory (`csv.reader`) so 
 ## 5. Missing, Malformed Values & Upload Limits
 
 - **Null Handling**: Empty fields (`""`) and whitespace-only fields are treated as SQL `NULL` during inference and `COPY` (`NULL ''`).
-- **Atomic Failure Policy**: Malformed rows (wrong column count, invalid quoting, encoding errors, or values incompatible with confirmed types) fail the import atomically. No partial rows or partial tables are committed.
-- **Configurable Upload Size Limit**: `Settings.MAX_UPLOAD_SIZE_BYTES` (default `10 MB`, configurable via `.env`). Uploads stream to disk in 64 KB chunks while enforcing the size limit on the fly.
+- **Strict CSV Parsing & Atomic Failure Policy**: Both inference and `COPY` ingestion use `csv.reader(f, strict=True)`. Malformed rows (wrong column count, unclosed quoted fields, invalid quote placement, encoding errors, or values incompatible with confirmed types) fail the import atomically (`400 Bad Request` for CSV format errors). No partial rows or partial tables are committed.
+- **Disk-Backed Upload Streaming**: `POST /api/datasets/upload` streams chunks directly to a temporary file on disk without accumulating the full file in memory, enforcing `Settings.MAX_UPLOAD_SIZE_BYTES` (default `10 MB`, configurable via `.env`) while receiving data, and atomically promotes the validated file via `os.replace`.
 
 ---
 

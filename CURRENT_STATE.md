@@ -2,9 +2,9 @@
 
 **Last Updated:** 2026-12-29
 **Current Branch:** `main`
-**Latest Verified Commit:** `09d153d` (`docs: add backend setup and API documentation`)
-**Uncommitted Changes:** Phase 3 implementation, migrations, tests, and tracker documentation (plus `datapilot.zip` untracked in root)
-**Current Phase / Milestone:** Phase 4 — CSV-to-Database Ingestion (Completed & Verified)
+**Latest Verified Commit:** `bbef08b` (`fix(migrations): preserve imported data on downgrade`)
+**Uncommitted Changes:** None (documentation synced; untracked `.zip` archives excluded)
+**Current Phase / Milestone:** Phase 4 — CSV-to-Database Ingestion (Verified)
 
 ---
 
@@ -54,14 +54,14 @@ backend/app/
 - **Database Engine:** PostgreSQL 18.4 via `postgresql+psycopg` (`SQLAlchemy==2.1.8`).
 - **Alembic Head:** `ded6ebb3354e` (`create dataset_imports table and datapilot_data schema`, revising `44aa0e9b2789` -> `74a2d4b2a52c` -> `f424885817e6`).
 - **Managed Data Schema:** `datapilot_data` (stores imported CSV PostgreSQL tables).
-- **Tables:**
-  - `datasets`
-  - `database_connections`
-  - `discovered_schemas` (`ON DELETE CASCADE` from `database_connections`)
-  - `discovered_tables` (`ON DELETE CASCADE` from `discovered_schemas` & `database_connections`)
-  - `discovered_columns` (`ON DELETE CASCADE` from `discovered_tables`)
-  - `discovered_relationships` (`ON DELETE CASCADE` from `database_connections` & `discovered_tables`)
-  - `discovered_indexes` (`ON DELETE CASCADE` from `discovered_tables`)
+- **Tables (`public` schema):**
+  - `public.datasets`
+  - `public.dataset_imports` (Phase 4 import lineage & versioning)
+  - `public.database_connections`
+  - `public.discovered_schemas`, `public.discovered_tables`, `public.discovered_columns`, `public.discovered_relationships`, `public.discovered_indexes`
+- **Managed Data Schema (`datapilot_data`):**
+  - Stores user-imported CSV relational tables (`{base}_v1`, `{base}_v2`, etc.).
+  - Phase 4 Alembic downgrade (`ded6ebb3354e`) drops `public.dataset_imports` and only drops `datapilot_data` if it contains zero objects, preserving imported user tables on rollback.
 
 ---
 
@@ -92,7 +92,7 @@ backend/app/
   TEST_DATABASE_URL="postgresql+psycopg://postgres:<password>@localhost:5432/datapilot_test" \
   PYTHONPATH=backend .venv/bin/python -m unittest discover -s tests -v
   ```
-- **Latest Verified Result:** **97 tests passed in 3.297s** (Phases 1–3: 87 tests; Phase 4: `test_type_inference.py`: 6, `test_ingestion_api.py`: 4).
+- **Latest Verified Result:** **105 tests passed in 7.0+s** (Phases 1–3: 89 tests including streaming upload tests; Phase 4: `test_type_inference.py`: 9, `test_ingestion_api.py`: 6, `test_migrations.py`: 1).
 
 ---
 

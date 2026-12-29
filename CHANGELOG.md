@@ -29,6 +29,16 @@ All notable verified changes to the project are documented in this file.
 
 ---
 
+## [Phase 4 Final Corrections] — 2026-12-29
+
+### Fixed
+- **Disk-backed upload streaming** (`backend/app/api/datasets.py`, `backend/app/services/dataset.py`): Replaced in-memory `bytearray` accumulation with `_stream_upload_to_temp_file` streaming chunks directly to a temporary file on disk, enforcing `MAX_UPLOAD_SIZE_BYTES` on the fly, profiling from disk (`parse_and_profile_csv_path`), and atomically promoting via `os.replace` (`create_dataset_from_file`).
+- **Strict CSV parsing** (`backend/app/services/type_inference.py`, `backend/app/services/ingestion.py`): Enabled `csv.reader(..., strict=True)` across type inference and `COPY` ingestion, catching `csv.Error`/`UnicodeDecodeError` with clean transaction rollback and HTTP `400` responses.
+- **Safe migration downgrade** (`alembic/versions/ded6ebb3354e_create_dataset_imports_table_and_.py`): Replaced `DROP SCHEMA IF EXISTS datapilot_data CASCADE` with an emptiness check so `datapilot_data` and all imported user tables survive downgrade.
+
+### Added
+- Upload streaming & oversized temp-file cleanup tests (`tests/test_datasets_api.py`), strict CSV quoting tests (`tests/test_type_inference.py`, `tests/test_ingestion_api.py`), and isolated scratch-DB migration downgrade/re-upgrade tests (`tests/test_migrations.py`); total suite 105/105 passing.
+
 ## [Phase 4 Completed — CSV-to-Database Ingestion] — 2026-12-29
 
 ### Added

@@ -184,7 +184,7 @@ Interactive documentation:
 
 All dataset endpoints are prefixed with `/api/datasets`:
 - `POST /api/datasets/inspect` — In-memory CSV inspection & profiling (`200 OK`). Does not enforce the 255-character filename limit.
-- `POST /api/datasets/upload` — Exclusive file creation (`open("xb")`) with chunked streaming size enforcement and PostgreSQL persistence (`201 Created`). Enforces filename length `<= 255` characters.
+- `POST /api/datasets/upload` — Streams chunks directly to a temporary file on disk (no full-file in-memory `bytearray`/`bytes` buffer), enforces `MAX_UPLOAD_SIZE_BYTES` on the fly, profiles from disk, and atomically promotes to `{dataset_id}.csv` with PostgreSQL persistence (`201 Created`). Enforces filename length `<= 255` characters.
 - `GET /api/datasets/` — List uploaded datasets ordered by `created_at` descending (`200 OK`).
 - `GET /api/datasets/{dataset_id}` — Retrieve dataset details by UUID (`200 OK`, `404 Not Found`, `422 Unprocessable Entity`).
 - `POST /api/datasets/{dataset_id}/import/preview` — Stream CSV from disk to infer normalized PostgreSQL column names, types (preserving leading-zero identifiers as `TEXT`), sample values, and proposed versioned table name in `datapilot_data` (`200 OK`, `404 Not Found`, `400 Bad Request`).
@@ -220,7 +220,7 @@ All connection endpoints are prefixed with `/api/connections`:
 ## Validation, Security & Error Handling
 
 - **Dataset Validation**: `.csv` extension (`400`), filename `<= 255` chars on upload (`400`), `<= 10 MB` (`413`), non-empty (`400`), valid CSV with `>= 1` column (`400`), valid UUIDs (`422`).
-- **File & DB Safety**: Exclusive `"xb"` file creation, compensating rollback and file unlink on DB failure, and global `Exception` handler returning sanitized JSON `{"detail": "Internal server error"}` (`500`).
+- **File & DB Safety**: Disk-backed chunked upload streaming (`_stream_upload_to_temp_file`) with atomic promotion (`os.replace`), strict CSV parsing (`csv.reader(..., strict=True)`) rejecting malformed quoting, compensating rollback and file unlink on DB failure, safe Alembic downgrade preserving non-empty `datapilot_data` tables, and global `Exception` handler returning sanitized JSON `{"detail": "Internal server error"}` (`500`).
 - **Least-Privilege Recommendation**: Supply a dedicated read-only PostgreSQL role for external connections rather than a superuser account.
 - **Current Security Limitation**: User authentication and authorization (RBAC) are not yet implemented in Phase 3; do not expose the API publicly without an authenticating proxy or access controls.
 
@@ -265,4 +265,7 @@ PYTHONPATH=backend python -m unittest tests/test_type_inference.py -v
 
 TEST_DATABASE_URL="postgresql+psycopg://postgres:your_password@localhost:5432/datapilot_test" \
 PYTHONPATH=backend python -m unittest tests/test_ingestion_api.py -v
+
+TEST_DATABASE_URL="postgresql+psycopg://postgres:your_password@localhost:5432/datapilot_test" \
+PYTHONPATH=backend python -m unittest tests/test_migrations.py -v
 ```
