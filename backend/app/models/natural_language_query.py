@@ -17,10 +17,17 @@ class NaturalLanguageQuery(Base):
         default=uuid.uuid4,
     )
 
-    connection_id: Mapped[uuid.UUID] = mapped_column(
+    connection_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("database_connections.id", ondelete="CASCADE"),
-        nullable=False,
+        ForeignKey("database_connections.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
+    investigation_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("investigations.id", ondelete="SET NULL"),
+        nullable=True,
         index=True,
     )
 
@@ -57,6 +64,16 @@ class NaturalLanguageQuery(Base):
 
     generated_sql: Mapped[str | None] = mapped_column(
         Text,
+        nullable=True,
+    )
+
+    initial_generated_sql: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )
+
+    schema_fingerprint: Mapped[str | None] = mapped_column(
+        String(64),
         nullable=True,
     )
 
