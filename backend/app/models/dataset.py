@@ -3,7 +3,7 @@ from datetime import datetime
 
 from sqlalchemy import DateTime, Integer, JSON, String, func
 from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
 
@@ -51,4 +51,12 @@ class Dataset(Base):
         DateTime(timezone=True),
         server_default=func.now(),
         nullable=False
+    )
+
+    imports = relationship(
+        "DatasetImport",
+        back_populates="dataset",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="DatasetImport.created_at.desc()",
     )

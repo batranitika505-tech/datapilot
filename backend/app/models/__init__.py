@@ -1,5 +1,6 @@
 from app.models.connection import DatabaseConnection
 from app.models.dataset import Dataset
+from app.models.dataset_import import DatasetImport
 from app.models.schema_metadata import (
     DiscoveredColumn,
     DiscoveredIndex,
@@ -10,6 +11,7 @@ from app.models.schema_metadata import (
 
 __all__ = [
     "Dataset",
+    "DatasetImport",
     "DatabaseConnection",
     "DiscoveredSchema",
     "DiscoveredTable",

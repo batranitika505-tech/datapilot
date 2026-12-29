@@ -22,6 +22,9 @@ class Settings(BaseSettings):
     # Encryption key for external database credentials (Fernet base64 key)
     DATAPILOT_ENCRYPTION_KEY: str | None = None
 
+    # Maximum CSV upload size in bytes (default 10 MB, configurable up to 500 MB)
+    MAX_UPLOAD_SIZE_BYTES: int = Field(default=10 * 1024 * 1024, ge=1024, le=500 * 1024 * 1024)
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

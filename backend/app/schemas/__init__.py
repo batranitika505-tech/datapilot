@@ -15,10 +15,26 @@ from app.schemas.connection import (
     TableDiffResponse,
 )
 from app.schemas.dataset import DatasetDetail, DatasetSummary
+from app.schemas.dataset_import import (
+    ALLOWED_IMPORT_POSTGRES_TYPES,
+    ColumnOverride,
+    DatasetImportResponse,
+    ImportColumnPreview,
+    ImportExecuteRequest,
+    ImportPreviewRequest,
+    ImportPreviewResponse,
+)
 
 __all__ = [
     "DatasetDetail",
     "DatasetSummary",
+    "ALLOWED_IMPORT_POSTGRES_TYPES",
+    "ColumnOverride",
+    "ImportColumnPreview",
+    "ImportPreviewRequest",
+    "ImportPreviewResponse",
+    "ImportExecuteRequest",
+    "DatasetImportResponse",
     "ConnectionCreate",
     "ConnectionUpdate",
     "ConnectionResponse",
