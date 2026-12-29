@@ -1,6 +1,6 @@
 # DataPilot AI - Backend
 
-DataPilot AI is an evidence-driven AI data investigation platform. This backend provides high-performance CSV dataset ingestion, validation, statistical profiling, and metadata persistence built with FastAPI, SQLAlchemy 2.0, Alembic, and PostgreSQL.
+DataPilot AI is an evidence-driven AI data investigation platform. This backend provides CSV dataset ingestion, statistical profiling, external PostgreSQL database connection management, encrypted credential storage, catalog-based schema discovery, and normalized schema metadata persistence built with FastAPI, SQLAlchemy 2.0, Alembic, and PostgreSQL.
 
 ---
 
@@ -15,68 +15,74 @@ DataPilot AI is an evidence-driven AI data investigation platform. This backend 
 - [API Documentation & Endpoints](#api-documentation--endpoints)
   - [System Endpoints](#system-endpoints)
   - [Dataset Endpoints](#dataset-endpoints)
-- [Validation & Error Handling](#validation--error-handling)
+  - [Database Connection & Schema Inspection Endpoints](#database-connection--schema-inspection-endpoints)
+- [Validation, Security & Error Handling](#validation-security--error-handling)
 - [Testing & Test Safety](#testing--test-safety)
 
 ---
 
 ## Architecture & Module Organization
 
-The backend enforces a clean separation of concerns across presentation, domain logic, and persistence layers:
+The backend enforces a clean separation of concerns across presentation, domain logic, and persistence layers, as well as strict separation between the **DataPilot Application Database** and **External Analytical PostgreSQL Databases**:
 
 ```text
 datapilot/
 ├── alembic/                      # Database migration scripts (Alembic)
-│   ├── versions/                 # Revision scripts (e.g. f424885817e6_create_datasets_table.py)
+│   ├── versions/                 # Revision scripts (datasets, database_connections, schema_metadata)
 │   └── env.py                    # Alembic migration environment (reads app.database.engine)
 ├── alembic.ini                   # Alembic configuration
 ├── backend/                      # Backend application source
 │   ├── app/
 │   │   ├── api/                  # API presentation layer (HTTP routes & validation)
-│   │   │   ├── __init__.py       # Aggregates system & dataset routers into api_router
+│   │   │   ├── __init__.py       # Aggregates system, dataset, & connection routers into api_router
+│   │   │   ├── connections.py    # REST endpoints for external DB connections & schema inspection
 │   │   │   ├── datasets.py       # REST endpoints for dataset upload, inspect, and retrieval
 │   │   │   └── system.py         # System welcome and database health check endpoints
 │   │   ├── models/               # SQLAlchemy ORM database models
-│   │   │   ├── __init__.py       # Re-exports Dataset model
-│   │   │   └── dataset.py        # Dataset entity mapping to 'datasets' table
+│   │   │   ├── __init__.py       # Exports all ORM models
+│   │   │   ├── connection.py     # DatabaseConnection entity ('database_connections' table)
+│   │   │   ├── dataset.py        # Dataset entity ('datasets' table)
+│   │   │   └── schema_metadata.py# DiscoveredSchema, Table, Column, Relationship, Index models
 │   │   ├── schemas/              # Pydantic validation & response schemas
-│   │   │   ├── __init__.py       # Re-exports DatasetSummary and DatasetDetail
-│   │   │   └── dataset.py        # DatasetSummary (listing) and DatasetDetail (full view)
+│   │   │   ├── __init__.py       # Re-exports Dataset & Connection/Schema schemas
+│   │   │   ├── connection.py     # Request/response models (never expose passwords)
+│   │   │   └── dataset.py        # DatasetSummary and DatasetDetail
 │   │   ├── services/             # Business & domain logic layer
 │   │   │   ├── __init__.py       # Re-exports service functions & domain exceptions
-│   │   │   └── dataset.py        # CSV parsing, profiling, exclusive file creation, transactions
+│   │   │   ├── connection.py     # Connection CRUD, credential rotation, deletion, testing
+│   │   │   ├── connection_manager.py # Isolated external engines, timeouts, read-only defaults
+│   │   │   ├── crypto.py         # Fernet authenticated encryption-at-rest for DB passwords
+│   │   │   ├── dataset.py        # CSV parsing, profiling, exclusive file creation, transactions
+│   │   │   ├── schema_discovery.py # PostgreSQL catalog-based schema discovery
+│   │   │   └── schema_metadata.py  # SHA-256 fingerprinting, diffing, partial-safe atomic refresh
 │   │   ├── config.py             # Application settings validated with Pydantic BaseSettings
-│   │   ├── database.py           # Database URL construction, engine pool, and session generator
+│   │   ├── database.py           # Application DB URL construction, engine pool, and session generator
 │   │   ├── datasets.py           # Backward-compatible re-export shim for legacy imports
 │   │   ├── main.py               # FastAPI application factory (create_app), lifespan, global 500 handler
 │   │   └── profiling.py          # Dataframe statistical profiling engine
 │   └── requirements.txt          # Production and development dependencies
 ├── data/                         # Local storage
 │   └── uploads/                  # Ingested CSV files stored as {dataset_id}.csv
+├── docs/
+│   └── PROJECT_SPEC.md           # Project specification
 ├── tests/                        # Automated test suite
-│   ├── fixtures.py               # Shared test base, DB isolation safety checks, mock data
-│   ├── test_config.py            # Settings validation and precedence tests
-│   ├── test_database_lifecycle.py# Connection pool and session lifecycle tests
-│   ├── test_dataset_service.py   # Service-layer business logic and storage tests
-│   ├── test_datasets_api.py      # End-to-end dataset API integration tests
-│   ├── test_profiling.py         # Statistical profiling unit tests
-│   └── test_system_api.py        # App factory, health check, and backward-compatibility tests
 ├── .env.example                  # Environment configuration template
 └── README.md                     # Backend documentation
 ```
 
 ### Architectural Principles
 
-1. **API Router Layer (`backend/app/api/`)**: Focuses strictly on HTTP-level concerns: receiving `UploadFile` requests, parsing headers, verifying basic size/extension constraints, managing file close lifecycles, and mapping service exceptions to HTTP status codes.
-2. **Service Layer (`backend/app/services/dataset.py`)**: Completely decoupled from FastAPI. Accepts native Python types (`bytes`, `str`, `Session`, `Path`). Handles CSV parsing, statistical profiling, exclusive file creation (`open("xb")`), directory resolution (with external upload path fallbacks), database transactions, compensating file unlinking on commit failure, and retrieval queries.
-3. **Database & Lifecycle Layer (`backend/app/database.py`, `backend/app/main.py`)**: Implements engine connection pooling with automatic disposal during FastAPI `lifespan` shutdown, explicit transaction rollbacks on route exceptions, and safe session closure.
+1. **Dual-Database Separation**: `backend/app/database.py` manages only DataPilot's internal application PostgreSQL database. External analytical PostgreSQL databases are managed separately by `ConnectionManager` (`backend/app/services/connection_manager.py`) with isolated, bounded engines and automatic cache invalidation on credential rotation or deletion.
+2. **Read-Only External Inspection**: External inspection engines set `default_transaction_read_only=on` in connection arguments and execute `SET TRANSACTION READ ONLY` during catalog discovery so DataPilot cannot mutate user databases.
+3. **Credential Protection**: External database passwords are encrypted at rest using Fernet (`cryptography.fernet.Fernet`) with `DATAPILOT_ENCRYPTION_KEY`. Passwords are never stored in plaintext, logged, or returned in API responses.
+4. **Thin Routers & Service Layer**: `backend/app/api/` handles HTTP parsing, status codes, and exception mapping; `backend/app/services/` contains all business logic, storage, and database operations.
 
 ---
 
 ## Requirements
 
 - Python 3.11+ (Python 3.13 supported)
-- PostgreSQL 14+
+- PostgreSQL 14+ (verified on PostgreSQL 18.4)
 - Virtual environment (`venv`)
 
 ---
@@ -98,7 +104,10 @@ datapilot/
    ```bash
    cp .env.example .env
    ```
-   Edit `.env` with your PostgreSQL database credentials and settings.
+   Edit `.env` with your PostgreSQL database credentials and generate a Fernet encryption key for external connection credentials:
+   ```bash
+   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+   ```
 
 4. **Ensure PostgreSQL is running**:
    PostgreSQL must be active, and the configured target database (e.g. `datapilot`) must exist before executing database migrations.
@@ -107,13 +116,7 @@ datapilot/
 
 ## Environment Configuration
 
-Configuration is loaded from environment variables and an optional `.env` file via `pydantic-settings`. Template settings are documented in `.env.example`:
-
-```bash
-cp .env.example .env
-```
-
-### Configuration Variables
+Configuration is loaded from environment variables and an optional `.env` file via `pydantic-settings`. Template settings are documented in `.env.example`.
 
 | Variable | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
@@ -121,37 +124,27 @@ cp .env.example .env
 | `DB_USER` | `str \| None` | `None` | Database user (required if `DATABASE_URL` is omitted). |
 | `DB_PASSWORD` | `str \| None` | `None` | Database password (required if `DATABASE_URL` is omitted). |
 | `DB_HOST` | `str` | `"localhost"` | Database hostname or IP address. |
-| `DB_PORT` | `int` | `5432` | Database port (validated between `1` and `65535`). |
+| `DB_PORT` | `int` | `5432` | Database port (`1`–`65535`). |
 | `DB_NAME` | `str` | `"datapilot"` | Database name. |
-| `DB_POOL_SIZE` | `int` | `5` | SQLAlchemy connection pool size (validated between `1` and `100`). |
-| `DB_MAX_OVERFLOW`| `int` | `10` | Maximum connection overflow above pool size (validated between `0` and `100`). |
-| `DB_POOL_TIMEOUT` | `int` | `30` | Seconds to wait before timing out on pool checkout (validated between `1` and `300`). |
-| `DB_POOL_RECYCLE` | `int` | `1800` | Seconds after which idle connections are recycled (validated between `60` and `86400`). |
-| `TEST_DATABASE_URL`| `str \| None` | `None` | **Isolated test database URL**. Required to run integration tests; must end with `_test`. |
-
-> **Precedence & Validation Rule**: You may configure either a complete `DATABASE_URL` or discrete variables (`DB_USER`, `DB_PASSWORD`, etc.). If `DATABASE_URL` is provided, `DB_USER` and `DB_PASSWORD` may be omitted. If `DATABASE_URL` is omitted, both `DB_USER` and `DB_PASSWORD` are strictly required. Unknown extra keys in `.env` are safely ignored (`extra="ignore"`).
+| `DB_POOL_SIZE` | `int` | `5` | SQLAlchemy connection pool size (`1`–`100`). |
+| `DB_MAX_OVERFLOW` | `int` | `10` | Maximum connection overflow (`0`–`100`). |
+| `DB_POOL_TIMEOUT` | `int` | `30` | Pool checkout timeout in seconds (`1`–`300`). |
+| `DB_POOL_RECYCLE` | `int` | `1800` | Idle connection recycle seconds (`60`–`86400`). |
+| `DATAPILOT_ENCRYPTION_KEY` | `str \| None` | `None` | Fernet base64 encryption key required to encrypt/decrypt external database credentials. |
+| `TEST_DATABASE_URL` | `str \| None` | `None` | **Isolated test database URL**. Required for integration tests; must end with `_test`. |
 
 ---
 
 ## Database Setup & Migrations
 
-### 1. Create the Database
-
-PostgreSQL must be running before creating the database. Using `psql`:
+### 1. Create Databases
 
 ```sql
 CREATE DATABASE datapilot;
-```
-
-For running the automated test suite, create an isolated test database whose name ends in `_test`:
-
-```sql
 CREATE DATABASE datapilot_test;
 ```
 
 ### 2. Run Database Migrations
-
-Alembic manages schema migrations. The configured database must exist before running migrations:
 
 ```bash
 # Apply all pending migrations
@@ -160,27 +153,19 @@ PYTHONPATH=backend alembic upgrade head
 # View current migration revision
 PYTHONPATH=backend alembic current
 
-# Revert the latest migration (if needed)
-PYTHONPATH=backend alembic downgrade -1
+# Verify models match migration head
+PYTHONPATH=backend alembic check
 ```
 
 ---
 
 ## Running the Server
 
-Start the application with Uvicorn bound to local interface `127.0.0.1`:
-
 ```bash
-# Using uvicorn directly
 PYTHONPATH=backend uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
-
-# Or via Python module
-PYTHONPATH=backend python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-### Interactive API Documentation
-
-Once running, interactive documentation is available at:
+Interactive documentation:
 - **Swagger UI**: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
 - **ReDoc**: [http://127.0.0.1:8000/redoc](http://127.0.0.1:8000/redoc)
 - **OpenAPI JSON**: [http://127.0.0.1:8000/openapi.json](http://127.0.0.1:8000/openapi.json)
@@ -191,201 +176,80 @@ Once running, interactive documentation is available at:
 
 ### System Endpoints
 
-#### `GET /`
-Returns a welcome message confirming the service is active.
-- **Status Code**: `200 OK`
-- **Response**:
-  ```json
-  {
-    "message": "Welcome to DataPilot AI!"
-  }
-  ```
-
-#### `GET /health/db`
-Performs a live connectivity check against PostgreSQL (`SELECT 1`).
-- **Status Code**:
-  - `200 OK`: Database connected.
-    ```json
-    {
-      "status": "healthy",
-      "database": "connected"
-    }
-    ```
-  - `503 Service Unavailable`: Database unreachable or connection failure.
-    ```json
-    {
-      "detail": "Database connection failed"
-    }
-    ```
-
----
+- `GET /` — Returns welcome message (`200 OK`).
+- `GET /health/db` — Live PostgreSQL `SELECT 1` check (`200 OK` or `503 Service Unavailable`).
 
 ### Dataset Endpoints
 
-All dataset endpoints are prefixed with `/api/datasets`.
+All dataset endpoints are prefixed with `/api/datasets`:
+- `POST /api/datasets/inspect` — In-memory CSV inspection & profiling (`200 OK`). Does not enforce the 255-character filename limit.
+- `POST /api/datasets/upload` — Exclusive file creation (`open("xb")`) and PostgreSQL persistence (`201 Created`). Enforces filename length `<= 255` characters.
+- `GET /api/datasets/` — List uploaded datasets ordered by `created_at` descending (`200 OK`).
+- `GET /api/datasets/{dataset_id}` — Retrieve dataset details by UUID (`200 OK`, `404 Not Found`, `422 Unprocessable Entity`).
 
-#### `POST /api/datasets/inspect`
-Inspects a CSV file in memory without saving it to disk or PostgreSQL. Generates column metadata and statistical profiles. (Note: Enforces `.csv` extension, non-empty, and `<= 10 MB` size constraints, but does not enforce the 255-character filename limit required for database persistence).
-- **Content-Type**: `multipart/form-data`
-- **Request Body**: `file` (binary CSV file)
-- **Status Code**: `200 OK`
-- **Response**:
-  ```json
-  {
-    "filename": "employees.csv",
-    "total_rows": 3,
-    "total_columns": 4,
-    "columns": [
-      { "name": "name", "data_type": "object" },
-      { "name": "age", "data_type": "int64" },
-      { "name": "salary", "data_type": "int64" },
-      { "name": "city", "data_type": "object" }
-    ],
-    "profile": {
-      "total_missing_values": 0,
-      "duplicate_rows": 0,
-      "columns": [
-        {
-          "name": "age",
-          "data_type": "int64",
-          "missing_values": 0,
-          "unique_values": 3,
-          "statistics": {
-            "count": 3,
-            "mean": 30.0,
-            "std": 5.0,
-            "min": 25.0,
-            "median": 30.0,
-            "max": 35.0
-          }
-        }
-      ]
-    }
-  }
-  ```
+### Database Connection & Schema Inspection Endpoints
 
-#### `POST /api/datasets/upload`
-Uploads, parses, profiles, exclusively stores (`open("xb")`), and persists a dataset in PostgreSQL. Enforces filename length `<= 255` characters.
-- **Content-Type**: `multipart/form-data`
-- **Request Body**: `file` (binary CSV file)
-- **Status Code**: `201 Created`
-- **Response Model**: `DatasetDetail`
-- **Response**:
-  ```json
-  {
-    "id": "c3d4e5f6-a7b8-1234-5678-9abcdef01234",
-    "filename": "employees.csv",
-    "total_rows": 3,
-    "total_columns": 4,
-    "created_at": "2026-11-19T10:00:00Z",
-    "columns": [...],
-    "profile": {...}
-  }
-  ```
+All connection endpoints are prefixed with `/api/connections`:
 
-#### `GET /api/datasets/`
-Lists all persisted datasets ordered by `created_at` descending.
-- **Status Code**: `200 OK`
-- **Response Model**: `list[DatasetSummary]`
-- **Response**:
-  ```json
-  [
-    {
-      "id": "c3d4e5f6-a7b8-1234-5678-9abcdef01234",
-      "filename": "employees.csv",
-      "total_rows": 3,
-      "total_columns": 4,
-      "created_at": "2026-11-19T10:00:00Z"
-    }
-  ]
-  ```
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `POST` | `/api/connections` | Register an external PostgreSQL connection (`201 Created`, `409 Conflict` on duplicate name). Encrypts password with Fernet; never returns passwords. |
+| `GET` | `/api/connections` | List registered connections (`200 OK`). |
+| `GET` | `/api/connections/{connection_id}` | Get connection metadata (`200 OK`, `404 Not Found`). |
+| `PATCH` | `/api/connections/{connection_id}` | Update connection settings or rotate password (`200 OK`). Invalidates cached engine; clears stale metadata if host/port/database changes. |
+| `DELETE` | `/api/connections/{connection_id}` | Delete connection, stored secret, cached engine, and cascaded metadata (`204 No Content`). Does not modify the external database. |
+| `POST` | `/api/connections/{connection_id}/test` | Execute a safe read-only connectivity check (`200 OK`) returning `success`, `status`, `error_category`, `message`, `tested_at`, and `server_version`. |
+| `GET` | `/api/connections/{connection_id}/schemas` | List stored discovered schemas (`200 OK`). |
+| `GET` | `/api/connections/{connection_id}/tables` | List stored tables, views, and materialized views (`200 OK`, optional `?schema_name=...`). |
+| `GET` | `/api/connections/{connection_id}/tables/{table}` | Inspect stored table columns, PostgreSQL types, PKs, indexes, and FK relationships (`200 OK`, `404 Not Found`, `409 Conflict` if ambiguous without `?schema_name=...`). |
+| `POST` | `/api/connections/{connection_id}/refresh` | Run live catalog discovery, compute deterministic SHA-256 fingerprint and structural diff, and persist updates atomically (`200 OK`, `502`/`503` on external DB failure). |
 
-#### `GET /api/datasets/{dataset_id}`
-Retrieves detailed metadata, column types, and statistical profile for a single dataset by UUID.
-- **Status Code**:
-  - `200 OK`: Dataset found (`DatasetDetail`).
-  - `404 Not Found`: Dataset ID does not exist (`{"detail": "Dataset not found"}`).
-  - `422 Unprocessable Entity`: `dataset_id` is not a valid UUID string.
+#### Schema Refresh, Partial Discovery & Fingerprinting
+- **Partial Discovery Preservation**: If a previously discovered schema becomes inaccessible (`is_accessible=False`), its existing metadata is preserved and marked `is_accessible=False` (`preserved_schemas`), rather than silently deleted. Schemas confirmed absent on the server are cleanly removed (`removed_schemas`).
+- **Deterministic Fingerprint & Diff**: Computes a SHA-256 `schema_fingerprint` over canonical sorted schemas, tables, `table_type`, columns (including `ordinal_position`, types, nullability, defaults, PK/FK flags), indexes, and relationships (including composite FK column order), while excluding volatile `estimated_rows` and timestamps.
 
 ---
 
-## Validation & Error Handling
+## Validation, Security & Error Handling
 
-DataPilot AI uses strict validation and standardized JSON error responses across all routes.
-
-### Validation Rules
-
-1. **File Extension**: Must end with `.csv` (case-insensitive).
-   - Violation: `400 Bad Request` $\rightarrow$ `{"detail": "Only CSV files are allowed"}`
-2. **Filename Length**: Must not exceed 255 characters (enforced by the upload endpoint, not the inspect endpoint).
-   - Violation: `400 Bad Request` $\rightarrow$ `{"detail": "Filename must not exceed 255 characters"}`
-3. **Payload Size**: File size must not exceed 10 MB (10,485,760 bytes).
-   - Violation: `413 Payload Too Large` $\rightarrow$ `{"detail": "File size must not exceed 10 MB"}`
-4. **Non-Empty File**: Payload must contain at least 1 byte.
-   - Violation: `400 Bad Request` $\rightarrow$ `{"detail": "Uploaded file is empty"}`
-5. **CSV Structure & Headers**:
-   - Empty CSV / whitespace-only: `400 Bad Request` $\rightarrow$ `{"detail": "CSV contains no data or column headers"}`
-   - Corrupt or invalid character encoding: `400 Bad Request` $\rightarrow$ `{"detail": "Invalid CSV format or encoding"}`
-   - Headerless / zero-column dataframe: `400 Bad Request` $\rightarrow$ `{"detail": "CSV must contain at least one column"}`
-6. **UUID Validation**: Path parameters expecting UUIDs are validated by FastAPI.
-   - Violation: `422 Unprocessable Entity` $\rightarrow$ FastAPI standard validation detail list.
-
-### Persistence Safety & Failure Recovery
-
-- **Exclusive File Creation**: Files are created with mode `"xb"` (`open(storage_path, "xb")`). If a file with the target name already exists, it is never overwritten or deleted.
-- **Compensating Rollback & File Unlink**:
-  - If database persistence (`db.commit()` or `db.refresh()`) raises `SQLAlchemyError`, the transaction is rolled back and the newly created upload file is unlinked from disk.
-  - Returns `500 Internal Server Error` $\rightarrow$ `{"detail": "Failed to save dataset metadata"}`.
-  - Rollback or unlinking errors are safely caught and never mask the primary database error.
-- **Partial File Write Cleanup**:
-  - If writing to disk fails midway (`OSError`), the partial file is removed.
-  - Returns `500 Internal Server Error` $\rightarrow$ `{"detail": "Failed to store uploaded CSV file"}`.
-- **Global Server Error Sanitization**:
-  - All uncaught `Exception` instances are captured by the global application error handler, logged server-side via `logger.exception`, and returned as generic JSON: `500 Internal Server Error` $\rightarrow$ `{"detail": "Internal server error"}`.
-  - Raw SQL statements, filesystem paths, and Python tracebacks are never exposed to clients.
+- **Dataset Validation**: `.csv` extension (`400`), filename `<= 255` chars on upload (`400`), `<= 10 MB` (`413`), non-empty (`400`), valid CSV with `>= 1` column (`400`), valid UUIDs (`422`).
+- **File & DB Safety**: Exclusive `"xb"` file creation, compensating rollback and file unlink on DB failure, and global `Exception` handler returning sanitized JSON `{"detail": "Internal server error"}` (`500`).
+- **Least-Privilege Recommendation**: Supply a dedicated read-only PostgreSQL role for external connections rather than a superuser account.
+- **Current Security Limitation**: User authentication and authorization (RBAC) are not yet implemented in Phase 3; do not expose the API publicly without an authenticating proxy or access controls.
 
 ---
 
 ## Testing & Test Safety
 
-### Test Isolation Guardrail
-
-To prevent accidental data loss in development environments, the test suite enforces strict database safety rules:
-1. Integration tests **strictly require** the `TEST_DATABASE_URL` environment variable.
-2. The database name in `TEST_DATABASE_URL` **must end in `_test`** (e.g., `datapilot_test`).
-3. The test suite automatically compares normalized host, port, and database names and **aborts immediately** if `TEST_DATABASE_URL` matches the development `DATABASE_URL`.
-
-### Running Tests
-
-Execute tests from the repository root with the virtual environment activated (`source .venv/bin/activate`). Setting `PYTHONPATH=backend` is required so Python can locate the `app` package.
-
-Execute the full test suite using Python's `unittest` runner:
+Execute tests from the repository root with the virtual environment activated (`source .venv/bin/activate`) and `PYTHONPATH=backend`. Integration tests require `TEST_DATABASE_URL` ending in `_test` and automatically abort if it matches the development database.
 
 ```bash
+# Full test suite
 TEST_DATABASE_URL="postgresql+psycopg://postgres:your_password@localhost:5432/datapilot_test" \
 PYTHONPATH=backend python -m unittest discover -s tests -v
-```
 
-### Running Specific Test Modules
-
-```bash
-# Configuration and environment validation tests (database-independent)
+# Database-independent unit tests
 PYTHONPATH=backend python -m unittest tests/test_config.py -v
-
-# Connection pool and session lifecycle tests (database-independent)
 PYTHONPATH=backend python -m unittest tests/test_database_lifecycle.py -v
-
-# Statistical profiling unit tests (database-independent)
 PYTHONPATH=backend python -m unittest tests/test_profiling.py -v
-
-# System endpoints, health checks, and backward-compatibility tests
 PYTHONPATH=backend python -m unittest tests/test_system_api.py -v
 
-# Dataset service-layer unit and storage tests (requires test DB)
+# PostgreSQL integration & Phase 3 acceptance tests (requires test DB)
 TEST_DATABASE_URL="postgresql+psycopg://postgres:your_password@localhost:5432/datapilot_test" \
 PYTHONPATH=backend python -m unittest tests/test_dataset_service.py -v
 
-# Dataset API integration and error handling tests (requires test DB)
 TEST_DATABASE_URL="postgresql+psycopg://postgres:your_password@localhost:5432/datapilot_test" \
 PYTHONPATH=backend python -m unittest tests/test_datasets_api.py -v
+
+TEST_DATABASE_URL="postgresql+psycopg://postgres:your_password@localhost:5432/datapilot_test" \
+PYTHONPATH=backend python -m unittest tests/test_connection_architecture.py -v
+
+TEST_DATABASE_URL="postgresql+psycopg://postgres:your_password@localhost:5432/datapilot_test" \
+PYTHONPATH=backend python -m unittest tests/test_schema_discovery.py -v
+
+TEST_DATABASE_URL="postgresql+psycopg://postgres:your_password@localhost:5432/datapilot_test" \
+PYTHONPATH=backend python -m unittest tests/test_schema_metadata.py -v
+
+TEST_DATABASE_URL="postgresql+psycopg://postgres:your_password@localhost:5432/datapilot_test" \
+PYTHONPATH=backend python -m unittest tests/test_connections_api.py -v
 ```

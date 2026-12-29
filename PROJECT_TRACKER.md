@@ -1,0 +1,97 @@
+# DataPilot AI — Project Tracker
+
+**Project Name:** DataPilot AI
+**Product Purpose:** Evidence-driven AI data investigation platform (`Question → Plan → Query and retrieve → Analyze → Verify → Explain`)
+**Current Phase:** Phase 3 — Database Connection and Management
+**Current Milestone:** Phase 3 Completed (Milestones 3.1–3.5 Verified)
+**Overall Progress:** Phases 1, 2, and 3 Completed
+**Last Updated:** 2026-12-29
+
+---
+
+## Phase Progress
+
+| Phase | Title | Status | Summary |
+|---|---|---|---|
+| Phase 1 | Data Foundation | Completed | CSV inspection, upload, profiling, metadata persistence, listing, detail retrieval, Alembic setup, and upload hardening. |
+| Phase 2 | Backend Architecture & Reliability | Completed | Test DB safety, router/app factory reorganization, config & pool lifecycle, dataset service layer, global error handling, and README. |
+| Phase 3 | Database Connection and Management | Completed | External PostgreSQL connection management, Fernet credential encryption, catalog-based schema discovery, metadata persistence, SHA-256 fingerprinting, inspection APIs, and security/acceptance tests. |
+| Future | NL-to-SQL, RAG, Analysis & Frontend | Not Started | Out of scope for Phase 3. |
+
+---
+
+## Phase 1 — Data Foundation (Completed)
+
+- **Status:** Completed
+- **Implemented Functionality:**
+  - `POST /api/datasets/inspect`, `POST /api/datasets/upload`, `GET /api/datasets/`, `GET /api/datasets/{dataset_id}`
+  - Automatic statistical profiling (`backend/app/profiling.py`)
+  - `Dataset` SQLAlchemy model and initial Alembic migration (`f424885817e6`)
+  - Upload validation, UUID filenames, and external upload directory path hardening
+- **Tests Completed:** Profiling unit tests (`5`), dataset API integration tests (`22` total including Phase 2 additions)
+- **Known Limitations:** Uploaded CSVs are stored as files and metadata only; they are not imported into queryable relational tables.
+
+---
+
+## Phase 2 — Backend Architecture & Reliability (Completed)
+
+- **Status:** Completed
+- **Milestones:**
+  - [x] 2.1 — Test and migration reliability (`TEST_DATABASE_URL` `_test` isolation guardrails)
+  - [x] 2.2 — API routing & `create_app()` factory (`backend/app/api/`, `app/datasets.py` shim)
+  - [x] 2.3 — Configuration & database lifecycle (optional `DATABASE_URL`, pool bounds, `lifespan` `engine.dispose()`, `get_db()` rollback)
+  - [x] 2.4 — Dataset service layer (`backend/app/services/dataset.py`, exclusive `"xb"` file creation, cleanup hardening)
+  - [x] 2.5 — API reliability & error handling (`DatasetDatabaseError` handling in list/detail, global `Exception` JSON 500 handler)
+  - [x] 2.6 — Final backend verification & documentation (`README.md`)
+- **Tests Completed:** 61/61 tests passing (`test_config.py`, `test_database_lifecycle.py`, `test_dataset_service.py`, `test_datasets_api.py`, `test_profiling.py`, `test_system_api.py`)
+
+---
+
+## Phase 3 — Database Connection and Management (Completed)
+
+### Milestone 3.1 — Database Connection Architecture
+- [x] Install and pin `cryptography` for Fernet encryption-at-rest
+- [x] Add `DATAPILOT_ENCRYPTION_KEY` to `Settings` and `.env.example` placeholder
+- [x] Implement credential encryption/decryption service (`backend/app/services/crypto.py`)
+- [x] Create `DatabaseConnection` SQLAlchemy model and Alembic migration (`74a2d4b2a52c`)
+- [x] Implement `ConnectionManager` (safe URL construction, timeouts, read-only session options, engine cache/invalidation, driver error classification)
+- [x] Implement connection service operations (create, list, get, update/rotate credentials, delete, test connectivity)
+- [x] Write and verify unit/integration tests for connection lifecycle, error handling, rotation, and secret protection (`tests/test_connection_architecture.py`: 10/10 passing)
+
+### Milestone 3.2 — PostgreSQL Schema Discovery
+- [x] Implement PostgreSQL catalog queries (`pg_namespace`, `pg_class`, `pg_attribute`, `pg_type`, `pg_constraint`, `pg_index`, `pg_description`)
+- [x] Discover schemas (excluding system schemas by default, handling permissions gracefully)
+- [x] Discover tables, views, and materialized views with estimated row counts (`reltuples`) and comments
+- [x] Discover columns with accurate PostgreSQL types, nullability, defaults, PK/FK flags, and comments
+- [x] Discover composite primary keys, foreign keys, and indexes (distinguishing expressions from columns)
+- [x] Write and verify schema discovery tests against a real PostgreSQL test database (`tests/test_schema_discovery.py`: 2/2 passing)
+
+### Milestone 3.3 — Schema Metadata Storage & Refresh
+- [x] Create normalized metadata models (`DiscoveredSchema`, `DiscoveredTable`, `DiscoveredColumn`, `DiscoveredRelationship`, `DiscoveredIndex`) and Alembic migration (`44aa0e9b2789`)
+- [x] Implement deterministic SHA-256 `schema_fingerprint` calculation
+- [x] Implement transactional schema refresh with diff detection (added/removed/changed tables and columns)
+- [x] Write and verify metadata persistence, fingerprinting, and refresh failure rollback tests (`tests/test_schema_metadata.py`: 3/3 passing)
+
+### Milestone 3.4 — Database Inspection APIs
+- [x] Define Pydantic request/response schemas (`backend/app/schemas/connection.py`) ensuring secrets are never exposed
+- [x] Implement `/api/connections` router (`POST`, `GET`, `GET /{id}`, `PATCH /{id}`, `DELETE /{id}`, `POST /{id}/test`, `GET /{id}/schemas`, `GET /{id}/tables`, `GET /{id}/tables/{table}`, `POST /{id}/refresh`)
+- [x] Wire `connections_router` into `api_router`
+- [x] Write and verify API endpoint tests (`tests/test_connections_api.py`)
+
+### Milestone 3.5 — Security, Reliability & Acceptance Testing
+- [x] Verify secret protection (responses, logs, exception messages)
+- [x] Verify connection isolation, read-only inspection, and resource cleanup
+- [x] Execute full Phase 3 end-to-end PostgreSQL acceptance test (`test_end_to_end_phase3_acceptance_and_secret_protection`)
+- [x] Run complete test suite (87/87 passing) + `git diff --check`
+- [x] Finalize all project tracker documentation
+
+---
+
+## Progress Summary
+
+- **Completed Milestones:** Phase 1 (all), Phase 2 (2.1–2.6), Phase 3 (3.1–3.5)
+- **Pending Milestones:** Future phases (NL-to-SQL, RAG, Analysis, Frontend)
+- **Currently Active Milestone:** Phase 3 Completed — Ready for Review
+- **Blocked Items:** None
+- **Latest Completed Work:** Phase 3 Database Connection & Management (Milestones 3.1–3.5, 87/87 tests passing)
+- **Next Recommended Task:** Review uncommitted Phase 3 changes and commit when ready, then plan Phase 4 (NL-to-SQL / Query & Analysis)

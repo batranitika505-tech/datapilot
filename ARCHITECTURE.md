@@ -1,0 +1,67 @@
+# DataPilot AI — Architecture
+
+This document distinguishes **Implemented Architecture** (Phases 1–3) from **Planned / Deferred Architecture** (Phase 4 and beyond).
+
+---
+
+## 1. High-Level Architecture (Implemented vs. Planned)
+
+```mermaid
+flowchart TB
+    Client["API Client / Swagger UI"] --> FastAPI["FastAPI App (create_app, lifespan, global 500 handler)"]
+    FastAPI --> SystemAPI["System Router (/, /health/db)"]
+    FastAPI --> DatasetsAPI["Datasets Router (/api/datasets/*)"]
+    FastAPI --> ConnectionsAPI["Connections Router (/api/connections/*)"]
+
+    DatasetsAPI --> DatasetSvc["Dataset Service (CSV parse, profile, 'xb' storage)"]
+    DatasetSvc --> AppDB[("DataPilot Application PostgreSQL DB")]
+
+    ConnectionsAPI --> ConnSvc["Connection Service & Fernet Crypto"]
+    ConnectionsAPI --> MetaSvc["Schema Metadata & Fingerprint Service"]
+    ConnSvc --> ConnMgr["ConnectionManager (Isolated Bounded Engines)"]
+    MetaSvc --> ConnMgr
+    MetaSvc --> SchemaDisc["Schema Discovery Service (pg_catalog, Read-Only)"]
+    SchemaDisc -- "Read-Only Catalog Queries" --> ExtDB[("External Analytical PostgreSQL DBs")]
+    MetaSvc -- "Normalized Metadata & Fingerprints" --> AppDB
+
+    FastAPI -. "Future Phase 4+" .-> NL2SQL["NL-to-SQL / Investigation & RAG (Planned)"]
+```
+
+---
+
+## 2. Dual-Database Separation (Implemented)
+
+1. **DataPilot Application Database (`backend/app/database.py`)**:
+   - Dedicated synchronous SQLAlchemy `engine`, `SessionLocal`, and `get_db()` dependency.
+   - Disposed on shutdown via FastAPI `lifespan`.
+   - Stores DataPilot-owned records: `datasets`, `database_connections` (with Fernet-encrypted passwords), `discovered_schemas`, `discovered_tables`, `discovered_columns`, `discovered_relationships`, and `discovered_indexes`.
+2. **External Analytical Databases (`backend/app/services/connection_manager.py`)**:
+   - User-registered PostgreSQL databases inspected for schema discovery.
+   - Isolated engines created per connection via `URL.create("postgresql+psycopg", ...)` with `connect_timeout`, bounded pool (`pool_size=2`, `max_overflow=3`), and `default_transaction_read_only=on`.
+   - Never shared with or used to replace the application database engine.
+   - Automatically invalidated and disposed on credential rotation, setting changes, connection deletion, or application shutdown.
+
+---
+
+## 3. Implemented Backend Components (Phases 1–3)
+
+- **API Layer (`backend/app/api/`)**: Thin FastAPI routers (`system.py`, `datasets.py`, `connections.py`) handling HTTP request validation, dependency injection, and mapping domain exceptions to HTTP status codes.
+- **Credential Protection (`backend/app/services/crypto.py`)**: Authenticated Fernet encryption-at-rest keyed by `DATAPILOT_ENCRYPTION_KEY`. Passwords are never stored in plaintext, logged, or serialized in API responses.
+- **Schema Discovery (`backend/app/services/schema_discovery.py`)**: Read-only (`SET TRANSACTION READ ONLY`) PostgreSQL catalog queries (`pg_namespace`, `pg_class`, `pg_attribute`, `pg_type`, `pg_attrdef`, `pg_constraint`, `pg_index`, `pg_am`, `pg_description`) with `has_schema_privilege` checks for graceful partial discovery and `reltuples` estimated row counts.
+- **Metadata Persistence & Fingerprinting (`backend/app/services/schema_metadata.py`)**:
+  - Normalized ORM models linked with `ON DELETE CASCADE`.
+  - Deterministic SHA-256 `schema_fingerprint` excluding timestamps and volatile `estimated_rows`.
+  - Structured `SchemaDiff` detecting added/removed/modified tables, `table_type` changes, column changes (including `ordinal_position`, types, nullability, defaults, PK/FK flags), index changes, and relationship changes (including composite FK column ordering).
+  - Atomic transactional refresh that updates accessible schemas, preserves prior metadata for inaccessible schemas (`is_accessible=False`), and removes schemas confirmed absent.
+- **Dataset Service (`backend/app/services/dataset.py`)**: CSV parsing, profiling (`profiling.py`), exclusive `"xb"` file storage, and compensating rollback cleanup.
+- **Error Handling (`backend/app/main.py`)**: Global `Exception` handler logging server-side via `logger.exception` and returning sanitized `{"detail": "Internal server error"}` JSON.
+
+---
+
+## 4. Planned / Deferred Architecture (Future Phases)
+
+- User authentication, authorization, and multi-tenant RBAC
+- Natural-language-to-SQL generation, query verification, and controlled analytical SQL execution
+- Python-based statistical/analytical execution layer
+- Document ingestion, RAG, and `pgvector` embeddings
+- Next.js / React / Tailwind / Recharts frontend

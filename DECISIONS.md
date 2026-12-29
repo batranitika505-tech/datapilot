@@ -1,0 +1,69 @@
+# DataPilot AI — Architectural Decision Log
+
+This is an append-only log of key architectural and security decisions. Existing decisions are never silently altered; any change is recorded as a new superseding ADR.
+
+---
+
+## ADR-001: Keep Synchronous SQLAlchemy Monolith
+- **Date:** 2026-12-29
+- **Context:** Phase 3 adds external PostgreSQL connection management and schema discovery to an existing synchronous FastAPI + SQLAlchemy 2.0 + `psycopg` backend.
+- **Decision:** Keep synchronous SQLAlchemy (`Session`, `create_engine`, `psycopg`) across Phase 3 services and routers.
+- **Reason:** Matches existing `backend/app/database.py` and Alembic setup; avoids mixing sync/async engines or rewriting working dataset services.
+- **Alternatives Considered:** Switching to `asyncpg` + `AsyncSession`.
+- **Consequences:** Simpler transaction management and testing; FastAPI automatically runs sync route handlers in its threadpool.
+- **Status:** Accepted
+
+---
+
+## ADR-002: Strict Separation of Application DB and External Analytical DBs
+- **Date:** 2026-12-29
+- **Context:** DataPilot needs to store its own metadata while connecting to arbitrary user-registered PostgreSQL databases.
+- **Decision:** Keep `backend/app/database.py` exclusively for the DataPilot application database and introduce a separate `ConnectionManager` for external analytical PostgreSQL engines.
+- **Reason:** Prevents credential bleed, connection pool exhaustion, or accidental overwrite of internal application state.
+- **Alternatives Considered:** Dynamic engine swapping on a shared registry.
+- **Consequences:** Clear isolation boundary; each external connection manages its own bounded engine and lifecycle.
+- **Status:** Accepted
+
+---
+
+## ADR-003: Fernet Authenticated Encryption-at-Rest for External DB Passwords
+- **Date:** 2026-12-29
+- **Context:** External PostgreSQL passwords must be stored in the application database so DataPilot can reconnect for testing and schema refreshes, without storing plaintext passwords.
+- **Decision:** Add the `cryptography` library and use `cryptography.fernet.Fernet` (AES-128-CBC + HMAC-SHA256) with `DATAPILOT_ENCRYPTION_KEY` supplied via environment configuration.
+- **Reason:** Industry-standard authenticated symmetric encryption; detects tampering or wrong keys cleanly via `InvalidToken`.
+- **Alternatives Considered:** Stdlib-only encoding/obfuscation (rejected: insecure); external KMS/Vault (deferred: unnecessary infrastructure for initial deployment).
+- **Consequences:** Requires adding `cryptography` to `backend/requirements.txt` and configuring `DATAPILOT_ENCRYPTION_KEY` in `.env` when using connection encryption.
+- **Status:** Approved by user
+
+---
+
+## ADR-004: Replace Latest Metadata Snapshot Atomically on Refresh
+- **Date:** 2026-12-29
+- **Context:** Schema refresh needs to detect schema changes and update stored metadata without leaving partial state or building an overly complex versioning platform.
+- **Decision:** Store the latest normalized metadata snapshot per connection, replace it atomically inside a single application DB transaction during refresh, update `schema_fingerprint` (SHA-256) and `last_refreshed_at`, and return the computed diff (`added`, `removed`, `changed`).
+- **Reason:** Keeps the normalized schema simple and avoids unbounded historical metadata growth while still detecting and reporting schema changes accurately.
+- **Alternatives Considered:** Retaining full historical row copies for every refresh.
+- **Consequences:** Historical diffs are returned at refresh time and reflected via fingerprint changes; full multi-version history can be added later if needed.
+- **Status:** Approved by user
+
+---
+
+## ADR-005: Schema-Aware Table Inspection Lookup
+- **Date:** 2026-12-29
+- **Context:** `GET /api/connections/{id}/tables/{table}` may encounter tables with the same name in different schemas.
+- **Decision:** Support an optional `schema_name` query parameter; if omitted, resolve unambiguously across discovered schemas (or return HTTP `409 Conflict` if multiple schemas contain a table with that name).
+- **Reason:** Ergonomic for single-schema `"public"` databases while remaining unambiguous for multi-schema PostgreSQL databases.
+- **Alternatives Considered:** Requiring `schema.table` syntax in the path parameter or hardcoding `public`.
+- **Consequences:** Clean URL paths with safe disambiguation.
+- **Status:** Approved by user
+
+---
+
+## ADR-006: Partial Schema Refresh Preservation & Absent Schema Removal Policy
+- **Date:** 2026-12-29
+- **Context:** A user's PostgreSQL role may temporarily lose `USAGE` privilege on a previously discovered schema. Deleting all stored metadata before inserting the new snapshot would silently destroy valid metadata for inaccessible schemas.
+- **Decision:** Partition refresh into three categories: (1) accessible schemas are replaced with fresh metadata, (2) inaccessible schemas (`is_accessible=False`) that already exist in storage have their prior metadata preserved with `is_accessible=False` and their prior `discovered_at` timestamp retained, and (3) schemas confirmed absent from `pg_namespace` are removed.
+- **Reason:** Distinguishes temporary/permission-restricted partial discovery from actual schema deletion while keeping the refresh atomic inside a single transaction.
+- **Alternatives Considered:** Wiping all schemas on every refresh (causes data loss on partial discovery); preserving absent schemas forever (causes stale phantom schemas).
+- **Consequences:** Preserved inaccessible schemas remain queryable as stale (`is_accessible=False`) until access is restored or the schema is dropped.
+- **Status:** Accepted
