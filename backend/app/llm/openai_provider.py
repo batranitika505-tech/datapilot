@@ -18,6 +18,7 @@ from pydantic import BaseModel, ValidationError
 
 from app.config import settings
 from app.llm.base import (
+    CombinedSynthesisOutput,
     LLMProvider,
     LLMProviderError,
     LLMResult,
@@ -28,6 +29,8 @@ from app.llm.base import (
     SQLGenerationOutput,
 )
 from app.llm.prompts import (
+    COMBINED_INVESTIGATION_SYSTEM_PROMPT,
+    build_combined_investigation_input,
     ANSWER_GENERATION_SYSTEM_PROMPT,
     QUESTION_UNDERSTANDING_SYSTEM_PROMPT,
     RAG_ANSWER_SYSTEM_PROMPT,
@@ -354,4 +357,19 @@ class OpenAIProvider(LLMProvider):
                 passages_json=passages_json,
             ),
             text_format=RAGAnswerOutput,
+        )
+
+    def synthesize_combined_investigation(
+        self,
+        *,
+        question: str,
+        evidence_json: str,
+    ) -> LLMResult[CombinedSynthesisOutput]:
+        return self._call_structured(
+            instructions=COMBINED_INVESTIGATION_SYSTEM_PROMPT,
+            user_input=build_combined_investigation_input(
+                question=question,
+                evidence_json=evidence_json,
+            ),
+            text_format=CombinedSynthesisOutput,
         )

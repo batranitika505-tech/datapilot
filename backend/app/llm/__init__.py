@@ -1,4 +1,5 @@
 from app.llm.base import (
+    CombinedSynthesisOutput,
     LLMProvider,
     LLMProviderError,
     LLMResult,
@@ -12,6 +13,7 @@ from app.llm.base import (
 from app.llm.openai_provider import OpenAIProvider
 
 __all__ = [
+    "CombinedSynthesisOutput",
     "LLMProvider",
     "LLMProviderError",
     "LLMResult",

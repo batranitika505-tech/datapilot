@@ -96,6 +96,21 @@ class RAGAnswerOutput(BaseModel):
     limitations: list[str] = Field(default_factory=list)
 
 
+class CombinedSynthesisOutput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    summary: str = Field(..., min_length=1)
+    agreements: list[str] = Field(default_factory=list)
+    contradictions: list[str] = Field(default_factory=list)
+    possible_explanations: list[str] = Field(default_factory=list)
+    unsupported_hypotheses: list[str] = Field(default_factory=list)
+    causation_established: bool = False
+    cited_query_execution_ids: list[str] = Field(default_factory=list)
+    cited_chunk_ids: list[str] = Field(default_factory=list)
+    uncertainty: str | None = None
+    limitations: list[str] = Field(default_factory=list)
+
+
 class LLMProvider(ABC):
     """Provider-independent interface for Phase 7 NL-to-SQL operations."""
 
@@ -141,3 +156,11 @@ class LLMProvider(ABC):
         passages_json: str,
     ) -> LLMResult[RAGAnswerOutput]:
         raise NotImplementedError("answer_from_documents is not implemented by this provider")
+
+    def synthesize_combined_investigation(
+        self,
+        *,
+        question: str,
+        evidence_json: str,
+    ) -> LLMResult[CombinedSynthesisOutput]:
+        raise NotImplementedError("synthesize_combined_investigation is not implemented by this provider")
