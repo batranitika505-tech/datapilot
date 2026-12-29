@@ -240,6 +240,7 @@ By default, this provisions `datapilot_query_reader`. To provision custom role n
 ```sql
 SET datapilot.query_reader_role = 'custom_query_reader';
 SET datapilot.managed_schema_owner = 'custom_managed_owner';
+SET datapilot.fallback_managed_schema_owner = 'custom_nologin_fallback_owner';
 SET datapilot.managed_schema_ingestion_role = 'custom_ingestion_login';
 \i scripts/provision_query_role.sql
 ```

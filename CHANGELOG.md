@@ -4,6 +4,15 @@ All notable verified changes to the project are documented in this file.
 
 ---
 
+## [Phase 5 Consolidated Verification & Fallback Owner Isolation] — 2026-12-29
+
+### Security & Tests
+- **Configurable fallback managed owner** (`scripts/provision_query_role.sql`, `tests/test_provisioning_security.py`): Added `datapilot.fallback_managed_schema_owner` (defaulting to `datapilot_data_owner`) so integration tests use unique per-run fallback roles without creating, altering, or dropping fixed cluster-wide production roles.
+- **Cross-schema global default function verification** (`tests/test_provisioning_security.py`): Verified via `pg_proc.proacl` (`aclexplode` `grantee = 0`) and `has_function_privilege` that future functions created by the authorized managed owner in both `datapilot_data` and a separate schema deny `PUBLIC EXECUTE` and cannot be executed by unrelated logins.
+- **Distinct-credential race verification** (`tests/test_queries_api.py`): Updated `test_external_engine_invalidation_race_never_publishes_stale_engine` and `test_waiting_initializer_cannot_publish_stale_engine_after_invalidation` to use distinct old vs. new credentials and verify `eng_new.url.username` and live SQL execution (`127/127` total suite passing).
+
+---
+
 ## [Phase 5 Final Security & Lifecycle Corrections] — 2026-12-29
 
 ### Security & Lifecycle

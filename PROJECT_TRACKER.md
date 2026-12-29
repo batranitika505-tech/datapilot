@@ -104,7 +104,7 @@
 
 - **Completed Milestones:** Phase 1 (all), Phase 2 (2.1–2.6), Phase 3 (3.1–3.5), Phase 4 (4.1–4.3), Phase 5 (5.1–5.3 + Final Security & Lifecycle Corrections)
 - **Pending Milestones:** Future phases (NL-to-SQL, RAG, Analysis, Frontend)
-- **Currently Active Milestone:** Phase 5 Final Corrections Implemented — Pending Independent Review
+- **Currently Active Milestone:** Phase 5 Completed & Verified — Ready for Sign-Off
 - **Blocked Items:** None
-- **Latest Completed Work:** Removed app-side schema creation, fixed stale-waiter engine race, and enforced `NOLOGIN` managed-owner policy without mutating `LOGIN` roles (`127/127` tests passing)
+- **Latest Completed Work:** Global default function revocation verified across schemas, configurable `fallback_managed_schema_owner`, and distinct-credential external-engine race tests (`127/127` tests passing)
 - **Next Recommended Task:** Review Phase 5 commits and plan Phase 6 (NL-to-SQL / Investigation Orchestration)
