@@ -1,3 +1,4 @@
+from app.models.combined_investigation import CombinedInvestigation
 from app.models.connection import DatabaseConnection
 from app.models.dataset import Dataset
 from app.models.dataset_import import DatasetImport
@@ -23,6 +24,7 @@ from app.models.semantic import (
 )
 
 __all__ = [
+    "CombinedInvestigation",
     "Dataset",
     "DatasetImport",
     "DatabaseConnection",

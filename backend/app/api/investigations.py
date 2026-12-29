@@ -4,6 +4,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.llm import LLMProvider
+from app.schemas.combined_investigation import (
+    CombinedInvestigationRequest,
+    CombinedInvestigationResponse,
+)
 from app.schemas.investigation import (
     InvestigationCreate,
     InvestigationDetailResponse,
@@ -11,8 +16,15 @@ from app.schemas.investigation import (
     InvestigationResponse,
 )
 from app.schemas.query import QueryHistoryItem, QueryHistoryResponse
+from app.services import combined_investigation as combined_service
 from app.services import investigation as investigation_service
+from app.services.combined_investigation import (
+    CombinedInvestigationError,
+    CombinedInvestigationNotFoundError,
+    CombinedInvestigationValidationError,
+)
 from app.services.connection import ConnectionNotFoundError
+from app.services.embedding_service import EmbeddingProvider
 from app.services.investigation import (
     InvestigationNotFoundError,
     InvestigationServiceError,
@@ -22,6 +34,51 @@ router = APIRouter(
     prefix="/api/investigations",
     tags=["Investigations"],
 )
+
+
+def get_combined_llm_provider() -> LLMProvider | None:
+    """FastAPI dependency hook for injecting an LLMProvider in tests."""
+    return None
+
+
+def get_combined_embedding_provider() -> EmbeddingProvider | None:
+    """FastAPI dependency hook for injecting an EmbeddingProvider in tests."""
+    return None
+
+
+@router.post("/combined", response_model=CombinedInvestigationResponse, status_code=200)
+def run_combined_investigation(
+    payload: CombinedInvestigationRequest,
+    db: Session = Depends(get_db),
+    llm_provider: LLMProvider | None = Depends(get_combined_llm_provider),
+    embedding_provider: EmbeddingProvider | None = Depends(get_combined_embedding_provider),
+):
+    try:
+        return combined_service.run_combined_investigation(
+            db,
+            request=payload,
+            llm_provider=llm_provider,
+            embedding_provider=embedding_provider,
+        )
+    except CombinedInvestigationValidationError as exc:
+        raise HTTPException(status_code=400, detail=exc.message)
+    except (ConnectionNotFoundError, InvestigationNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except CombinedInvestigationError as exc:
+        raise HTTPException(status_code=500, detail=exc.message)
+
+
+@router.get("/combined/{combined_id}", response_model=CombinedInvestigationResponse)
+def get_combined_investigation(
+    combined_id: uuid.UUID,
+    db: Session = Depends(get_db),
+):
+    try:
+        return combined_service.get_combined_investigation(db, combined_id)
+    except CombinedInvestigationNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=exc.message)
+    except CombinedInvestigationError as exc:
+        raise HTTPException(status_code=500, detail=exc.message)
 
 
 @router.post("", response_model=InvestigationResponse, status_code=201)
