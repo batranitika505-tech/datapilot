@@ -149,6 +149,20 @@
 
 ---
 
+## Phase 10 — Document Ingestion and RAG (Implemented & Verified; Live OpenAI Pending Billing)
+
+- **Status:** Implemented & Tested (Mocked OpenAI/PostgreSQL + real `pgvector` v0.8.1); Live OpenAI embedding/RAG calls pending API billing credits
+- **Milestones:**
+  - [x] 10.0 — Architecture & design (`docs/PHASE10_DOCUMENT_INGESTION_RAG_DESIGN.md`, `ADR-017`)
+  - [x] 10.1 — `Document` & `DocumentChunk` ORM models, `pgvector` (`Vector(1536)` + HNSW) Alembic migration (`fbf7cd1dd885`), and Phase 10 config settings
+  - [x] 10.2 — Streaming PDF/TXT storage, SHA-256 versioning, page-aware extraction (`pypdf`), and deterministic chunking (`document_storage.py`, `document_extraction.py`, `document_chunking.py`)
+  - [x] 10.3 — `EmbeddingProvider` / `OpenAIEmbeddingProvider` with batching, finite/dimension validation, and retry/billing classification (`embedding_service.py`)
+  - [x] 10.4 — Document management APIs (`/api/documents` upload, list, detail, versions, chunks, delete) and `pgvector` scoped retrieval (`document_ingestion.py`, `document_retrieval.py`)
+  - [x] 10.5 — Grounded RAG answers with prompt-injection defense, validated citations, and insufficient-evidence handling (`/api/rag/ask`, `/api/documents/{id}/ask`)
+  - [x] 10.6 — Extraction/chunking, `pgvector` integration, API/security, migration, and 7-question retrieval benchmark tests
+
+---
+
 ## Outstanding Limitations and Deferred Guarantees
 
 | Item | Correct Status |
@@ -161,6 +175,6 @@
 
 ## Progress Summary
 
-- **Completed & Tested:** Phases 1–8 (mocked/PostgreSQL suite: 164 passed, 0 failed, 2 skipped)
+- **Completed & Tested:** Phases 1–10 (mocked OpenAI + real PostgreSQL/`pgvector` suite: 190 passed, 0 failed, 2 skipped)
 - **Deferred:** Multi-user isolation / RBAC (Phase 16)
 - **Pending External Dependency:** Live OpenAI API verification (awaiting OpenAI Platform billing credits)

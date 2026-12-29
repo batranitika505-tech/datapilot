@@ -4,6 +4,17 @@ All notable verified changes to the project are documented in this file.
 
 ---
 
+## [Phase 10 Completed — Document Ingestion & Grounded RAG] — 2026-12-30
+
+### Added
+- **Design & ADR**: `docs/PHASE10_DOCUMENT_INGESTION_RAG_DESIGN.md` and `ADR-017` in `DECISIONS.md` defining local document storage, `pypdf` page-aware extraction, deterministic chunking, `pgvector` storage, scoped cosine retrieval, and grounded citation validation.
+- **Models, Config & Migration** (`backend/app/models/document.py`, `document_chunk.py`, `backend/app/config.py`, `.env.example`, Alembic `fbf7cd1dd885`): Added `documents` and `document_chunks` tables with `pgvector` `Vector(1536)` embedding column and HNSW cosine index (`pgvector` v0.8.1 on PostgreSQL 18.4, `pypdf==7.4.2`, `pgvector==0.5.1`).
+- **Storage, Extraction, Chunking & Embeddings** (`backend/app/services/document_storage.py`, `document_extraction.py`, `document_chunking.py`, `embedding_service.py`, `document_ingestion.py`): Streaming `.pdf`/`.txt` upload with SHA-256 versioning and compensating rollback cleanup, page-aware PDF/TXT extraction, deterministic chunking with overlap, and `OpenAIEmbeddingProvider` with batching and vector validation.
+- **Retrieval, Grounded RAG & APIs** (`backend/app/services/document_retrieval.py`, `rag_service.py`, `backend/app/llm/prompts/rag_answer.py`, `backend/app/api/documents.py`, `rag.py`): Implemented `/api/documents` CRUD/versions/chunks/ask endpoints and `/api/rag/ask` with scoped `pgvector` cosine search, `<document_evidence>` prompt-injection isolation, `RAGAnswerOutput` Structured Outputs, strict citation filtering, and `insufficient_evidence` fallback.
+- **Tests** (`tests/test_document_extraction_and_chunking.py`, `test_embedding_and_pgvector.py`, `test_documents_and_rag_api.py`, `test_phase10_rag_benchmark.py`, `test_migrations.py`): Verified extraction/chunking, `pgvector` cosine ranking & scoping, API upload/versioning/delete/RAG security, `fbf7cd1dd885` upgrade/downgrade, and a 7-question retrieval benchmark.
+
+---
+
 ## [Phase 9 Completed — Automatic Visualizations] — 2026-12-30
 
 ### Added

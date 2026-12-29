@@ -298,6 +298,15 @@ SET datapilot.managed_schema_ingestion_role = 'custom_ingestion_login';
 - **Deterministic Visualization Engine** (`backend/app/services/result_interpretation.py`, `backend/app/services/chart_selection.py`): Automatically inspects actual returned `columns` and `rows` (no extra SQL or LLM calls) to select and validate `line` (temporal + numeric), `bar` (categorical + numeric, SQL order preserved, top-20 display limit disclosed), `scatter` (2+ numeric columns, max 500 points), `histogram` (single numeric distribution, equal-width binning), or `table` fallback (`empty`, `not_applicable`, `unavailable`).
 - **Integrated Responses**: Attached as `visualization` (`VisualizationResponse`) on `POST /api/queries/execute`, `GET /api/queries/{query_id}`, `POST /api/queries/{query_id}/rerun`, and `POST /api/nl-sql/ask`, preserving `source_query_execution_id`, full result tables, methodology, and grounded pattern summaries. See [docs/PHASE9_AUTOMATIC_VISUALIZATIONS_DESIGN.md](docs/PHASE9_AUTOMATIC_VISUALIZATIONS_DESIGN.md).
 
+### Document Ingestion & Grounded RAG (Phase 10)
+
+- **Document Management (`/api/documents`)**:
+  - `POST /api/documents` — Streaming upload of `.pdf` and `.txt` files (`DOCUMENT_MAX_UPLOAD_SIZE_BYTES`), SHA-256 deduplication and filename-scoped versioning (`document_group_id`, `version`), page-aware extraction (`pypdf` for PDF, UTF-8/CP1252 for TXT), deterministic chunking (`DOCUMENT_CHUNK_SIZE`, `DOCUMENT_CHUNK_OVERLAP`, `DOCUMENT_MAX_CHUNKS`), and `EmbeddingProvider` (`OPENAI_EMBEDDING_MODEL=text-embedding-3-small`, `OPENAI_EMBEDDING_DIMENSIONS=1536`) persistence into PostgreSQL `pgvector` (`Vector(1536)` with HNSW cosine index).
+  - `GET /api/documents`, `GET /api/documents/{document_id}`, `GET /api/documents/{document_id}/versions`, `GET /api/documents/{document_id}/chunks`, `DELETE /api/documents/{document_id}`.
+- **Grounded RAG (`/api/rag/ask`, `/api/documents/{document_id}/ask`)**:
+  - Scoped `pgvector` cosine similarity search over `status="ready"` documents, prompt-injection isolation (`<document_evidence>` data-only framing), OpenAI Structured Outputs (`RAGAnswerOutput`), strict citation validation against retrieved chunks, and explicit `insufficient_evidence` responses when evidence is missing or retrieval fails.
+  - See [docs/PHASE10_DOCUMENT_INGESTION_RAG_DESIGN.md](docs/PHASE10_DOCUMENT_INGESTION_RAG_DESIGN.md).
+
 ### Outstanding Limitations and Deferred Guarantees
 
 | Item | Correct Status | Details |

@@ -58,7 +58,14 @@ flowchart TB
     QueriesAPI --> VizSvc["Visualization Engine (result_interpretation + chart_selection, Deterministic)"]
     NLSQLSvc --> VizSvc
 
-    FastAPI -. "Future Phase 10+" .-> Investigation["RAG, Python Analysis & Investigation Planner (Planned)"]
+    FastAPI --> DocsAPI["Documents & RAG Routers (/api/documents, /api/rag/ask)"]
+    DocsAPI --> DocIngest["Document Ingestion (Storage, Extraction, Chunking, Embeddings)"]
+    DocsAPI --> RAGSvc["RAG Service (pgvector Scoped Retrieval & Grounded Answers)"]
+    DocIngest --> AppDB
+    RAGSvc --> AppDB
+    RAGSvc --> LLM
+
+    FastAPI -. "Future Phase 11+" .-> Investigation["Python Analysis, Combined SQL+RAG & Investigation Planner (Planned)"]
 ```
 
 ---
@@ -98,6 +105,11 @@ flowchart TB
   - Bidirectional BFS join-path discovery over confirmed FKs with composite column ordering and cycle prevention.
   - Deterministic question-based tokenization, weighted scoring, ambiguity detection, missing-metadata warnings, and `CONTEXT_MAX_RESPONSE_BYTES` budget enforcement.
   - Transactional schema refresh reconciliation (`reconcile_semantic_metadata`) marking removed references `is_stale=True` without deleting user definitions.
+- **Document Ingestion & Grounded RAG (`backend/app/services/document_storage.py`, `document_extraction.py`, `document_chunking.py`, `embedding_service.py`, `document_ingestion.py`, `document_retrieval.py`, `rag_service.py`)**:
+  - Streaming `.pdf` and `.txt` upload with exclusive file creation (`open("xb")`), SHA-256 content hashing, filename-scoped versioning, and compensating rollback cleanup.
+  - Page-aware text extraction (`pypdf` for PDF, UTF-8/CP1252 for TXT) and deterministic recursive chunking with bounded overlap and `DOCUMENT_MAX_CHUNKS` enforcement.
+  - `EmbeddingProvider` / `OpenAIEmbeddingProvider` generating 1536-dim vectors stored in PostgreSQL `pgvector` (`document_chunks.embedding` with HNSW cosine index).
+  - Scoped `pgvector` cosine retrieval over `status="ready"` documents, prompt-injection isolation, Structured Outputs (`RAGAnswerOutput`), and strict citation validation.
 - **Error Handling (`backend/app/main.py`)**: Global `Exception` handler logging server-side via `logger.exception` and returning sanitized `{"detail": "Internal server error"}` JSON.
 
 ---
@@ -106,7 +118,7 @@ flowchart TB
 
 - User authentication, authorization, and multi-tenant RBAC (Phase 16 — `investigations`, `query_executions`, and `natural_language_queries` will enforce principal ownership here)
 - Python-based statistical/analytical execution layer
-- Document ingestion, RAG, and `pgvector` embeddings
+- Combined SQL + RAG multi-step investigation orchestration
 - Next.js / React / Tailwind / Recharts frontend
 
 ---
