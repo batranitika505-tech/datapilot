@@ -33,6 +33,13 @@ class Settings(BaseSettings):
     QUERY_MAX_SQL_LENGTH: int = Field(default=20000, ge=100, le=100000)
     QUERY_CONNECTION_TIMEOUT_SECONDS: int = Field(default=5, ge=1, le=60)
 
+    # Phase 6 database context retrieval limits
+    CONTEXT_MAX_TABLES: int = Field(default=10, ge=1, le=50)
+    CONTEXT_MAX_COLUMNS: int = Field(default=50, ge=1, le=500)
+    CONTEXT_MAX_RELATIONSHIPS: int = Field(default=20, ge=1, le=100)
+    CONTEXT_MAX_JOIN_DEPTH: int = Field(default=3, ge=1, le=6)
+    CONTEXT_MAX_RESPONSE_BYTES: int = Field(default=256 * 1024, ge=4096, le=2 * 1024 * 1024)
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

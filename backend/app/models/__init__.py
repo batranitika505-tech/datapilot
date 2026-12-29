@@ -9,6 +9,14 @@ from app.models.schema_metadata import (
     DiscoveredSchema,
     DiscoveredTable,
 )
+from app.models.semantic import (
+    SemanticBusinessRule,
+    SemanticColumnMetadata,
+    SemanticMetric,
+    SemanticSynonym,
+    SemanticTableMetadata,
+    SemanticTerm,
+)
 
 __all__ = [
     "Dataset",
@@ -20,4 +28,10 @@ __all__ = [
     "DiscoveredColumn",
     "DiscoveredRelationship",
     "DiscoveredIndex",
+    "SemanticTableMetadata",
+    "SemanticColumnMetadata",
+    "SemanticMetric",
+    "SemanticTerm",
+    "SemanticBusinessRule",
+    "SemanticSynonym",
 ]
