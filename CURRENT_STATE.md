@@ -107,7 +107,7 @@ backend/app/
   TEST_DATABASE_URL="postgresql+psycopg://postgres:<password>@localhost:5432/datapilot_test" \
   PYTHONPATH=backend .venv/bin/python -m unittest discover -s tests -v
   ```
-- **Latest Verified Result:** **121 tests passed** (full suite re-run after Phase 5 final targeted corrections: `test_sql_validation.py`: 6, `test_queries_api.py`: 8, `test_provisioning_security.py`: 1, `test_migrations.py`: 2, plus Phases 1–4).
+- **Latest Verified Result:** **122 tests passed** (full suite re-run after Phase 5 provisioning isolation & ownership corrections: `test_sql_validation.py`: 6, `test_queries_api.py`: 8, `test_provisioning_security.py`: 2, `test_migrations.py`: 2, plus Phases 1–4).
 
 ---
 

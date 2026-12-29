@@ -4,6 +4,14 @@ All notable verified changes to the project are documented in this file.
 
 ---
 
+## [Phase 5 Provisioning Isolation & Ownership Policy] — 2026-12-29
+
+### Security & Tests
+- **Configurable query-reader role & managed-schema ownership policy** (`scripts/provision_query_role.sql`): Added safe `datapilot.query_reader_role` session-setting override (defaulting to `datapilot_query_reader`) using `format('%I', ...)` / `format('%L', ...)`, and enforced a single controlled non-superuser object-creation owner for `datapilot_data` by revoking `CREATE ON SCHEMA datapilot_data` from `PUBLIC` and all other non-superuser roles while provisioning global `ALTER DEFAULT PRIVILEGES` for all authorized object-creating roles.
+- **Isolated provisioning & ownership regression tests** (`tests/test_provisioning_security.py`): Uses a unique `dp_test_reader_<hex>` role name, verifies an existing `datapilot_query_reader` role (attributes and `pg_authid.rolpassword`) is untouched, and verifies unauthorized roles cannot create tables/functions in `datapilot_data` while authorized creators' future functions deny `PUBLIC EXECUTE` (`122/122` total suite passing).
+
+---
+
 ## [Phase 5 Final Targeted Corrections] — 2026-12-29
 
 ### Security & Reliability
