@@ -4,6 +4,14 @@ All notable verified changes to the project are documented in this file.
 
 ---
 
+## [Phase 5 Non-Superuser Ingestion & `dispose_all()` Epoch Hardening] — 2026-12-29
+
+### Security & Concurrency
+- **Non-superuser `SET LOCAL ROLE` ingestion & provisioning** (`scripts/provision_query_role.sql`, `backend/app/services/ingestion.py`, `tests/test_provisioning_security.py`): Added `datapilot.managed_schema_ingestion_role` with `WITH INHERIT FALSE, SET TRUE, ADMIN FALSE` membership in the `NOLOGIN` non-superuser `datapilot_data` owner; `execute_dataset_import()` executes `SET LOCAL ROLE <schema_owner>` before managed-schema DDL/`COPY` and `RESET ROLE` before lineage persistence (with automatic rollback restoration on failure); verified with isolated non-superuser CSV ingestion and fully isolated unique test roles.
+- **Global external-engine disposal epoch** (`backend/app/services/query_execution.py`, `tests/test_queries_api.py`): Added `_external_epoch` incremented on `dispose_all()` so pre-disposal in-flight initializations—including previously uncached connections—dispose stale engines and raise `QueryConfigurationError("stale_execution_credentials")` instead of publishing after `dispose_all()`; verified with `test_dispose_all_during_external_engine_initialization_does_not_publish_stale_engine` (`124/124` total suite passing).
+
+---
+
 ## [Phase 5 Ownership & Invalidation Race Corrections] — 2026-12-29
 
 ### Security & Concurrency

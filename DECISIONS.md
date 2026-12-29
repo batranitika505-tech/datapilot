@@ -116,3 +116,13 @@ This is an append-only log of key architectural and security decisions. Existing
   2. Resolve actual database/schema/current owners dynamically in `scripts/provision_query_role.sql` for global `ALTER DEFAULT PRIVILEGES` and explicitly document that revoking `public` schema `USAGE` and default function `EXECUTE` from `PUBLIC` affects all non-superuser roles unless explicitly granted.
   3. Use per-connection `_external_init_locks` in `RestrictedQueryEnginePool` so initializing one external connection never blocks another.
 - **Status:** Accepted
+
+---
+
+## ADR-011: Non-Superuser `NOLOGIN` Schema Owner with `SET LOCAL ROLE` Ingestion & Global Engine Epoch
+- **Date:** 2026-12-29
+- **Context:** A `NOLOGIN` non-superuser `datapilot_data` owner prevents direct login, so a separate non-superuser application/ingestion login needs controlled permission to create imported tables without inheriting `CREATE` privileges automatically. Additionally, `dispose_all()` needed to invalidate in-flight initializations for previously uncached external connections.
+- **Decision:**
+  1. Grant the non-superuser ingestion login `WITH INHERIT FALSE, SET TRUE, ADMIN FALSE` membership in the `NOLOGIN` `datapilot_data` owner, and execute `SET LOCAL ROLE <schema_owner>` inside `execute_dataset_import()` before DDL/`COPY`, followed by `RESET ROLE` (or automatic `db.rollback()` restoration on failure).
+  2. Add `_external_epoch` in `RestrictedQueryEnginePool`, incremented on `dispose_all()`, checked alongside per-connection `_external_generations` before publishing any external engine.
+- **Status:** Accepted
