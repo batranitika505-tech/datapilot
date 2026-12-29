@@ -61,7 +61,7 @@ backend/app/
 ## 3. Existing Application Database Design & Migrations
 
 - **Database Engine:** PostgreSQL 18.4 via `postgresql+psycopg` (`SQLAlchemy==2.1.8`) with `pgvector` v0.8.1 (`pgvector==0.5.1`).
-- **Alembic Head:** `fbf7cd1dd885` (`create documents and document_chunks with pgvector`, revising `19d5e7bdd298` -> `b2a5a8399cea` -> `aa03e3bf9a4c` -> `dd874c78b736` -> `ded6ebb3354e` -> `44aa0e9b2789` -> `74a2d4b2a52c` -> `f424885817e6`).
+- **Alembic Head:** `0a273f03d535` (`add document_chunks hnsw cosine index`, revising `fbf7cd1dd885` -> `19d5e7bdd298` -> `b2a5a8399cea` -> `aa03e3bf9a4c` -> `dd874c78b736` -> `ded6ebb3354e` -> `44aa0e9b2789` -> `74a2d4b2a52c` -> `f424885817e6`).
 - **Managed Data Schema:** `datapilot_data` (stores imported CSV PostgreSQL tables).
 - **Tables (`public` schema):**
   - `public.datasets`
@@ -123,7 +123,7 @@ backend/app/
   TEST_DATABASE_URL="postgresql+psycopg://postgres:<password>@localhost:5432/datapilot_test" \
   PYTHONPATH=backend .venv/bin/python -m unittest discover -s tests -v
   ```
-- **Latest Verified Result:** **192 tests run — 190 passed, 0 failed, 2 skipped** (mocked OpenAI + real PostgreSQL 18.4 / `pgvector` v0.8.1 integration tests: verified; billing exhaustion: correctly handled; live OpenAI smoke, E2E NL-SQL, and live embedding/RAG calls: pending successful API billing).
+- **Latest Verified Result:** **193 tests run — 191 passed, 0 failed, 2 skipped** (mocked OpenAI + real PostgreSQL 18.4 / `pgvector` v0.8.1 integration tests: verified; billing exhaustion: correctly handled; live OpenAI smoke, E2E NL-SQL, and live embedding/RAG calls: pending successful API billing).
 
 ---
 

@@ -4,6 +4,16 @@ All notable verified changes to the project are documented in this file.
 
 ---
 
+## [Phase 10 Independent Audit & Corrections] — 2026-12-30
+
+### Fixed & Added
+- **Embedding & Retrieval Consistency** (`backend/app/services/document_ingestion.py`, `document_retrieval.py`, `tests/test_embedding_and_pgvector.py`): Enforced 1536-dim storage compatibility (`EMBEDDING_STORAGE_DIMENSIONS = 1536`) and `validate_embedding_vectors` checks on both ingested chunk embeddings and query embeddings; fixed `document_ids=[]` to return `[]` instead of broadening retrieval to all documents.
+- **Concurrent Versioning, Unlink Logging & Config Validation** (`backend/app/services/document_ingestion.py`, `document_storage.py`, `backend/app/config.py`, `tests/test_documents_and_rag_api.py`): Added bounded `IntegrityError` retry loop for concurrent uploads of the same filename, added warning logging on `OSError` during stored-file deletion, and validated `DOCUMENT_CHUNK_OVERLAP < DOCUMENT_CHUNK_SIZE` in `Settings`.
+- **pgvector HNSW Cosine Index** (`backend/app/models/document_chunk.py`, Alembic `0a273f03d535`, `tests/test_migrations.py`): Added `ix_document_chunks_embedding_hnsw` (`USING hnsw (embedding vector_cosine_ops)`) matching `cosine_distance(...)` queries.
+- **Documentation** (`docs/PHASE10_DOCUMENT_INGESTION_RAG_DESIGN.md`, `CURRENT_STATE.md`, `PROJECT_TRACKER.md`, `CHANGELOG.md`): Documented HNSW index, non-atomic DB/filesystem deletion behavior, prompt-delimiter residual limitations, and verified 193-test suite (`191 passed, 0 failed, 2 skipped`).
+
+---
+
 ## [Phase 10 Completed — Document Ingestion & Grounded RAG] — 2026-12-30
 
 ### Added
