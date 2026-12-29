@@ -298,6 +298,36 @@ class TestCSVIngestionAndLineageAPI(unittest.TestCase, DatasetAPITestBase):
         self.assertEqual(row[0], "Alice, Jr.")
         self.assertEqual(row[1], 'Says "hello"')
 
+    def test_import_fails_safely_when_managed_schema_is_not_provisioned(self):
+        uploaded = self._upload_sample_csv("no_schema.csv", b"id,name\n1,Alice\n")
+        dataset_id = uploaded["id"]
+
+        with self.engine.begin() as conn:
+            conn.execute(text(f"DROP SCHEMA IF EXISTS {MANAGED_DATA_SCHEMA} CASCADE"))
+
+        try:
+            resp = self.client.post(f"/api/datasets/{dataset_id}/import", json={})
+            self.assertEqual(resp.status_code, 500)
+            self.assertIn("not provisioned", resp.json()["detail"].lower())
+
+            # Verify datapilot_data remains absent and no table was created
+            with self.engine.connect() as conn:
+                schema_exists = conn.execute(
+                    text("SELECT 1 FROM pg_namespace WHERE nspname = :s"),
+                    {"s": MANAGED_DATA_SCHEMA},
+                ).scalar()
+            self.assertIsNone(schema_exists)
+
+            # Verify no succeeded lineage exists and failed attempt is recorded safely
+            hist = self.client.get(f"/api/datasets/{dataset_id}/imports").json()
+            self.assertEqual(len(hist), 1)
+            self.assertEqual(hist[0]["status"], "failed")
+            self.assertEqual(hist[0]["failure_category"], "schema_not_provisioned")
+            self.assertIsNone(hist[0]["import_version"])
+        finally:
+            with self.engine.begin() as conn:
+                conn.execute(text(f"CREATE SCHEMA IF NOT EXISTS {MANAGED_DATA_SCHEMA}"))
+
 
 if __name__ == "__main__":
     unittest.main()

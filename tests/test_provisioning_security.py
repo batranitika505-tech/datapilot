@@ -440,6 +440,131 @@ class TestActualProvisioningScriptIsolation(unittest.TestCase):
             unrelated_engine.dispose()
             member_engine.dispose()
 
+    def test_login_schema_and_db_owners_preserved_and_transferred_to_nologin_owner(self):
+        """
+        Verify that when existing DB and schema owners have LOGIN, provisioning:
+        1. Transfers datapilot_data ownership to a NOLOGIN non-superuser role
+        2. Preserves LOGIN on existing DB and schema owner roles
+        3. Fails explicitly if managed_schema_owner is configured as a LOGIN role
+        """
+        sub_id = uuid.uuid4().hex[:12]
+        sub_db = f"datapilot_nologin_test_{sub_id}"
+        login_db_owner = f"dp_login_db_{sub_id}"
+        login_schema_owner = f"dp_login_sch_{sub_id}"
+        sub_reader = f"dp_sub_reader_{sub_id}"
+        sub_pw = f"sub_pw_{sub_id}"
+
+        created_sub_db = False
+        created_login_db_owner = False
+        created_login_schema_owner = False
+        created_sub_reader = False
+        created_fallback_owner = False
+
+        try:
+            with self.admin_engine.connect() as conn:
+                fallback_existed = (
+                    conn.execute(text("SELECT 1 FROM pg_roles WHERE rolname = 'datapilot_data_owner'")).scalar()
+                    is not None
+                )
+                conn.execute(
+                    text(
+                        f"CREATE ROLE {login_db_owner} WITH LOGIN PASSWORD '{sub_pw}' "
+                        "NOSUPERUSER NOCREATEDB NOCREATEROLE"
+                    )
+                )
+                created_login_db_owner = True
+                conn.execute(
+                    text(
+                        f"CREATE ROLE {login_schema_owner} WITH LOGIN PASSWORD '{sub_pw}' "
+                        "NOSUPERUSER NOCREATEDB NOCREATEROLE"
+                    )
+                )
+                created_login_schema_owner = True
+                conn.execute(text(f"CREATE DATABASE {sub_db} OWNER {login_db_owner}"))
+                created_sub_db = True
+
+            sub_admin_eng = create_engine(self.admin_url.set(database=sub_db), pool_pre_ping=True)
+            try:
+                # Create datapilot_data owned by login_schema_owner (a LOGIN role)
+                with sub_admin_eng.begin() as conn:
+                    conn.execute(text(f"CREATE SCHEMA datapilot_data AUTHORIZATION {login_schema_owner}"))
+
+                script_sql = PROVISION_SCRIPT_PATH.read_text(encoding="utf-8").replace(
+                    "CHANGE_ME_STRONG_PASSWORD", sub_pw
+                )
+
+                # 1. Explicit LOGIN managed_schema_owner must fail rather than disabling LOGIN
+                raw_conn = sub_admin_eng.raw_connection()
+                try:
+                    with self.assertRaises(Exception):
+                        with raw_conn.cursor() as cur:
+                            cur.execute("SELECT set_config('datapilot.query_reader_role', %s, false)", (sub_reader,))
+                            cur.execute(
+                                "SELECT set_config('datapilot.managed_schema_owner', %s, false)",
+                                (login_schema_owner,),
+                            )
+                            cur.execute(script_sql)
+                    raw_conn.rollback()
+                finally:
+                    raw_conn.close()
+
+                # 2. Default fallback path transfers ownership to NOLOGIN datapilot_data_owner
+                #    without disabling LOGIN on login_db_owner or login_schema_owner
+                raw_conn = sub_admin_eng.raw_connection()
+                try:
+                    with raw_conn.cursor() as cur:
+                        cur.execute("SELECT set_config('datapilot.query_reader_role', %s, false)", (sub_reader,))
+                        cur.execute(script_sql)
+                    raw_conn.commit()
+                    created_sub_reader = True
+                    if not fallback_existed:
+                        created_fallback_owner = True
+                finally:
+                    raw_conn.close()
+
+                with sub_admin_eng.connect() as conn:
+                    final_owner = conn.execute(
+                        text(
+                            "SELECT r.rolname, r.rolcanlogin, r.rolsuper, r.rolcreatedb, "
+                            "r.rolcreaterole, r.rolinherit, r.rolreplication, r.rolbypassrls "
+                            "FROM pg_namespace n JOIN pg_roles r ON r.oid = n.nspowner "
+                            "WHERE n.nspname = 'datapilot_data'"
+                        )
+                    ).mappings().one()
+                    db_owner_login_after = conn.execute(
+                        text("SELECT rolcanlogin FROM pg_roles WHERE rolname = :r"),
+                        {"r": login_db_owner},
+                    ).scalar()
+                    sch_owner_login_after = conn.execute(
+                        text("SELECT rolcanlogin FROM pg_roles WHERE rolname = :r"),
+                        {"r": login_schema_owner},
+                    ).scalar()
+
+                self.assertEqual(final_owner["rolname"], "datapilot_data_owner")
+                self.assertFalse(final_owner["rolcanlogin"])
+                self.assertFalse(final_owner["rolsuper"])
+                self.assertFalse(final_owner["rolcreatedb"])
+                self.assertFalse(final_owner["rolcreaterole"])
+                self.assertFalse(final_owner["rolinherit"])
+                self.assertFalse(final_owner["rolreplication"])
+                self.assertFalse(final_owner["rolbypassrls"])
+                self.assertTrue(db_owner_login_after)
+                self.assertTrue(sch_owner_login_after)
+            finally:
+                sub_admin_eng.dispose()
+        finally:
+            with self.admin_engine.connect() as conn:
+                if created_sub_db:
+                    conn.execute(text(f"DROP DATABASE IF EXISTS {sub_db} WITH (FORCE)"))
+                if created_sub_reader:
+                    conn.execute(text(f"DROP ROLE IF EXISTS {sub_reader}"))
+                if created_login_schema_owner:
+                    conn.execute(text(f"DROP ROLE IF EXISTS {login_schema_owner}"))
+                if created_login_db_owner:
+                    conn.execute(text(f"DROP ROLE IF EXISTS {login_db_owner}"))
+                if created_fallback_owner:
+                    conn.execute(text("DROP ROLE IF EXISTS datapilot_data_owner"))
+
 
 if __name__ == "__main__":
     unittest.main()

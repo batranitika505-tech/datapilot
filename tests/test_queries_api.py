@@ -868,6 +868,144 @@ class TestQueriesAPIAndPostgreSQLSecurity(unittest.TestCase, DatasetAPITestBase)
         self.assertIs(query_engine_pool._external_engines[conn_id][1], fresh_eng)
         self.assertIs(query_engine_pool.get_external_engine(conn), fresh_eng)
 
+    def test_waiting_initializer_cannot_publish_stale_engine_after_invalidation(self):
+        from app.services.crypto import encrypt_secret
+        from app.services.query_execution import QueryConfigurationError
+
+        query_engine_pool.dispose_all()
+        conn_id = uuid.uuid4()
+        conn_old = DatabaseConnection(
+            id=conn_id,
+            name="waiter-race-conn",
+            db_type="postgresql",
+            host=self.test_url.host or "localhost",
+            port=self.test_url.port or 5432,
+            database_name=self.test_url.database,
+            username=self.test_url.username or "postgres",
+            encrypted_password=encrypt_secret(self.test_url.password or ""),
+            execution_username=self.reader_role,
+            encrypted_execution_password=encrypt_secret(self.reader_pw),
+        )
+        conn_new = DatabaseConnection(
+            id=conn_id,
+            name="waiter-race-conn",
+            db_type="postgresql",
+            host=self.test_url.host or "localhost",
+            port=self.test_url.port or 5432,
+            database_name=self.test_url.database,
+            username=self.test_url.username or "postgres",
+            encrypted_password=encrypt_secret(self.test_url.password or ""),
+            execution_username=self.reader_role,
+            encrypted_execution_password=encrypt_secret(self.reader_pw),
+        )
+
+        # Install a signaling wrapper on the old init_lock so Caller B deterministically
+        # signals when it has captured start_gen and is about to block on init_lock.
+        caller_a_entered = threading.Event()
+        caller_a_release = threading.Event()
+        caller_b_waiting = threading.Event()
+        caller_c_done = threading.Event()
+
+        real_lock = threading.Lock()
+        acquire_count = 0
+
+        class _SignalingLock:
+            def __enter__(self_lock):
+                nonlocal acquire_count
+                acquire_count += 1
+                if acquire_count == 2:
+                    caller_b_waiting.set()
+                real_lock.acquire()
+                return self_lock
+
+            def __exit__(self_lock, exc_type, exc, tb):
+                real_lock.release()
+
+        query_engine_pool._external_init_locks[conn_id] = _SignalingLock()
+
+        built_engines: list[tuple[int, object]] = []
+        build_counter = 0
+        orig_build = query_engine_pool._build_engine
+
+        def raced_build(url):
+            nonlocal build_counter
+            build_counter += 1
+            idx = build_counter
+            eng = orig_build(url)
+            built_engines.append((idx, eng))
+            if idx == 1:
+                caller_a_entered.set()
+                self.assertTrue(caller_a_release.wait(timeout=5))
+            return eng
+
+        a_res, a_err = [], []
+        b_res, b_err = [], []
+        c_res, c_err = [], []
+
+        def run_a():
+            try:
+                a_res.append(query_engine_pool.get_external_engine(conn_old))
+            except Exception as exc:
+                a_err.append(exc)
+
+        def run_b():
+            try:
+                b_res.append(query_engine_pool.get_external_engine(conn_old))
+            except Exception as exc:
+                b_err.append(exc)
+
+        def run_c():
+            try:
+                c_res.append(query_engine_pool.get_external_engine(conn_new))
+            except Exception as exc:
+                c_err.append(exc)
+            finally:
+                caller_c_done.set()
+
+        with patch.object(query_engine_pool, "_build_engine", side_effect=raced_build):
+            t_a = threading.Thread(target=run_a)
+            t_a.start()
+            self.assertTrue(caller_a_entered.wait(timeout=5))
+
+            # 2. Start Caller B with the same old snapshot and wait until it is waiting on init_lock
+            t_b = threading.Thread(target=run_b)
+            t_b.start()
+            self.assertTrue(caller_b_waiting.wait(timeout=5))
+
+            # 3. Invalidate connection (increments generation and pops old lock)
+            query_engine_pool.invalidate_external(conn_id)
+
+            # 4. Start Caller C with current credentials and let it publish eng_new
+            t_c = threading.Thread(target=run_c)
+            t_c.start()
+            self.assertTrue(caller_c_done.wait(timeout=5))
+            t_c.join(timeout=5)
+            self.assertEqual(c_err, [])
+            eng_new = c_res[0]
+
+            # 5. Release Caller A; both Caller A and waiting Caller B must fail safely
+            eng_old = built_engines[0][1]
+            with patch.object(eng_old, "dispose", wraps=eng_old.dispose) as stale_dispose_spy:
+                caller_a_release.set()
+                t_a.join(timeout=5)
+                t_b.join(timeout=5)
+
+        # 6. Neither old caller published or returned an old engine, and Caller B never built one
+        self.assertEqual(a_res, [])
+        self.assertEqual(b_res, [])
+        self.assertEqual(len(a_err), 1)
+        self.assertEqual(len(b_err), 1)
+        self.assertIsInstance(a_err[0], QueryConfigurationError)
+        self.assertIsInstance(b_err[0], QueryConfigurationError)
+        self.assertEqual(a_err[0].category, "stale_execution_credentials")
+        self.assertEqual(b_err[0].category, "stale_execution_credentials")
+        self.assertEqual(build_counter, 2)  # Only Caller A and Caller C built engines
+
+        # 7-9. Stale engine disposed, cache holds eng_new, subsequent lookup returns eng_new
+        stale_dispose_spy.assert_called_once()
+        self.assertIs(query_engine_pool._external_engines[conn_id][1], eng_new)
+        self.assertIs(query_engine_pool.get_external_engine(conn_new), eng_new)
+
 
 if __name__ == "__main__":
     unittest.main()
