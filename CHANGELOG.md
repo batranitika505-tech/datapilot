@@ -4,6 +4,14 @@ All notable verified changes to the project are documented in this file.
 
 ---
 
+## [Phase 11 & 12 Independent Audit & Corrections] — 2026-12-30
+
+### Fixed & Verified
+- **Phase 11 NL-SQL Configuration Partial-Failure Handling** (`backend/app/services/combined_investigation.py`, `tests/test_phase11_combined_investigation.py`): Caught `NLSQLConfigurationError` and `NLSQLValidationError` inside `run_combined_investigation` so document evidence is preserved (`status="partial"`) rather than failing with HTTP 500; added explicit Scenario B regression tests (SQL fails + documents succeed).
+- **Phase 12 Exclusive Concurrent Resume Ownership & Step Error Handling** (`backend/app/services/investigation_executor.py`, `backend/app/api/investigations.py`, `tests/test_phase12_orchestration_and_recovery.py`): Atomically claimed `Investigation.status="running"` under PostgreSQL `SELECT ... FOR UPDATE` before releasing the transaction lock, returning HTTP `409 Conflict` (`InvestigationConflictError`) to competing concurrent resume requests; caught `NLSQLConfigurationError`/`NLSQLValidationError` inside `SQL_INVESTIGATION`; verified completed-step reuse, two-session concurrent resume on an incomplete investigation, and real PostgreSQL `ALTER TABLE` schema drift detection.
+
+---
+
 ## [Phase 12 Completed — Investigation Planner & Controlled Orchestration] — 2026-12-30
 
 ### Added

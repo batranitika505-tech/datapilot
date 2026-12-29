@@ -24,7 +24,7 @@ Phase 12 adds controlled, inspectable, and resumable multi-step investigation or
 
 ## 5. Lifecycle, Checkpoints, Persistence & Recovery
 - **Database Extension**: Extends Phase 8 `investigations` (`status` supporting `pending`, `planning`, `planned`, `running`, `completed`, `partially_completed`, `clarification_required`, `unanswerable`, `failed`, `cancelled`, while preserving Phase 8 `"active"` default) and adds `investigation_steps` and `investigation_step_attempts` in a new Alembic migration revising `41c1dca2815f`.
-- **Checkpoints & Resume**: Commits after plan persistence and after each step completion/attempt. `POST /api/investigations/{investigation_id}/resume` loads persisted steps, verifies whether `schema_fingerprint` or document versions changed (flagging changes honestly), reuses completed step outputs without re-executing them, and runs only eligible `pending`/`failed` steps respecting attempt limits.
+- **Checkpoints & Resume**: Commits after plan persistence and after each step completion/attempt. `POST /api/investigations/{investigation_id}/resume` acquires `SELECT ... FOR UPDATE` on `Investigation`, returns `409 Conflict` (`InvestigationConflictError`) if `status == "running"`, returns idempotently if `status == "completed"`, or atomically claims `status = "running"` before executing remaining steps. It verifies whether `schema_fingerprint` or document versions changed (flagging drift warnings), reuses completed step outputs without re-executing them, and runs only eligible `pending`/`failed`/`blocked` steps respecting attempt limits.
 
 ## 6. API Surface (Extending `/api/investigations`)
 - `POST /api/investigations/orchestrate`: Route, plan, validate, persist, and execute a controlled investigation.
