@@ -214,6 +214,26 @@ class OpenAIProvider(LLMProvider):
                 )
             except RateLimitError as exc:
                 latency_ms = max(0, int((time.monotonic() - t0) * 1000))
+                err_code = getattr(exc, "code", None)
+                if not err_code and isinstance(getattr(exc, "body", None), dict):
+                    body = exc.body
+                    err_code = body.get("code") or (
+                        body.get("error", {}).get("code")
+                        if isinstance(body.get("error"), dict)
+                        else None
+                    )
+                if err_code in (
+                    "credit_balance_exhausted",
+                    "insufficient_quota",
+                    "billing_hard_limit_reached",
+                ):
+                    raise LLMProviderError(
+                        "billing_quota_exceeded",
+                        "OpenAI API credit balance or billing quota is exhausted.",
+                        provider=self.provider_name,
+                        model=self.model,
+                        latency_ms=latency_ms,
+                    ) from exc
                 last_exc = LLMProviderError(
                     "rate_limit",
                     "OpenAI rate limit exceeded.",

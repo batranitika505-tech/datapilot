@@ -250,6 +250,19 @@ class TestOpenAIProvider(unittest.TestCase):
         self.assertEqual(res.parsed.intent, "list items")
         self.assertEqual(client.responses.parse.call_count, 2)
 
+    def test_billing_quota_exhausted_not_retried_and_not_auth_error(self):
+        client = MagicMock()
+        client.responses.parse.side_effect = RateLimitError(
+            message="Credit balance exhausted",
+            response=_dummy_httpx_response(429),
+            body={"code": "credit_balance_exhausted", "message": "Credit balance exhausted"},
+        )
+        provider = OpenAIProvider(api_key="sk-test", client=client, max_retries=2)
+        with self.assertRaises(LLMProviderError) as ctx:
+            provider.interpret_question(question="List items")
+        self.assertEqual(ctx.exception.category, "billing_quota_exceeded")
+        self.assertEqual(client.responses.parse.call_count, 1)
+
     @unittest.skipUnless(
         _live_openai_enabled(),
         "Optional live OpenAI smoke test requires OPENAI_API_KEY and RUN_LIVE_OPENAI_TESTS=1",
