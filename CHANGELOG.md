@@ -4,6 +4,18 @@ All notable verified changes to the project are documented in this file.
 
 ---
 
+## [Phase 7 Completed — Natural Language to SQL] — 2026-12-29
+
+### Added
+- **Design & ADR**: `docs/PHASE7_NL_SQL_DESIGN.md` and `ADR-014` in `DECISIONS.md` defining provider abstraction, structured outputs, deterministic date resolution, `$N` -> `%s` AST-offset parameter binding, schema-grounded validation, and bounded correction retries.
+- **LLM Provider Layer** (`backend/app/llm/`): Provider-independent `LLMProvider` interface, `OpenAIProvider` (`openai==3.76.1` Responses API Structured Outputs), prompt modules with `<untrusted_database_context>` prompt-injection isolation, token/latency tracking, and safe error classification (`tests/test_llm_provider.py`).
+- **Question Understanding & Date Resolution** (`backend/app/services/question_understanding.py`): Deterministic UTC half-open `[start_date, end_date)` resolution for relative date expressions (`today`, `yesterday`, `last N days`, `this/last month/quarter/year`, `year to date`).
+- **Parameterized SQL & Schema-Grounded Validation** (`backend/app/services/sql_validation.py`, `backend/app/services/generated_sql_validation.py`, `backend/app/services/query_execution.py`, `backend/app/schemas/query.py`, `backend/app/api/queries.py`): `pglast` `ast.ParamRef` byte-offset validation and conversion to `psycopg` `%s` parameters, plus validation of generated SQL table/column references against `DiscoveredTable`/`DiscoveredColumn` metadata.
+- **NL-to-SQL Orchestration, Persistence & API** (`backend/app/models/natural_language_query.py`, Alembic `b2a5a8399cea`, `backend/app/schemas/nl_sql.py`, `backend/app/services/nl_sql.py`, `backend/app/api/nl_sql.py`): `POST /api/nl-sql/ask` integrating Phase 6 context retrieval, interpretation, SQL generation, schema/AST validation, Phase 5 restricted execution, bounded correction retries, grounded explanation, and `NaturalLanguageQuery` persistence.
+- **Security, Integration & Benchmark Tests** (`tests/test_nl_sql_api_and_security.py`, `tests/test_phase7_benchmark.py`): Verified parameterized SQLi defense, security-violation non-retry rejection, clarification/unanswerable handling, and 26 NovaLab benchmark cases (`151/151` total suite passing).
+
+---
+
 ## [Phase 6 Independent Audit & Corrections] — 2026-12-29
 
 ### Fixed

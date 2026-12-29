@@ -17,6 +17,7 @@ DataPilot AI is an evidence-driven AI data investigation platform. This backend 
   - [Dataset Endpoints](#dataset-endpoints)
   - [Database Connection & Schema Inspection Endpoints](#database-connection--schema-inspection-endpoints)
   - [SQL Query Execution & History Endpoints](#sql-query-execution--history-endpoints)
+  - [Natural Language to SQL Endpoints (Phase 7)](#natural-language-to-sql-endpoints-phase-7)
 - [Validation, Security & Error Handling](#validation-security--error-handling)
 - [Testing & Test Safety](#testing--test-safety)
 
@@ -268,6 +269,10 @@ SET datapilot.managed_schema_ingestion_role = 'custom_ingestion_login';
   - Metrics (stored non-executed expressions): `POST`/`GET`/`PATCH`/`DELETE` on `/metrics`
   - Business terms: `POST`/`GET`/`PATCH`/`DELETE` on `/terms`
   - Business rules: `POST`/`GET`/`PATCH`/`DELETE` on `/rules`
+
+### Natural Language to SQL Endpoints (Phase 7)
+
+- `POST /api/nl-sql/ask` — Translates a natural-language question into a parameterized PostgreSQL `SELECT` query using `OpenAIProvider` (Structured Outputs via `OPENAI_API_KEY`/`OPENAI_MODEL`), Phase 6 context retrieval, deterministic relative date resolution, `pglast` AST + discovered-schema validation, Phase 5 restricted read-only execution (`$N` → `%s` parameter binding), bounded SQL error correction retries (`NL_SQL_MAX_CORRECTION_ATTEMPTS`), grounded result explanation, and `NaturalLanguageQuery` persistence (`200`, `400`, `404`, `422`, `503`). See [docs/PHASE7_NL_SQL_DESIGN.md](docs/PHASE7_NL_SQL_DESIGN.md).
 
 ---
 

@@ -2,9 +2,9 @@
 
 **Project Name:** DataPilot AI
 **Product Purpose:** Evidence-driven AI data investigation platform (`Question → Plan → Query and retrieve → Analyze → Verify → Explain`)
-**Current Phase:** Phase 7 — Natural Language to SQL (In Progress)
-**Current Milestone:** Milestone 7.0 — Architecture & Design
-**Overall Progress:** Phases 1–6 Completed; Phase 7 In Progress
+**Current Phase:** Phase 7 — Natural Language to SQL (Completed)
+**Current Milestone:** Phase 7 Complete & Verified
+**Overall Progress:** Phases 1–7 Completed; Phase 8+ Future
 **Last Updated:** 2026-12-29
 
 ---
@@ -19,7 +19,7 @@
 | Phase 4 | CSV-to-Database Ingestion | Completed | Import design, `datapilot_data` managed schema, streaming type inference, PostgreSQL `COPY` bulk loading, preview/import/lineage APIs, versioning, and real PostgreSQL acceptance tests. |
 | Phase 5 | SQL Query Engine | Completed | PostgreSQL AST validation (`pglast`), dedicated restricted role (`datapilot_query_reader`), external execution credentials, read-only & timeout enforcement, bounded `QUERY_MAX_ROWS` + `QUERY_MAX_RESULT_BYTES`, server-side cursor streaming, and `QueryExecution` history APIs. |
 | Phase 6 | Database Context & Semantic Understanding | Completed | Schema context, deterministic join-path discovery, persistent semantic metadata, question-based retrieval/ranking, refresh reconciliation, and context APIs. |
-| Phase 7 | Natural Language to SQL | In Progress | OpenAI provider abstraction, question interpretation, parameterized SQL generation & AST/reference validation, bounded correction, result explanation, `/api/nl-sql/ask`, and 25+ question benchmark. |
+| Phase 7 | Natural Language to SQL | Completed | OpenAI provider abstraction (`openai==3.76.1` Structured Outputs), question interpretation & deterministic date resolution, parameterized SQL generation & `pglast` schema-grounded validation, bounded correction retries, grounded result explanation, `NaturalLanguageQuery` persistence (`b2a5a8399cea`), `POST /api/nl-sql/ask`, and 26-case NovaLab benchmark (`151/151` tests passing). |
 | Future | Phase 8+ (Query History, Visualizations, RAG, Frontend) | Not Started | Out of scope for Phase 7. |
 
 ---

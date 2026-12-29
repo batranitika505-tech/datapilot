@@ -1,6 +1,6 @@
 # DataPilot AI — Architecture
 
-This document distinguishes **Implemented Architecture** (Phases 1–6) from **Planned / Deferred Architecture** (Phase 7 and beyond).
+This document distinguishes **Implemented Architecture** (Phases 1–7) from **Planned / Deferred Architecture** (Phase 8 and beyond).
 
 ---
 
@@ -40,7 +40,15 @@ flowchart TB
     ContextSvc --> AppDB
     SemanticSvc --> AppDB
 
-    FastAPI -. "Future Phase 7+" .-> NL2SQL["NL-to-SQL / Investigation & RAG (Planned)"]
+    FastAPI --> NLSQLAPI["NL-to-SQL Router (/api/nl-sql/ask)"]
+    NLSQLAPI --> NLSQLSvc["NL-to-SQL Orchestrator (Question Understanding, Schema Grounding, Retries)"]
+    NLSQLSvc --> LLM["LLMProvider / OpenAIProvider (Structured Outputs)"]
+    NLSQLSvc --> ContextSvc
+    NLSQLSvc --> SqlVal
+    NLSQLSvc --> QueryExec
+    NLSQLSvc -- "NaturalLanguageQuery History" --> AppDB
+
+    FastAPI -. "Future Phase 8+" .-> Investigation["Visualizations, RAG & Investigation Planner (Planned)"]
 ```
 
 ---
