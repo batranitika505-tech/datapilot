@@ -224,6 +224,8 @@ class TestPhase4MigrationDowngradeSafety(unittest.TestCase):
         insp = inspect(self.scratch_engine)
         self.assertIn("documents", insp.get_table_names())
         self.assertIn("document_chunks", insp.get_table_names())
+        chunk_indexes = {idx["name"] for idx in insp.get_indexes("document_chunks")}
+        self.assertIn("ix_document_chunks_embedding_hnsw", chunk_indexes)
         with self.scratch_engine.connect() as conn:
             ext = conn.execute(
                 text("SELECT extname FROM pg_extension WHERE extname = 'vector'")
