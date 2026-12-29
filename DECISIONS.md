@@ -148,3 +148,14 @@ This is an append-only log of key architectural and security decisions. Existing
   2. Use deterministic token/identifier/synonym/description/FK-proximity ranking and BFS join-path discovery without introducing `pgvector` or external embedding services in Phase 6.
   3. Store metric expressions and business rules strictly as non-executed definitions (with safe structural validation only).
 - **Status:** Accepted
+
+---
+
+## ADR-014: OpenAI Responses API Structured Outputs, AST `ParamRef` Binding & `NaturalLanguageQuery` Audit Model
+- **Date:** 2026-12-29
+- **Context:** Phase 7 requires structured LLM outputs for question interpretation, SQL generation, and result explanation, plus safe parameter binding compatible with Phase 5's `pglast` AST validator and `psycopg.ServerCursor`.
+- **Decision:**
+  1. Use `openai==3.76.1` `responses.parse` behind a provider-independent `LLMProvider` interface (`backend/app/llm/base.py`).
+  2. Represent SQL parameters using PostgreSQL `$1, $2, ...` placeholders (`pglast` `ParamRef` AST nodes) and convert only verified `ParamRef` byte offsets to Psycopg `%s` bindings during restricted execution.
+  3. Persist natural-language interactions in `natural_language_queries` referencing `query_executions.id` (`ON DELETE SET NULL`) so clarification/unanswerable requests are also audited without duplicating `QueryExecution`.
+- **Status:** Accepted

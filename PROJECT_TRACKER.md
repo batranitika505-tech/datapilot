@@ -2,9 +2,9 @@
 
 **Project Name:** DataPilot AI
 **Product Purpose:** Evidence-driven AI data investigation platform (`Question → Plan → Query and retrieve → Analyze → Verify → Explain`)
-**Current Phase:** Phase 6 — Database Context and Semantic Understanding (Completed & Verified)
-**Current Milestone:** Phase 6 Completed
-**Overall Progress:** Phases 1–6 Completed
+**Current Phase:** Phase 7 — Natural Language to SQL (In Progress)
+**Current Milestone:** Milestone 7.0 — Architecture & Design
+**Overall Progress:** Phases 1–6 Completed; Phase 7 In Progress
 **Last Updated:** 2026-12-29
 
 ---
@@ -19,7 +19,8 @@
 | Phase 4 | CSV-to-Database Ingestion | Completed | Import design, `datapilot_data` managed schema, streaming type inference, PostgreSQL `COPY` bulk loading, preview/import/lineage APIs, versioning, and real PostgreSQL acceptance tests. |
 | Phase 5 | SQL Query Engine | Completed | PostgreSQL AST validation (`pglast`), dedicated restricted role (`datapilot_query_reader`), external execution credentials, read-only & timeout enforcement, bounded `QUERY_MAX_ROWS` + `QUERY_MAX_RESULT_BYTES`, server-side cursor streaming, and `QueryExecution` history APIs. |
 | Phase 6 | Database Context & Semantic Understanding | Completed | Schema context, deterministic join-path discovery, persistent semantic metadata, question-based retrieval/ranking, refresh reconciliation, and context APIs. |
-| Future | Phase 7+ (NL-to-SQL, RAG, Analysis & Frontend) | Not Started | Out of scope for Phase 6. |
+| Phase 7 | Natural Language to SQL | In Progress | OpenAI provider abstraction, question interpretation, parameterized SQL generation & AST/reference validation, bounded correction, result explanation, `/api/nl-sql/ask`, and 25+ question benchmark. |
+| Future | Phase 8+ (Query History, Visualizations, RAG, Frontend) | Not Started | Out of scope for Phase 7. |
 
 ---
 
@@ -111,6 +112,22 @@
   - [x] 6.3 — Deterministic question-based context retrieval & ranking (`context_retrieval.py`)
   - [x] Schema refresh reconciliation & API routers (`/context/*`, `/semantic/*`)
   - [x] Integration, 7-question benchmark, acceptance, audit regression & full regression tests (`131/131` passing)
+
+---
+
+## Phase 7 — Natural Language to SQL (In Progress)
+
+- **Status:** In Progress
+- **Milestones:**
+  - [x] 7.0 — Architecture & design (`docs/PHASE7_NL_SQL_DESIGN.md`, `ADR-014`)
+  - [ ] 7.1 — OpenAI provider abstraction, config & structured outputs
+  - [ ] 7.2 — Question interpretation & deterministic date resolution
+  - [ ] 7.3 — Phase 6 context integration
+  - [ ] 7.4 — Structured SQL generation & reference validation
+  - [ ] 7.5 — Parameterized SQL validation & restricted execution
+  - [ ] 7.6 — Controlled bounded SQL correction
+  - [ ] 7.7 — Result explanation, `NaturalLanguageQuery` model/migration & `/api/nl-sql/ask`
+  - [ ] 7.8 — 25+ question benchmark, security tests & final verification
 
 ---
 
