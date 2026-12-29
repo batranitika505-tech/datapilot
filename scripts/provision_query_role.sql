@@ -6,18 +6,26 @@
 --   Run as a PostgreSQL administrator / superuser against the target DataPilot database:
 --     psql -d datapilot -f scripts/provision_query_role.sql
 --
--- Optional configurable role override (safe identifier via session setting):
+-- Optional configurable overrides (safe identifiers via session settings):
 --   SET datapilot.query_reader_role = 'custom_query_reader';
+--   SET datapilot.managed_schema_owner = 'custom_app_owner';
 --   \i scripts/provision_query_role.sql
 --
--- Managed-schema ownership policy:
---   - Single controlled non-superuser object-creation owner for `datapilot_data`
---     (the `datapilot_data` schema owner, or database owner if newly created).
---   - `CREATE` on `datapilot_data` is revoked from `PUBLIC` and all other non-superuser
---     roles so unauthorized roles cannot create functions or tables in `datapilot_data`.
---   - Every authorized object-creating role (`v_managed_owner` and `current_user` if distinct)
---     is provisioned with global `ALTER DEFAULT PRIVILEGES ... REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC`
+-- Non-superuser managed-schema ownership policy:
+--   - `datapilot_data` MUST be owned by a single controlled non-superuser role.
+--   - If `datapilot.managed_schema_owner` is set, that role must exist and be non-superuser.
+--   - Otherwise, the script selects an existing non-superuser `datapilot_data` schema owner
+--     or non-superuser database owner; if both are superusers (e.g., `postgres`), it provisions
+--     a dedicated non-superuser NOLOGIN role `datapilot_data_owner` and transfers ownership
+--     of `datapilot_data` to it (never leaving `datapilot_data` owned by a superuser).
+--   - `CREATE` on `datapilot_data` is revoked from `PUBLIC` and all other non-superuser roles,
+--     and any unintended role memberships in `v_managed_owner` are revoked from non-superuser
+--     roles so no unauthorized role can inherit `CREATE` on `datapilot_data`.
+--   - Every authorized object-creating role (`v_managed_owner`, plus `v_db_owner` and `current_user`
+--     if distinct) receives global `ALTER DEFAULT PRIVILEGES ... REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC`
 --     and `ALTER DEFAULT PRIVILEGES ... IN SCHEMA datapilot_data GRANT SELECT ON TABLES`.
+--   - Operational assumption: In production, the application/ingestion role should be the
+--     non-superuser `v_managed_owner` (or connect as a superuser in local development).
 --   - Limitation: PostgreSQL superusers inherently bypass schema ACL checks; do not use
 --     additional superuser roles to create untrusted objects in `datapilot_data`.
 --
@@ -29,27 +37,33 @@
 
 DO $$
 DECLARE
-    v_db_name       text := current_database();
-    v_current_user  text := current_user;
-    v_db_owner      text;
-    v_schema_owner  text;
-    v_managed_owner text;
-    v_reader_role   text := COALESCE(
+    v_db_name          text := current_database();
+    v_current_user     text := current_user;
+    v_db_owner         text;
+    v_db_owner_super   boolean := false;
+    v_schema_owner     text;
+    v_schema_super     boolean := false;
+    v_explicit_owner   text := NULLIF(btrim(current_setting('datapilot.managed_schema_owner', true)), '');
+    v_explicit_super   boolean;
+    v_managed_owner    text;
+    v_reader_role      text := COALESCE(
         NULLIF(btrim(current_setting('datapilot.query_reader_role', true)), ''),
         'datapilot_query_reader'
     );
-    v_other_role    text;
-    v_auth_owner    text;
-    v_auth_owners   text[];
+    v_other_role       text;
+    v_member_role      text;
+    v_auth_owner       text;
+    v_auth_owners      text[];
 BEGIN
     IF length(v_reader_role) > 63 THEN
         RAISE EXCEPTION 'Configured query reader role name exceeds 63 characters';
     END IF;
 
-    SELECT pg_get_userbyid(datdba)
-      INTO v_db_owner
-      FROM pg_database
-     WHERE datname = v_db_name;
+    SELECT r.rolname, r.rolsuper
+      INTO v_db_owner, v_db_owner_super
+      FROM pg_database d
+      JOIN pg_roles r ON r.oid = d.datdba
+     WHERE d.datname = v_db_name;
 
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = v_reader_role) THEN
         EXECUTE format(
@@ -67,16 +81,47 @@ BEGIN
     -- Ensure managed schema exists
     EXECUTE 'CREATE SCHEMA IF NOT EXISTS datapilot_data';
 
-    SELECT pg_get_userbyid(nspowner)
-      INTO v_schema_owner
-      FROM pg_namespace
-     WHERE nspname = 'datapilot_data';
+    SELECT r.rolname, r.rolsuper
+      INTO v_schema_owner, v_schema_super
+      FROM pg_namespace n
+      JOIN pg_roles r ON r.oid = n.nspowner
+     WHERE n.nspname = 'datapilot_data';
 
-    -- Single controlled non-superuser object-creation owner for datapilot_data
-    v_managed_owner := COALESCE(v_schema_owner, v_db_owner, v_current_user);
+    -- Select a single controlled NON-SUPERUSER managed-schema owner
+    IF v_explicit_owner IS NOT NULL THEN
+        SELECT rolsuper INTO v_explicit_super FROM pg_roles WHERE rolname = v_explicit_owner;
+        IF v_explicit_super IS NULL THEN
+            RAISE EXCEPTION 'Configured managed_schema_owner % does not exist', v_explicit_owner;
+        END IF;
+        IF v_explicit_super THEN
+            RAISE EXCEPTION 'Configured managed_schema_owner % must not be a PostgreSQL superuser', v_explicit_owner;
+        END IF;
+        v_managed_owner := v_explicit_owner;
+    ELSIF v_schema_owner IS NOT NULL AND NOT v_schema_super AND v_schema_owner <> v_reader_role THEN
+        v_managed_owner := v_schema_owner;
+    ELSIF v_db_owner IS NOT NULL AND NOT v_db_owner_super AND v_db_owner <> v_reader_role THEN
+        v_managed_owner := v_db_owner;
+    ELSE
+        v_managed_owner := 'datapilot_data_owner';
+        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = v_managed_owner) THEN
+            EXECUTE format(
+                'CREATE ROLE %I WITH NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS',
+                v_managed_owner
+            );
+        ELSE
+            EXECUTE format(
+                'ALTER ROLE %I WITH NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS',
+                v_managed_owner
+            );
+        END IF;
+    END IF;
 
-    -- Authorized object-creating roles covered by default-privilege rules:
-    -- the controlled managed-schema owner, plus current_user if an admin/migration role differs.
+    -- Transfer managed schema ownership to the controlled non-superuser owner if needed
+    IF v_schema_owner IS DISTINCT FROM v_managed_owner THEN
+        EXECUTE format('ALTER SCHEMA datapilot_data OWNER TO %I', v_managed_owner);
+    END IF;
+
+    -- Authorized object-creating roles covered by default-privilege rules
     v_auth_owners := ARRAY[v_managed_owner];
     IF NOT (v_current_user = ANY(v_auth_owners)) THEN
         v_auth_owners := array_append(v_auth_owners, v_current_user);
@@ -95,8 +140,8 @@ BEGIN
     EXECUTE format('REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM %I, PUBLIC', v_reader_role);
     EXECUTE format('REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM %I, PUBLIC', v_reader_role);
 
-    -- Enforce single controlled object-creation owner on datapilot_data:
-    -- revoke all schema privileges from PUBLIC and revoke CREATE from every other non-superuser role.
+    -- Enforce single controlled non-superuser owner on datapilot_data:
+    -- 1. Revoke all schema privileges from PUBLIC and CREATE from every other non-superuser role.
     EXECUTE 'REVOKE ALL ON SCHEMA datapilot_data FROM PUBLIC';
     FOR v_other_role IN
         SELECT rolname
@@ -107,6 +152,21 @@ BEGIN
     LOOP
         EXECUTE format('REVOKE CREATE ON SCHEMA datapilot_data FROM %I', v_other_role);
     END LOOP;
+
+    -- 2. Revoke any unintended role membership in v_managed_owner from non-superuser roles
+    --    so no unauthorized role can inherit CREATE on datapilot_data.
+    FOR v_member_role IN
+        SELECT m.rolname
+          FROM pg_auth_members am
+          JOIN pg_roles r ON r.oid = am.roleid
+          JOIN pg_roles m ON m.oid = am.member
+         WHERE r.rolname = v_managed_owner
+           AND NOT m.rolsuper
+           AND m.rolname !~ '^pg_'
+    LOOP
+        EXECUTE format('REVOKE %I FROM %I', v_managed_owner, v_member_role);
+    END LOOP;
+
     EXECUTE format('GRANT USAGE, CREATE ON SCHEMA datapilot_data TO %I', v_managed_owner);
     EXECUTE format('REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA datapilot_data FROM %I, PUBLIC', v_reader_role);
 

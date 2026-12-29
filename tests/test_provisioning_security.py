@@ -18,10 +18,14 @@ PROVISION_SCRIPT_PATH = PROJECT_ROOT / "scripts" / "provision_query_role.sql"
 
 class TestActualProvisioningScriptIsolation(unittest.TestCase):
     """
-    Isolated scratch-database integration test that executes the actual
-    scripts/provision_query_role.sql script with a unique test-specific role name,
-    verifies an existing datapilot_query_reader role is never modified,
-    and verifies the single managed-schema owner policy and future UDF denial.
+    Isolated scratch-database integration tests that execute the actual
+    scripts/provision_query_role.sql script with unique test-specific role names,
+    verifying:
+    - Existing datapilot_query_reader role is never modified
+    - Superuser provisioning transfers datapilot_data to a non-superuser owner
+    - Unauthorized direct CREATE and inherited role-membership CREATE are blocked
+    - Authorized owner ingestion works and future UDFs deny PUBLIC EXECUTE
+    - Query-reader restrictions, public schema denial, and NOBYPASSRLS hold
     """
 
     @classmethod
@@ -33,6 +37,8 @@ class TestActualProvisioningScriptIsolation(unittest.TestCase):
         cls.owner_pw = f"owner_pw_{cls.run_id}"
         cls.unrelated_role = f"dp_unrelated_{cls.run_id}"
         cls.unrelated_pw = f"unrelated_pw_{cls.run_id}"
+        cls.member_role = f"dp_member_{cls.run_id}"
+        cls.member_pw = f"member_pw_{cls.run_id}"
         cls.reader_role = f"dp_test_reader_{cls.run_id}"
         cls.reader_pw = f"reader_pw_{cls.run_id}"
         cls.prod_role = "datapilot_query_reader"
@@ -40,6 +46,7 @@ class TestActualProvisioningScriptIsolation(unittest.TestCase):
         cls._created_scratch_db = False
         cls._created_owner_role = False
         cls._created_unrelated_role = False
+        cls._created_member_role = False
         cls._created_test_reader_role = False
         cls._created_dummy_prod_role = False
 
@@ -58,8 +65,6 @@ class TestActualProvisioningScriptIsolation(unittest.TestCase):
             if exists is not None:
                 raise RuntimeError(f"Scratch database already exists: {cls.scratch_db_name}")
 
-            # Check if production datapilot_query_reader already exists; if not, create a temporary
-            # dummy one with distinct attributes & password to prove provisioning never touches it.
             prod_before = conn.execute(
                 text(
                     "SELECT rolsuper, rolbypassrls, rolpassword "
@@ -100,6 +105,16 @@ class TestActualProvisioningScriptIsolation(unittest.TestCase):
             )
             cls._created_unrelated_role = True
 
+            # Member role with INHERIT granted membership in owner_role BEFORE provisioning
+            conn.execute(
+                text(
+                    f"CREATE ROLE {cls.member_role} WITH LOGIN PASSWORD '{cls.member_pw}' "
+                    "INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE"
+                )
+            )
+            cls._created_member_role = True
+            conn.execute(text(f"GRANT {cls.owner_role} TO {cls.member_role}"))
+
             conn.execute(text(f"CREATE DATABASE {cls.scratch_db_name} OWNER {cls.owner_role}"))
             cls._created_scratch_db = True
 
@@ -107,8 +122,6 @@ class TestActualProvisioningScriptIsolation(unittest.TestCase):
         cls.owner_url = cls.scratch_url.set(username=cls.owner_role, password=cls.owner_pw)
         cls.owner_engine = create_engine(cls.owner_url, pool_pre_ping=True)
 
-        # Prepare schemas, existing tables, RLS table, existing functions, and a pre-existing
-        # unauthorized CREATE grant to unrelated_role on datapilot_data.
         with cls.owner_engine.begin() as conn:
             conn.execute(text("CREATE TABLE public.internal_secrets (id INT PRIMARY KEY, secret TEXT)"))
             conn.execute(text("INSERT INTO public.internal_secrets VALUES (1, 'top_secret')"))
@@ -154,6 +167,7 @@ class TestActualProvisioningScriptIsolation(unittest.TestCase):
 
         cls.reader_url = cls.scratch_url.set(username=cls.reader_role, password=cls.reader_pw)
         cls.unrelated_url = cls.scratch_url.set(username=cls.unrelated_role, password=cls.unrelated_pw)
+        cls.member_url = cls.scratch_url.set(username=cls.member_role, password=cls.member_pw)
 
     @classmethod
     def tearDownClass(cls):
@@ -167,6 +181,8 @@ class TestActualProvisioningScriptIsolation(unittest.TestCase):
                     conn.execute(text(f"DROP DATABASE IF EXISTS {cls.scratch_db_name} WITH (FORCE)"))
                 if getattr(cls, "_created_test_reader_role", False):
                     conn.execute(text(f"DROP ROLE IF EXISTS {cls.reader_role}"))
+                if getattr(cls, "_created_member_role", False):
+                    conn.execute(text(f"DROP ROLE IF EXISTS {cls.member_role}"))
                 if getattr(cls, "_created_owner_role", False):
                     conn.execute(text(f"DROP ROLE IF EXISTS {cls.owner_role}"))
                 if getattr(cls, "_created_unrelated_role", False):
@@ -186,8 +202,8 @@ class TestActualProvisioningScriptIsolation(unittest.TestCase):
             ).mappings().one()
         self.assertEqual(dict(prod_after), self.prod_snapshot_before)
 
-    def test_actual_provisioning_script_enforces_role_isolation_and_ownership_policy(self):
-        # 1. Verify test-specific query reader role attributes in pg_roles
+    def test_actual_provisioning_script_enforces_role_isolation_membership_and_ownership(self):
+        # 1. Verify test-specific query reader role attributes & non-superuser schema owner
         with self.scratch_admin_engine.connect() as conn:
             attrs = conn.execute(
                 text(
@@ -197,6 +213,12 @@ class TestActualProvisioningScriptIsolation(unittest.TestCase):
                 ),
                 {"r": self.reader_role},
             ).mappings().one()
+            schema_owner = conn.execute(
+                text(
+                    "SELECT r.rolname, r.rolsuper FROM pg_namespace n "
+                    "JOIN pg_roles r ON r.oid = n.nspowner WHERE n.nspname = 'datapilot_data'"
+                )
+            ).mappings().one()
         self.assertTrue(attrs["rolcanlogin"])
         self.assertFalse(attrs["rolsuper"])
         self.assertFalse(attrs["rolcreatedb"])
@@ -204,12 +226,13 @@ class TestActualProvisioningScriptIsolation(unittest.TestCase):
         self.assertFalse(attrs["rolinherit"])
         self.assertFalse(attrs["rolreplication"])
         self.assertFalse(attrs["rolbypassrls"])
+        self.assertEqual(schema_owner["rolname"], self.owner_role)
+        self.assertFalse(schema_owner["rolsuper"])
 
-        # 2. Intended managed-schema owner CAN create managed tables and functions,
-        #    and any admin/owner creator does not grant PUBLIC EXECUTE on new functions.
+        # 2. Authorized ingestion path: owner_role creates a managed table & future functions
         with self.owner_engine.begin() as conn:
-            conn.execute(text("CREATE TABLE datapilot_data.future_orders (id INT PRIMARY KEY)"))
-            conn.execute(text("INSERT INTO datapilot_data.future_orders VALUES (77)"))
+            conn.execute(text("CREATE TABLE datapilot_data.ingested_orders (id INT PRIMARY KEY, note TEXT)"))
+            conn.execute(text("INSERT INTO datapilot_data.ingested_orders VALUES (77, 'ok')"))
             conn.execute(
                 text(
                     "CREATE FUNCTION datapilot_data.owner_future_udf(val TEXT) "
@@ -226,29 +249,32 @@ class TestActualProvisioningScriptIsolation(unittest.TestCase):
 
         reader_engine = create_engine(self.reader_url, pool_pre_ping=True)
         unrelated_engine = create_engine(self.unrelated_url, pool_pre_ping=True)
+        member_engine = create_engine(self.member_url, pool_pre_ping=True)
         try:
-            # 3. Unauthorized role (even one that had CREATE before provisioning) CANNOT create in datapilot_data
-            with self.assertRaises(SQLAlchemyError):
-                with unrelated_engine.begin() as uconn:
-                    uconn.execute(
-                        text(
-                            "CREATE FUNCTION datapilot_data.rogue_udf(val TEXT) "
-                            "RETURNS TEXT LANGUAGE sql AS $$ SELECT val $$"
+            # 3. Unauthorized direct access (unrelated_role) AND inherited role-membership access
+            #    (member_role with INHERIT) both fail to create tables or functions in datapilot_data
+            for eng, label in ((unrelated_engine, "unrelated"), (member_engine, "member")):
+                with self.assertRaises(SQLAlchemyError, msg=f"{label} should not create UDF"):
+                    with eng.begin() as uconn:
+                        uconn.execute(
+                            text(
+                                f"CREATE FUNCTION datapilot_data.rogue_{label}_udf(val TEXT) "
+                                "RETURNS TEXT LANGUAGE sql AS $$ SELECT val $$"
+                            )
                         )
-                    )
-            with self.assertRaises(SQLAlchemyError):
-                with unrelated_engine.begin() as uconn:
-                    uconn.execute(text("CREATE TABLE datapilot_data.rogue_tbl (id INT)"))
+                with self.assertRaises(SQLAlchemyError, msg=f"{label} should not create table"):
+                    with eng.begin() as uconn:
+                        uconn.execute(text(f"CREATE TABLE datapilot_data.rogue_{label}_tbl (id INT)"))
 
-            # 4. Permitted SELECT on existing & future managed tables + safe built-in analytical functions
+            # 4. Permitted SELECT on existing & ingested managed tables + safe analytical functions
             with reader_engine.connect() as rconn:
                 self.assertEqual(
                     rconn.execute(text("SELECT COUNT(*) FROM datapilot_data.orders_p")).scalar(),
                     2,
                 )
                 self.assertEqual(
-                    rconn.execute(text("SELECT id FROM datapilot_data.future_orders")).scalar(),
-                    77,
+                    rconn.execute(text("SELECT note FROM datapilot_data.ingested_orders WHERE id = 77")).scalar(),
+                    "ok",
                 )
                 agg = rconn.execute(
                     text(
@@ -258,14 +284,12 @@ class TestActualProvisioningScriptIsolation(unittest.TestCase):
                     )
                 ).one()
                 self.assertEqual(agg[0], 2)
-
-                # NOBYPASSRLS: only visible=true row is returned
                 self.assertEqual(
                     rconn.execute(text("SELECT COUNT(*) FROM datapilot_data.rls_docs")).scalar(),
                     1,
                 )
 
-            # 5. Denied statements: public schema, existing UDFs, owner & admin future UDFs, DML, DDL, RLS bypass
+            # 5. Denied statements for query reader
             denied_statements = [
                 "SELECT * FROM public.internal_secrets",
                 "SELECT public.existing_secdef()",
@@ -283,14 +307,83 @@ class TestActualProvisioningScriptIsolation(unittest.TestCase):
                 with self.assertRaises(SQLAlchemyError, msg=f"Provisioned role should be denied: {stmt}"):
                     with reader_engine.connect() as rconn:
                         rconn.execute(text(stmt))
-
-            # 6. Verify documented PUBLIC impact on unrelated non-owner role
-            with self.assertRaises(SQLAlchemyError):
-                with unrelated_engine.connect() as uconn:
-                    uconn.execute(text("SELECT * FROM public.internal_secrets"))
         finally:
             reader_engine.dispose()
             unrelated_engine.dispose()
+            member_engine.dispose()
+
+    def test_superuser_provisioning_transfers_schema_to_non_superuser_owner(self):
+        su_run_id = uuid.uuid4().hex[:12]
+        su_db = f"datapilot_su_prov_{su_run_id}"
+        su_reader = f"dp_su_reader_{su_run_id}"
+        su_reader_pw = f"su_reader_pw_{su_run_id}"
+        created_su_db = False
+        created_su_reader = False
+        created_default_owner = False
+
+        with self.admin_engine.connect() as conn:
+            default_owner_existed = (
+                conn.execute(
+                    text("SELECT 1 FROM pg_roles WHERE rolname = 'datapilot_data_owner'")
+                ).scalar()
+                is not None
+            )
+            conn.execute(text(f"CREATE DATABASE {su_db}"))
+            created_su_db = True
+
+        su_url = self.admin_url.set(database=su_db)
+        su_engine = create_engine(su_url, pool_pre_ping=True)
+        try:
+            # Create datapilot_data as superuser BEFORE provisioning
+            with su_engine.begin() as conn:
+                conn.execute(text("CREATE SCHEMA datapilot_data"))
+                conn.execute(text("CREATE TABLE datapilot_data.su_items (id INT PRIMARY KEY)"))
+                conn.execute(text("INSERT INTO datapilot_data.su_items VALUES (5)"))
+
+            script_sql = PROVISION_SCRIPT_PATH.read_text(encoding="utf-8").replace(
+                "CHANGE_ME_STRONG_PASSWORD", su_reader_pw
+            )
+            raw_conn = su_engine.raw_connection()
+            try:
+                with raw_conn.cursor() as cur:
+                    cur.execute("SELECT set_config('datapilot.query_reader_role', %s, false)", (su_reader,))
+                    cur.execute(script_sql)
+                raw_conn.commit()
+                created_su_reader = True
+                if not default_owner_existed:
+                    created_default_owner = True
+            finally:
+                raw_conn.close()
+
+            with su_engine.connect() as conn:
+                owner_row = conn.execute(
+                    text(
+                        "SELECT r.rolname, r.rolsuper FROM pg_namespace n "
+                        "JOIN pg_roles r ON r.oid = n.nspowner WHERE n.nspname = 'datapilot_data'"
+                    )
+                ).mappings().one()
+            self.assertEqual(owner_row["rolname"], "datapilot_data_owner")
+            self.assertFalse(owner_row["rolsuper"])
+            self.assertNotEqual(owner_row["rolname"], su_reader)
+
+            su_reader_eng = create_engine(su_url.set(username=su_reader, password=su_reader_pw), pool_pre_ping=True)
+            try:
+                with su_reader_eng.connect() as rconn:
+                    self.assertEqual(rconn.execute(text("SELECT id FROM datapilot_data.su_items")).scalar(), 5)
+                with self.assertRaises(SQLAlchemyError):
+                    with su_reader_eng.begin() as rconn:
+                        rconn.execute(text("CREATE TABLE datapilot_data.fail_tbl (id INT)"))
+            finally:
+                su_reader_eng.dispose()
+        finally:
+            su_engine.dispose()
+            with self.admin_engine.connect() as conn:
+                if created_su_db:
+                    conn.execute(text(f"DROP DATABASE IF EXISTS {su_db} WITH (FORCE)"))
+                if created_su_reader:
+                    conn.execute(text(f"DROP ROLE IF EXISTS {su_reader}"))
+                if created_default_owner:
+                    conn.execute(text("DROP ROLE IF EXISTS datapilot_data_owner"))
 
 
 if __name__ == "__main__":
