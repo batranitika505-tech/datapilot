@@ -111,6 +111,14 @@ class CombinedSynthesisOutput(BaseModel):
     limitations: list[str] = Field(default_factory=list)
 
 
+class QuestionRouteOutput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    route: str
+    reason: str = Field(..., min_length=1)
+    clarification_question: str | None = None
+
+
 class LLMProvider(ABC):
     """Provider-independent interface for Phase 7 NL-to-SQL operations."""
 
@@ -164,3 +172,12 @@ class LLMProvider(ABC):
         evidence_json: str,
     ) -> LLMResult[CombinedSynthesisOutput]:
         raise NotImplementedError("synthesize_combined_investigation is not implemented by this provider")
+
+    def classify_question_route(
+        self,
+        *,
+        question: str,
+        has_database: bool,
+        has_documents: bool,
+    ) -> LLMResult[QuestionRouteOutput]:
+        raise NotImplementedError("classify_question_route is not implemented by this provider")
