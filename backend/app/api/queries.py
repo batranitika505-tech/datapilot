@@ -1,0 +1,94 @@
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.schemas.query import (
+    QueryExecuteRequest,
+    QueryExecutionResponse,
+    QueryHistoryItem,
+    QueryHistoryResponse,
+)
+from app.services.connection import ConnectionNotFoundError
+from app.services import query_execution as query_service
+from app.services.query_execution import (
+    QueryConfigurationError,
+    QueryExecutionError,
+    QueryNotFoundError,
+    QueryPermissionError,
+    QueryTimeoutError,
+)
+from app.services.sql_validation import SQLValidationError
+
+router = APIRouter(
+    prefix="/api/queries",
+    tags=["Queries"],
+)
+
+
+@router.post("/execute", response_model=QueryExecutionResponse)
+def execute_sql_query(
+    payload: QueryExecuteRequest,
+    db: Session = Depends(get_db),
+):
+    try:
+        return query_service.execute_query(
+            db,
+            sql_text=payload.sql,
+            connection_id=payload.connection_id,
+        )
+    except ConnectionNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except SQLValidationError as exc:
+        raise HTTPException(status_code=400, detail=exc.message)
+    except QueryConfigurationError as exc:
+        raise HTTPException(status_code=400, detail=exc.message)
+    except QueryPermissionError as exc:
+        raise HTTPException(status_code=403, detail=exc.message)
+    except QueryTimeoutError as exc:
+        raise HTTPException(status_code=504, detail=exc.message)
+    except QueryExecutionError as exc:
+        status = (
+            503
+            if exc.category in ("server_unavailable", "unreachable_host", "connection_timeout")
+            else 400
+        )
+        raise HTTPException(status_code=status, detail=exc.message)
+
+
+@router.get("/history", response_model=QueryHistoryResponse)
+def get_query_history(
+    connection_id: uuid.UUID | None = Query(default=None),
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+):
+    try:
+        items, total = query_service.list_query_history(
+            db,
+            connection_id=connection_id,
+            limit=limit,
+            offset=offset,
+        )
+        return QueryHistoryResponse(
+            items=[QueryHistoryItem.model_validate(item) for item in items],
+            total=total,
+            limit=limit,
+            offset=offset,
+        )
+    except QueryExecutionError as exc:
+        raise HTTPException(status_code=500, detail=exc.message)
+
+
+@router.get("/{query_id}", response_model=QueryExecutionResponse)
+def get_query_execution(
+    query_id: uuid.UUID,
+    db: Session = Depends(get_db),
+):
+    try:
+        return query_service.get_query_execution(db, query_id)
+    except QueryNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except QueryExecutionError as exc:
+        raise HTTPException(status_code=500, detail=exc.message)

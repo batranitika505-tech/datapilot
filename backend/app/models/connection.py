@@ -55,6 +55,16 @@ class DatabaseConnection(Base):
         nullable=False,
     )
 
+    execution_username: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+    )
+
+    encrypted_execution_password: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )
+
     ssl_mode: Mapped[str | None] = mapped_column(
         String(32),
         nullable=True,

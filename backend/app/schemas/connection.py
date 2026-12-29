@@ -15,11 +15,23 @@ class ConnectionCreate(BaseModel):
     database_name: str = Field(..., min_length=1, max_length=255)
     username: str = Field(..., min_length=1, max_length=255)
     password: str = Field(..., min_length=1)
+    execution_username: str | None = Field(default=None, min_length=1, max_length=255)
+    execution_password: str | None = Field(default=None, min_length=1)
     ssl_mode: SSLMode | None = None
 
     @field_validator("name", "host", "database_name", "username")
     @classmethod
     def strip_non_empty(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("Field must not be blank.")
+        return stripped
+
+    @field_validator("execution_username")
+    @classmethod
+    def strip_non_empty_exec_user(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         stripped = value.strip()
         if not stripped:
             raise ValueError("Field must not be blank.")
@@ -33,6 +45,8 @@ class ConnectionUpdate(BaseModel):
     database_name: str | None = Field(default=None, min_length=1, max_length=255)
     username: str | None = Field(default=None, min_length=1, max_length=255)
     password: str | None = Field(default=None, min_length=1)
+    execution_username: str | None = Field(default=None, min_length=1, max_length=255)
+    execution_password: str | None = Field(default=None, min_length=1)
     ssl_mode: SSLMode | None = None
     clear_ssl_mode: bool = False
 
@@ -57,6 +71,7 @@ class ConnectionResponse(BaseModel):
     port: int
     database_name: str
     username: str
+    execution_username: str | None = None
     ssl_mode: str | None
     status: str
     last_tested_at: datetime | None

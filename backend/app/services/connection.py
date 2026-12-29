@@ -39,14 +39,24 @@ def create_connection(
     database_name: str,
     username: str,
     password: str,
+    execution_username: str | None = None,
+    execution_password: str | None = None,
     ssl_mode: str | None = None,
     db_type: str = "postgresql",
 ) -> DatabaseConnection:
     """Register a new external PostgreSQL connection with encrypted password."""
     try:
         encrypted_password = encrypt_secret(password)
+        encrypted_exec_password = (
+            encrypt_secret(execution_password) if execution_password is not None else None
+        )
     except (CryptoError, ValueError) as exc:
         raise ConnectionConfigurationError(str(exc)) from exc
+
+    if (execution_username is None) != (encrypted_exec_password is None):
+        raise ConnectionConfigurationError(
+            "Both execution_username and execution_password must be provided together."
+        )
 
     conn = DatabaseConnection(
         name=name,
@@ -56,6 +66,8 @@ def create_connection(
         database_name=database_name,
         username=username,
         encrypted_password=encrypted_password,
+        execution_username=execution_username,
+        encrypted_execution_password=encrypted_exec_password,
         ssl_mode=ssl_mode,
         status="untested",
     )
@@ -104,6 +116,8 @@ def update_connection(
     database_name: str | None = None,
     username: str | None = None,
     password: str | None = None,
+    execution_username: str | None = None,
+    execution_password: str | None = None,
     ssl_mode: str | None = None,
     clear_ssl_mode: bool = False,
 ) -> DatabaseConnection:
@@ -147,6 +161,14 @@ def update_connection(
             raise ConnectionConfigurationError(str(exc)) from exc
         endpoint_changed = True
 
+    if execution_username is not None:
+        conn.execution_username = execution_username
+    if execution_password is not None:
+        try:
+            conn.encrypted_execution_password = encrypt_secret(execution_password)
+        except (CryptoError, ValueError) as exc:
+            raise ConnectionConfigurationError(str(exc)) from exc
+
     if endpoint_changed:
         conn.status = "untested"
         conn.last_error_category = None
@@ -173,6 +195,9 @@ def update_connection(
     if endpoint_changed:
         connection_manager.invalidate(connection_id)
 
+    from app.services.query_execution import query_engine_pool
+    query_engine_pool.invalidate_external(connection_id)
+
     return conn
 
 
@@ -187,6 +212,8 @@ def delete_connection(db: Session, connection_id: uuid.UUID) -> None:
         raise ConnectionPersistenceError("Failed to delete database connection.") from exc
 
     connection_manager.invalidate(connection_id)
+    from app.services.query_execution import query_engine_pool
+    query_engine_pool.invalidate_external(connection_id)
 
 
 def test_connection(

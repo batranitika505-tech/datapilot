@@ -45,6 +45,22 @@ from app.services.ingestion import (
     list_dataset_imports,
     preview_dataset_import,
 )
+from app.services.query_execution import (
+    QueryConfigurationError,
+    QueryExecutionError,
+    QueryNotFoundError,
+    QueryPermissionError,
+    QueryServiceError,
+    QueryTimeoutError,
+    execute_query,
+    get_query_execution,
+    list_query_history,
+)
+from app.services.sql_validation import (
+    SQLValidationError,
+    ValidatedSQL,
+    validate_read_only_sql,
+)
 from app.services.schema_metadata import (
     AmbiguousTableError,
     MetadataPersistenceError,

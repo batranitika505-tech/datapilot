@@ -24,6 +24,13 @@ from app.schemas.dataset_import import (
     ImportPreviewRequest,
     ImportPreviewResponse,
 )
+from app.schemas.query import (
+    QueryColumnMetadata,
+    QueryExecuteRequest,
+    QueryExecutionResponse,
+    QueryHistoryItem,
+    QueryHistoryResponse,
+)
 
 __all__ = [
     "DatasetDetail",
@@ -49,4 +56,9 @@ __all__ = [
     "TableDiffResponse",
     "SchemaDiffResponse",
     "SchemaRefreshResponse",
+    "QueryColumnMetadata",
+    "QueryExecuteRequest",
+    "QueryExecutionResponse",
+    "QueryHistoryItem",
+    "QueryHistoryResponse",
 ]

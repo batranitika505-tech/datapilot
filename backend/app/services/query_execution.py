@@ -1,0 +1,517 @@
+from datetime import date, datetime, time, timedelta, timezone
+from decimal import Decimal
+import hashlib
+import logging
+import math
+import threading
+import time as time_mod
+from typing import Any
+import uuid
+
+from psycopg import Error as PsycopgError
+from sqlalchemy import create_engine, func, select, text
+from sqlalchemy.engine import Engine, make_url
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.models.connection import DatabaseConnection
+from app.models.query_execution import QueryExecution
+from app.services.connection import ConnectionNotFoundError, get_connection
+from app.services.connection_manager import build_external_url, classify_driver_error
+from app.services.crypto import CryptoError, decrypt_secret
+from app.services.sql_validation import SQLValidationError, validate_read_only_sql
+
+logger = logging.getLogger(__name__)
+
+
+class QueryServiceError(Exception):
+    """Base exception for query execution service."""
+
+    def __init__(self, category: str, message: str, execution_id: uuid.UUID | None = None):
+        super().__init__(message)
+        self.category = category
+        self.message = message
+        self.execution_id = execution_id
+
+
+class QueryConfigurationError(QueryServiceError):
+    """Raised when restricted query execution credentials are missing or invalid."""
+
+
+class QueryPermissionError(QueryServiceError):
+    """Raised when PostgreSQL rejects a query due to permissions or read-only rules."""
+
+
+class QueryTimeoutError(QueryServiceError):
+    """Raised when a query exceeds PostgreSQL statement_timeout."""
+
+
+class QueryExecutionError(QueryServiceError):
+    """Raised when query execution fails due to SQL errors or DB unavailability."""
+
+
+class QueryNotFoundError(Exception):
+    """Raised when a requested query execution record does not exist."""
+
+
+def serialize_value(value: Any) -> Any:
+    """Safely convert PostgreSQL / Python values into JSON-compatible representations."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        if math.isnan(value) or math.isinf(value):
+            return None
+        return value
+    if isinstance(value, Decimal):
+        # Preserve exact numeric precision as string
+        return str(value)
+    if isinstance(value, (datetime, date, time)):
+        return value.isoformat()
+    if isinstance(value, timedelta):
+        return str(value)
+    if isinstance(value, uuid.UUID):
+        return str(value)
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return bytes(value).hex()
+    if isinstance(value, dict):
+        return {str(k): serialize_value(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [serialize_value(item) for item in value]
+    return str(value)
+
+
+class RestrictedQueryEnginePool:
+    """
+    Manages bounded, read-only SQLAlchemy engines strictly for Phase 5 query execution.
+    Never uses the application/migration owner engine.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._managed_engine: tuple[str, Engine] | None = None
+        self._external_engines: dict[uuid.UUID, tuple[str, Engine]] = {}
+
+    def _build_engine(self, url: Any) -> Engine:
+        return create_engine(
+            url,
+            pool_pre_ping=True,
+            pool_size=2,
+            max_overflow=3,
+            pool_timeout=10,
+            pool_recycle=1800,
+            connect_args={
+                "connect_timeout": settings.QUERY_CONNECTION_TIMEOUT_SECONDS,
+                "options": "-c default_transaction_read_only=on",
+            },
+        )
+
+    def get_managed_engine(self) -> Engine:
+        raw_url = settings.QUERY_EXECUTION_DATABASE_URL
+        if not raw_url or not raw_url.strip():
+            raise QueryConfigurationError(
+                "missing_execution_credentials",
+                "Restricted managed query execution role is not configured (QUERY_EXECUTION_DATABASE_URL).",
+            )
+        sig = hashlib.sha256(raw_url.strip().encode("utf-8")).hexdigest()
+        with self._lock:
+            if self._managed_engine is not None:
+                cached_sig, cached_eng = self._managed_engine
+                if cached_sig == sig:
+                    return cached_eng
+                cached_eng.dispose()
+                self._managed_engine = None
+
+        try:
+            parsed_url = make_url(raw_url.strip())
+        except Exception as exc:
+            raise QueryConfigurationError(
+                "invalid_execution_configuration",
+                "QUERY_EXECUTION_DATABASE_URL is not a valid database URL.",
+            ) from exc
+
+        new_eng = self._build_engine(parsed_url)
+        with self._lock:
+            if self._managed_engine is not None:
+                _, old_eng = self._managed_engine
+                old_eng.dispose()
+            self._managed_engine = (sig, new_eng)
+            return new_eng
+
+    def get_external_engine(self, conn: DatabaseConnection) -> Engine:
+        if not conn.execution_username or not conn.encrypted_execution_password:
+            raise QueryConfigurationError(
+                "missing_execution_credentials",
+                "External connection does not have restricted read-only execution credentials configured.",
+            )
+
+        sig_payload = "|".join(
+            [
+                conn.host,
+                str(conn.port),
+                conn.database_name,
+                conn.execution_username,
+                conn.encrypted_execution_password,
+                conn.ssl_mode or "",
+            ]
+        )
+        sig = hashlib.sha256(sig_payload.encode("utf-8")).hexdigest()
+
+        with self._lock:
+            cached = self._external_engines.get(conn.id)
+            if cached is not None:
+                cached_sig, cached_eng = cached
+                if cached_sig == sig:
+                    return cached_eng
+                cached_eng.dispose()
+                del self._external_engines[conn.id]
+
+        try:
+            exec_pw = decrypt_secret(conn.encrypted_execution_password)
+        except CryptoError as exc:
+            raise QueryConfigurationError(
+                "credential_decryption_failed",
+                "Stored restricted execution credentials could not be decrypted.",
+            ) from exc
+
+        url = build_external_url(
+            host=conn.host,
+            port=conn.port,
+            database_name=conn.database_name,
+            username=conn.execution_username,
+            password=exec_pw,
+            ssl_mode=conn.ssl_mode,
+        )
+        new_eng = self._build_engine(url)
+        with self._lock:
+            existing = self._external_engines.get(conn.id)
+            if existing is not None:
+                existing_sig, existing_eng = existing
+                if existing_sig == sig:
+                    new_eng.dispose()
+                    return existing_eng
+                existing_eng.dispose()
+            self._external_engines[conn.id] = (sig, new_eng)
+            return new_eng
+
+    def invalidate_external(self, connection_id: uuid.UUID) -> None:
+        with self._lock:
+            cached = self._external_engines.pop(connection_id, None)
+        if cached is not None:
+            cached[1].dispose()
+
+    def dispose_all(self) -> None:
+        with self._lock:
+            managed = self._managed_engine
+            self._managed_engine = None
+            externals = list(self._external_engines.values())
+            self._external_engines.clear()
+        if managed is not None:
+            managed[1].dispose()
+        for _, eng in externals:
+            eng.dispose()
+
+
+query_engine_pool = RestrictedQueryEnginePool()
+
+
+def _classify_query_error(exc: Exception) -> tuple[str, str, bool]:
+    """
+    Classify a psycopg / SQLAlchemy execution error into (category, safe_message, timed_out).
+    Never exposes credentials, connection URLs, or internal stack traces.
+    """
+    orig = getattr(exc, "orig", exc)
+    sqlstate = getattr(orig, "sqlstate", None)
+    raw_msg = str(orig).lower()
+
+    if sqlstate == "57014" or "statement timeout" in raw_msg or "canceling statement due to statement timeout" in raw_msg:
+        return ("query_timeout", "Query exceeded the server statement timeout.", True)
+
+    if sqlstate in ("42501", "25006") or "permission denied" in raw_msg or "read-only transaction" in raw_msg:
+        return ("permission_denied", "Query rejected by database permissions or read-only transaction enforcement.", False)
+
+    if sqlstate in ("42P01", "42703", "42601", "42883", "22P02", "22012", "22007"):
+        return ("sql_execution_error", "SQL query failed during execution (check table/column names, syntax, or data types).", False)
+
+    category, safe_msg = classify_driver_error(exc)
+    return (category, safe_msg, category == "connection_timeout")
+
+
+def _persist_query_execution(
+    db: Session,
+    *,
+    connection_id: uuid.UUID | None,
+    target_type: str,
+    sql_text: str,
+    status: str,
+    started_at: datetime,
+    completed_at: datetime,
+    duration_ms: int,
+    columns: list[dict[str, Any]],
+    rows: list[list[Any]],
+    row_count: int,
+    truncated: bool,
+    timed_out: bool,
+    error_category: str | None = None,
+    error_message: str | None = None,
+) -> QueryExecution:
+    record = QueryExecution(
+        connection_id=connection_id,
+        target_type=target_type,
+        sql_text=sql_text,
+        status=status,
+        started_at=started_at,
+        completed_at=completed_at,
+        duration_ms=duration_ms,
+        columns=columns,
+        rows=rows,
+        row_count=row_count,
+        truncated=truncated,
+        timed_out=timed_out,
+        error_category=error_category,
+        error_message=error_message,
+    )
+    try:
+        db.add(record)
+        db.commit()
+        db.refresh(record)
+        return record
+    except SQLAlchemyError:
+        db.rollback()
+        logger.exception("Failed to persist query execution metadata")
+        raise
+
+
+def execute_query(
+    db: Session,
+    *,
+    sql_text: str,
+    connection_id: uuid.UUID | None = None,
+) -> QueryExecution:
+    """
+    Validate and execute a read-only SQL query against either the managed datapilot_data
+    role or a registered external connection's restricted execution role.
+
+    Reported duration_ms covers database execution and bounded result fetching.
+    """
+    started_at = datetime.now(timezone.utc)
+    target_type = "external" if connection_id is not None else "managed"
+
+    # 1. Resolve target connection first (raises 404 if connection_id is unknown)
+    conn_model: DatabaseConnection | None = None
+    if connection_id is not None:
+        conn_model = get_connection(db, connection_id)
+
+    # 2. Structural AST validation
+    try:
+        validated = validate_read_only_sql(sql_text)
+    except SQLValidationError as exc:
+        completed_at = datetime.now(timezone.utc)
+        record = _persist_query_execution(
+            db,
+            connection_id=connection_id,
+            target_type=target_type,
+            sql_text=sql_text[: settings.QUERY_MAX_SQL_LENGTH],
+            status="failed",
+            started_at=started_at,
+            completed_at=completed_at,
+            duration_ms=0,
+            columns=[],
+            rows=[],
+            row_count=0,
+            truncated=False,
+            timed_out=False,
+            error_category=exc.category,
+            error_message=exc.message,
+        )
+        logger.info(
+            "Query validation rejected execution_id=%s connection_id=%s target=%s category=%s",
+            record.id,
+            connection_id,
+            target_type,
+            exc.category,
+        )
+        raise SQLValidationError(exc.category, exc.message) from exc
+
+    # 3. Resolve restricted execution engine
+    try:
+        if conn_model is not None:
+            target_engine = query_engine_pool.get_external_engine(conn_model)
+        else:
+            target_engine = query_engine_pool.get_managed_engine()
+    except QueryConfigurationError as exc:
+        completed_at = datetime.now(timezone.utc)
+        record = _persist_query_execution(
+            db,
+            connection_id=connection_id,
+            target_type=target_type,
+            sql_text=validated.sql,
+            status="failed",
+            started_at=started_at,
+            completed_at=completed_at,
+            duration_ms=0,
+            columns=[],
+            rows=[],
+            row_count=0,
+            truncated=False,
+            timed_out=False,
+            error_category=exc.category,
+            error_message=exc.message,
+        )
+        raise QueryConfigurationError(exc.category, exc.message, execution_id=record.id) from exc
+
+    # 4. Execute inside read-only transaction with statement_timeout and bounded fetch
+    max_rows = settings.QUERY_MAX_ROWS
+    timeout_ms = settings.QUERY_TIMEOUT_SECONDS * 1000
+    t0 = time_mod.monotonic()
+
+    try:
+        with target_engine.connect() as ext_conn:
+            try:
+                ext_conn.execute(text("SET TRANSACTION READ ONLY"))
+                ext_conn.execute(text(f"SET LOCAL statement_timeout = {int(timeout_ms)}"))
+
+                raw_conn = ext_conn.connection.driver_connection
+                with raw_conn.cursor() as cur:
+                    cur.execute(validated.sql)
+
+                    columns_meta: list[dict[str, Any]] = []
+                    if cur.description:
+                        type_registry = getattr(raw_conn.adapters, "types", None)
+                        for col in cur.description:
+                            type_name = None
+                            if type_registry is not None and col.type_code is not None:
+                                type_info = type_registry.get(col.type_code)
+                                if type_info is not None:
+                                    type_name = type_info.name
+                            columns_meta.append(
+                                {"name": col.name, "data_type": type_name}
+                            )
+
+                    if cur.description is not None:
+                        fetched = cur.fetchmany(max_rows + 1)
+                    else:
+                        fetched = []
+
+                    truncated = len(fetched) > max_rows
+                    bounded_rows = [
+                        [serialize_value(cell) for cell in row]
+                        for row in fetched[:max_rows]
+                    ]
+            finally:
+                ext_conn.rollback()
+
+        duration_ms = max(0, int((time_mod.monotonic() - t0) * 1000))
+        completed_at = datetime.now(timezone.utc)
+        record = _persist_query_execution(
+            db,
+            connection_id=connection_id,
+            target_type=target_type,
+            sql_text=validated.sql,
+            status="completed",
+            started_at=started_at,
+            completed_at=completed_at,
+            duration_ms=duration_ms,
+            columns=columns_meta,
+            rows=bounded_rows,
+            row_count=len(bounded_rows),
+            truncated=truncated,
+            timed_out=False,
+        )
+        logger.info(
+            "Query executed execution_id=%s connection_id=%s target=%s status=completed rows=%s truncated=%s duration_ms=%s",
+            record.id,
+            connection_id,
+            target_type,
+            record.row_count,
+            record.truncated,
+            record.duration_ms,
+        )
+        return record
+
+    except (PsycopgError, SQLAlchemyError) as exc:
+        duration_ms = max(0, int((time_mod.monotonic() - t0) * 1000))
+        completed_at = datetime.now(timezone.utc)
+        category, safe_msg, timed_out = _classify_query_error(exc)
+
+        record = _persist_query_execution(
+            db,
+            connection_id=connection_id,
+            target_type=target_type,
+            sql_text=validated.sql,
+            status="failed",
+            started_at=started_at,
+            completed_at=completed_at,
+            duration_ms=duration_ms,
+            columns=[],
+            rows=[],
+            row_count=0,
+            truncated=False,
+            timed_out=timed_out,
+            error_category=category,
+            error_message=safe_msg,
+        )
+        logger.warning(
+            "Query execution failed execution_id=%s connection_id=%s target=%s category=%s timed_out=%s duration_ms=%s",
+            record.id,
+            connection_id,
+            target_type,
+            category,
+            timed_out,
+            duration_ms,
+        )
+        if timed_out:
+            raise QueryTimeoutError(category, safe_msg, execution_id=record.id) from exc
+        if category == "permission_denied":
+            raise QueryPermissionError(category, safe_msg, execution_id=record.id) from exc
+        raise QueryExecutionError(category, safe_msg, execution_id=record.id) from exc
+
+
+def get_query_execution(db: Session, query_id: uuid.UUID) -> QueryExecution:
+    """Retrieve a single query execution record by ID."""
+    try:
+        record = db.get(QueryExecution, query_id)
+    except SQLAlchemyError as exc:
+        raise QueryExecutionError("database_error", "Failed to retrieve query execution.") from exc
+
+    if record is None:
+        raise QueryNotFoundError("Query execution not found.")
+    return record
+
+
+def list_query_history(
+    db: Session,
+    *,
+    connection_id: uuid.UUID | None = None,
+    limit: int = 20,
+    offset: int = 0,
+) -> tuple[list[QueryExecution], int]:
+    """List query execution history with deterministic ordering and pagination."""
+    try:
+        base_filter = []
+        if connection_id is not None:
+            base_filter.append(QueryExecution.connection_id == connection_id)
+
+        total = int(
+            db.execute(
+                select(func.count(QueryExecution.id)).where(*base_filter)
+            ).scalar_one()
+        )
+        items = list(
+            db.execute(
+                select(QueryExecution)
+                .where(*base_filter)
+                .order_by(QueryExecution.created_at.desc(), QueryExecution.id.desc())
+                .limit(limit)
+                .offset(offset)
+            )
+            .scalars()
+            .all()
+        )
+        return items, total
+    except SQLAlchemyError as exc:
+        raise QueryExecutionError("database_error", "Failed to retrieve query history.") from exc

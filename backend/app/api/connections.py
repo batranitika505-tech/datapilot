@@ -51,6 +51,8 @@ def register_connection(
             database_name=payload.database_name,
             username=payload.username,
             password=payload.password,
+            execution_username=payload.execution_username,
+            execution_password=payload.execution_password,
             ssl_mode=payload.ssl_mode,
         )
     except ConnectionConflictError as exc:
@@ -98,6 +100,8 @@ def update_connection(
             database_name=payload.database_name,
             username=payload.username,
             password=payload.password,
+            execution_username=payload.execution_username,
+            execution_password=payload.execution_password,
             ssl_mode=payload.ssl_mode,
             clear_ssl_mode=payload.clear_ssl_mode,
         )
