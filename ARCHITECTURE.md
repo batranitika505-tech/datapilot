@@ -1,6 +1,6 @@
 # DataPilot AI — Architecture
 
-This document distinguishes **Implemented Architecture** (Phases 1–7) from **Planned / Deferred Architecture** (Phase 8 and beyond).
+This document distinguishes **Implemented Architecture** (Phases 1–8) from **Planned / Deferred Architecture** (Phase 9 and beyond).
 
 ---
 
@@ -48,7 +48,14 @@ flowchart TB
     NLSQLSvc --> QueryExec
     NLSQLSvc -- "NaturalLanguageQuery History" --> AppDB
 
-    FastAPI -. "Future Phase 8+" .-> Investigation["Visualizations, RAG & Investigation Planner (Planned)"]
+    FastAPI --> InvAPI["Investigations Router (/api/investigations/*)"]
+    InvAPI --> InvSvc["Investigation Service (Lightweight Grouping)"]
+    InvSvc --> AppDB
+    QueriesAPI --> RerunSvc["Rerun & Provenance Capture (Parent/Child Links, Fingerprints, Dataset Versions)"]
+    RerunSvc --> SqlVal
+    RerunSvc --> QueryExec
+
+    FastAPI -. "Future Phase 9+" .-> Investigation["Visualizations, RAG & Investigation Planner (Planned)"]
 ```
 
 ---

@@ -18,6 +18,7 @@ DataPilot AI is an evidence-driven AI data investigation platform. This backend 
   - [Database Connection & Schema Inspection Endpoints](#database-connection--schema-inspection-endpoints)
   - [SQL Query Execution & History Endpoints](#sql-query-execution--history-endpoints)
   - [Natural Language to SQL Endpoints (Phase 7)](#natural-language-to-sql-endpoints-phase-7)
+  - [Query History, Investigations & Reproducibility (Phase 8)](#query-history-investigations--reproducibility-phase-8)
 - [Validation, Security & Error Handling](#validation-security--error-handling)
 - [Testing & Test Safety](#testing--test-safety)
 
@@ -282,6 +283,14 @@ SET datapilot.managed_schema_ingestion_role = 'custom_ingestion_login';
   RUN_LIVE_OPENAI_TESTS=1 PYTHONPATH=backend .venv/bin/python -m unittest tests.test_llm_provider.TestOpenAIProvider.test_optional_live_openai_smoke -v
   RUN_LIVE_OPENAI_TESTS=1 TEST_DATABASE_URL="postgresql+psycopg://postgres:your_password@localhost:5432/datapilot_test" PYTHONPATH=backend .venv/bin/python -m unittest tests.test_phase7_benchmark.TestPhase7NovaLabBenchmark.test_optional_live_openai_end_to_end_novalab -v
   ```
+
+### Query History, Investigations & Reproducibility (Phase 8)
+
+- **Lightweight History Listing (`GET /api/queries/history`)**: Supports pagination (`limit`, `offset`) and filtering by `connection_id`, `investigation_id`, `status`, `query_source`, `dataset_id`, `start_date`, and `end_date` without loading full `rows`/`columns` JSON snapshots.
+- **Reopen Query (`GET /api/queries/{query_id}`)**: Returns `original_question`, `generated_sql` vs `executed_sql`, non-sensitive `connection_snapshot_json`, execution-time `schema_fingerprint`, `dataset_provenance_json` (versioned `datapilot_data` imports), bounded result snapshot metadata (`result_snapshot_note` when truncated), and `rerun_eligibility`.
+- **Safe Reruns (`POST /api/queries/{query_id}/rerun`)**: Revalidates stored SQL through `pglast` AST and discovered schema metadata, requires explicit parameter re-submission if `had_parameters=true`, rejects reruns (`409 Conflict`) if the live connection was deleted, executes via Phase 5 restricted roles, and creates a new `QueryExecution` linked via `parent_execution_id` without modifying the original record.
+- **Investigations (`/api/investigations`)**: `POST /api/investigations`, `GET /api/investigations`, `GET /api/investigations/{investigation_id}`, and `GET /api/investigations/{investigation_id}/queries` group related manual and NL-to-SQL executions.
+- **Limitations**: Full user authentication / multi-user isolation is scheduled for Phase 16 (Phase 8 operates within a single-user/local-development boundary); `schema_fingerprint` identifies the execution-time schema version without storing full historical DDL. See [docs/PHASE8_QUERY_HISTORY_DESIGN.md](docs/PHASE8_QUERY_HISTORY_DESIGN.md).
 
 ---
 

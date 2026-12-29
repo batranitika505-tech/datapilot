@@ -4,7 +4,7 @@
 **Current Branch:** `main`
 **Latest Verified Commit:** Phase 7 implementation ready for commit
 **Uncommitted Changes:** Phase 7 NL-to-SQL implementation, migration, tests, and documentation
-**Current Phase / Milestone:** Phase 7 — Natural Language to SQL (Implementation Complete; Live OpenAI Smoke Test Pending `OPENAI_API_KEY`)
+**Current Phase / Milestone:** Phase 8 — Query History and Reproducibility (Completed & Verified)
 
 ---
 
@@ -61,7 +61,7 @@ backend/app/
 ## 3. Existing Application Database Design & Migrations
 
 - **Database Engine:** PostgreSQL 18.4 via `postgresql+psycopg` (`SQLAlchemy==2.1.8`).
-- **Alembic Head:** `b2a5a8399cea` (`create natural_language_queries table`, revising `aa03e3bf9a4c` -> `dd874c78b736` -> `ded6ebb3354e` -> `44aa0e9b2789` -> `74a2d4b2a52c` -> `f424885817e6`).
+- **Alembic Head:** `19d5e7bdd298` (`add investigations and query provenance`, revising `b2a5a8399cea` -> `aa03e3bf9a4c` -> `dd874c78b736` -> `ded6ebb3354e` -> `44aa0e9b2789` -> `74a2d4b2a52c` -> `f424885817e6`).
 - **Managed Data Schema:** `datapilot_data` (stores imported CSV PostgreSQL tables).
 - **Tables (`public` schema):**
   - `public.datasets`
@@ -70,7 +70,8 @@ backend/app/
   - `public.discovered_schemas`, `public.discovered_tables`, `public.discovered_columns`, `public.discovered_relationships`, `public.discovered_indexes`
   - `public.query_executions` (Phase 5 SQL query execution audit/history & bounded result snapshots)
   - `public.semantic_table_metadata`, `public.semantic_column_metadata`, `public.semantic_synonyms`, `public.semantic_metrics`, `public.semantic_terms`, `public.semantic_business_rules` (Phase 6 semantic metadata)
-  - `public.natural_language_queries` (Phase 7 NL-to-SQL audit, interpretation, generated SQL/parameters, token usage, and `QueryExecution` linkage)
+  - `public.natural_language_queries` (Phase 7 NL-to-SQL audit, interpretation, generated SQL/parameters, token usage, and `QueryExecution` linkage; `connection_id` `ON DELETE SET NULL`)
+  - `public.investigations` (Phase 8 lightweight investigation grouping for manual and NL-to-SQL queries)
 - **Managed Data Schema (`datapilot_data`):**
   - Stores user-imported CSV relational tables (`{base}_v1`, `{base}_v2`, etc.).
   - Phase 4 Alembic downgrade (`ded6ebb3354e`) drops `public.dataset_imports` and only drops `datapilot_data` if it contains zero objects, preserving imported user tables on rollback.

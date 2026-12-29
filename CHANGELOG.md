@@ -4,6 +4,16 @@ All notable verified changes to the project are documented in this file.
 
 ---
 
+## [Phase 8 Completed — Query History & Reproducibility] — 2026-12-29
+
+### Added
+- **Design & ADR**: `docs/PHASE8_QUERY_HISTORY_DESIGN.md` and `ADR-015` in `DECISIONS.md` defining immutable execution provenance, fingerprint-based schema versioning, static `datapilot_data` dataset provenance, safe reruns, and the single-user boundary prior to Phase 16 authentication.
+- **Data Model & Migration** (`backend/app/models/investigation.py`, `query_execution.py`, `natural_language_query.py`, Alembic `19d5e7bdd298`): Added `investigations` table, provenance/rerun columns on `query_executions` (`investigation_id`, `parent_execution_id`, `natural_language_query_id`, `query_source`, `original_question`, `generated_sql`, `executed_sql`, `had_parameters`, `parameter_count`, `connection_snapshot_json`, `schema_fingerprint`, `schema_snapshot_note`, `dataset_provenance_json`, `result_size_bytes`), and updated `natural_language_queries.connection_id` to `ON DELETE SET NULL`.
+- **Provenance Capture, History Filtering, Investigations & Safe Reruns** (`backend/app/services/query_execution.py`, `backend/app/services/investigation.py`, `backend/app/services/nl_sql.py`, `backend/app/api/queries.py`, `backend/app/api/investigations.py`): Lightweight `GET /api/queries/history` with `load_only` and filters (`connection_id`, `investigation_id`, `status`, `query_source`, `dataset_id`, `start_date`, `end_date`), `GET /api/queries/{query_id}` with `rerun_eligibility`, `POST /api/queries/{query_id}/rerun`, and `/api/investigations` CRUD/query listing.
+- **Acceptance & Migration Tests** (`tests/test_phase8_query_history_and_reproducibility.py`, `tests/test_migrations.py`): Verified all 7 Phase 8 acceptance scenarios and `19d5e7bdd298` upgrade/downgrade/row-preservation checks.
+
+---
+
 ## [Phase 7 Final SQL Validation & Closure] — 2026-12-29
 
 ### Fixed
