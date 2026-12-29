@@ -4,6 +4,18 @@ All notable verified changes to the project are documented in this file.
 
 ---
 
+## [Phase 5 Completed — SQL Query Engine] — 2026-12-29
+
+### Added
+- `pglast==8.9` PostgreSQL-aware AST parser and structural validator (`backend/app/services/sql_validation.py`) allowing single read-only `SELECT` / CTE queries while rejecting DDL/DML, data-modifying CTEs, `SELECT INTO`, locking clauses, multiple statements, and dangerous system functions.
+- Dedicated restricted PostgreSQL role provisioning script (`scripts/provision_query_role.sql` creating `datapilot_query_reader` scoped exclusively to `datapilot_data`) and `QUERY_EXECUTION_DATABASE_URL`, `QUERY_MAX_ROWS`, `QUERY_TIMEOUT_SECONDS`, `QUERY_MAX_SQL_LENGTH`, and `QUERY_CONNECTION_TIMEOUT_SECONDS` settings in `backend/app/config.py` and `.env.example`.
+- `QueryExecution` ORM model (`backend/app/models/query_execution.py`), external `execution_username` / `encrypted_execution_password` fields on `DatabaseConnection`, and Alembic migration `dd874c78b736` (`alembic upgrade head` & `alembic check` verified).
+- Controlled SQL query execution service (`backend/app/services/query_execution.py`) with `QueryEnginePool` (disposed on `lifespan` shutdown), `default_transaction_read_only=on`, `SET TRANSACTION READ ONLY`, `statement_timeout`, `QUERY_MAX_ROWS + 1` bounded fetch, JSON-safe serialization (`Decimal` as string), and non-sensitive logging.
+- Query API router (`backend/app/api/queries.py`) exposing `POST /api/queries/execute`, `GET /api/queries/history`, and `GET /api/queries/{query_id}`.
+- `tests/test_sql_validation.py` (`5` unit tests), `tests/test_queries_api.py` (`4` real PostgreSQL security/timeout/serialization/history integration tests), and Phase 5 migration downgrade/re-upgrade verification in `tests/test_migrations.py` (`115/115` total suite tests passing).
+
+---
+
 ## [Phase 2 Completed] — 2026-11-19
 
 ### Added

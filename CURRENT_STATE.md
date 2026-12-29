@@ -2,9 +2,9 @@
 
 **Last Updated:** 2026-12-29
 **Current Branch:** `main`
-**Latest Verified Commit:** `bbef08b` (`fix(migrations): preserve imported data on downgrade`)
-**Uncommitted Changes:** None (documentation synced; untracked `.zip` archives excluded)
-**Current Phase / Milestone:** Phase 4 — CSV-to-Database Ingestion (Verified)
+**Latest Verified Commit:** `2df677f` (`test(sql): add PostgreSQL security, timeout, and query API tests`)
+**Uncommitted Changes:** Documentation sync in progress
+**Current Phase / Milestone:** Phase 5 — SQL Query Engine (Verified)
 
 ---
 
@@ -19,27 +19,36 @@ DataPilot AI is an evidence-driven AI data investigation platform built as a syn
 ```text
 backend/app/
 ├── api/
-│   ├── __init__.py       # api_router aggregating system, datasets, and connections routers
+│   ├── __init__.py       # api_router aggregating system, datasets, connections, and queries routers
 │   ├── connections.py    # /api/connections/* endpoints
 │   ├── datasets.py       # /api/datasets/* endpoints
+│   ├── queries.py        # /api/queries/* endpoints (execute, history, detail)
 │   └── system.py         # / and /health/db endpoints
 ├── models/
-│   ├── __init__.py       # Exports Dataset, DatabaseConnection, Discovered* models
-│   ├── connection.py     # DatabaseConnection ORM model ('database_connections' table)
+│   ├── __init__.py       # Exports Dataset, DatasetImport, DatabaseConnection, Discovered*, QueryExecution models
+│   ├── connection.py     # DatabaseConnection ORM model (including execution_username / encrypted_execution_password)
 │   ├── dataset.py        # Dataset ORM model ('datasets' table)
+│   ├── dataset_import.py # DatasetImport ORM model ('dataset_imports' table)
+│   ├── query_execution.py# QueryExecution ORM model ('query_executions' table)
 │   └── schema_metadata.py# DiscoveredSchema, DiscoveredTable, DiscoveredColumn, DiscoveredRelationship, DiscoveredIndex
 ├── schemas/
-│   ├── __init__.py       # Exports Dataset and Connection/Schema Pydantic schemas
+│   ├── __init__.py       # Exports Dataset, DatasetImport, Connection/Schema, and Query schemas
 │   ├── connection.py     # Request/response schemas for connections & discovered metadata
-│   └── dataset.py        # DatasetSummary, DatasetDetail
+│   ├── dataset.py        # DatasetSummary, DatasetDetail
+│   ├── dataset_import.py # Import preview, execution, and lineage schemas
+│   └── query.py          # QueryExecuteRequest, QueryExecuteResponse, QueryExecutionSummary/Detail
 ├── services/
-│   ├── __init__.py       # Re-exports dataset, connection, crypto, and metadata services
+│   ├── __init__.py       # Re-exports dataset, ingestion, connection, crypto, metadata, and query services
 │   ├── connection.py     # Connection CRUD, credential rotation, deletion, connectivity testing
 │   ├── connection_manager.py # Isolated external engine lifecycle, URL builder, timeouts, error classifier
 │   ├── crypto.py         # Fernet authenticated encryption/decryption (DATAPILOT_ENCRYPTION_KEY)
-│   ├── dataset.py        # CSV parsing, profiling, exclusive 'xb' file write, DB CRUD
+│   ├── dataset.py        # Disk-backed CSV streaming, profiling, atomic file promotion, DB CRUD
+│   ├── ingestion.py      # Import preview, DDL, COPY FROM STDIN, versioning, lineage
+│   ├── query_execution.py# Restricted QueryEnginePool, read-only & timeout execution, bounded fetch, history
 │   ├── schema_discovery.py # PostgreSQL catalog-based discovery (read-only)
-│   └── schema_metadata.py  # SHA-256 fingerprinting, schema diffing, atomic refresh, metadata queries
+│   ├── schema_metadata.py  # SHA-256 fingerprinting, schema diffing, atomic refresh, metadata queries
+│   ├── sql_validation.py # pglast PostgreSQL AST parser & structural safety validator
+│   └── type_inference.py # Safe PostgreSQL identifier normalization & streaming type inference
 ├── config.py             # Pydantic BaseSettings (DB, pool, DATAPILOT_ENCRYPTION_KEY)
 ├── database.py           # Application SQLAlchemy engine, SessionLocal, Base, get_db()
 ├── datasets.py           # Backward-compatible re-export shim
@@ -52,13 +61,14 @@ backend/app/
 ## 3. Existing Application Database Design & Migrations
 
 - **Database Engine:** PostgreSQL 18.4 via `postgresql+psycopg` (`SQLAlchemy==2.1.8`).
-- **Alembic Head:** `ded6ebb3354e` (`create dataset_imports table and datapilot_data schema`, revising `44aa0e9b2789` -> `74a2d4b2a52c` -> `f424885817e6`).
+- **Alembic Head:** `dd874c78b736` (`create query_executions table and execution credentials`, revising `ded6ebb3354e` -> `44aa0e9b2789` -> `74a2d4b2a52c` -> `f424885817e6`).
 - **Managed Data Schema:** `datapilot_data` (stores imported CSV PostgreSQL tables).
 - **Tables (`public` schema):**
   - `public.datasets`
   - `public.dataset_imports` (Phase 4 import lineage & versioning)
-  - `public.database_connections`
+  - `public.database_connections` (Phase 3 connections + Phase 5 `execution_username`, `encrypted_execution_password`)
   - `public.discovered_schemas`, `public.discovered_tables`, `public.discovered_columns`, `public.discovered_relationships`, `public.discovered_indexes`
+  - `public.query_executions` (Phase 5 SQL query execution audit/history & bounded result snapshots)
 - **Managed Data Schema (`datapilot_data`):**
   - Stores user-imported CSV relational tables (`{base}_v1`, `{base}_v2`, etc.).
   - Phase 4 Alembic downgrade (`ded6ebb3354e`) drops `public.dataset_imports` and only drops `datapilot_data` if it contains zero objects, preserving imported user tables on rollback.
@@ -83,6 +93,11 @@ backend/app/
 - `GET /api/connections/{connection_id}/tables/{table}` — Inspect table columns, PK/FK, indexes (`200` / `404` / `409`)
 - `POST /api/connections/{connection_id}/refresh` — Refresh schema metadata & compute diff/fingerprint (`200` / `404` / `502` / `503`)
 
+### SQL Query Execution & History (Phase 5)
+- `POST /api/queries/execute` — Validate SQL via `pglast` AST, execute against managed `datapilot_data` (`QUERY_EXECUTION_DATABASE_URL`) or a connection's dedicated `execution_username`/`execution_password`, enforce read-only + `statement_timeout` + `QUERY_MAX_ROWS + 1` bounded fetch, persist `QueryExecution`, and return structured JSON results (`200` / `400` / `404` / `408` / `422` / `500` / `503`).
+- `GET /api/queries/history` — List persisted query execution metadata ordered by `created_at` descending (`200`, optional `?connection_id=...&limit=...&offset=...`).
+- `GET /api/queries/{query_id}` — Retrieve full query execution metadata and stored bounded result snapshot (`200` / `404` / `422`).
+
 ---
 
 ## 5. Test Suite & Latest Verified Results
@@ -92,7 +107,7 @@ backend/app/
   TEST_DATABASE_URL="postgresql+psycopg://postgres:<password>@localhost:5432/datapilot_test" \
   PYTHONPATH=backend .venv/bin/python -m unittest discover -s tests -v
   ```
-- **Latest Verified Result:** **105 tests passed in 7.0+s** (Phases 1–3: 89 tests including streaming upload tests; Phase 4: `test_type_inference.py`: 9, `test_ingestion_api.py`: 6, `test_migrations.py`: 1).
+- **Latest Verified Result:** **115 tests passed in 11.586s** (Phases 1–4: 105 tests + `test_migrations.py` Phase 5 migration test; Phase 5: `test_sql_validation.py`: 5, `test_queries_api.py`: 4).
 
 ---
 

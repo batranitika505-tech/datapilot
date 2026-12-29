@@ -2,9 +2,9 @@
 
 **Project Name:** DataPilot AI
 **Product Purpose:** Evidence-driven AI data investigation platform (`Question → Plan → Query and retrieve → Analyze → Verify → Explain`)
-**Current Phase:** Phase 4 — CSV-to-Database Ingestion (Completed & Verified)
-**Current Milestone:** Phase 4 Completed (Milestones 4.1–4.3 Verified)
-**Overall Progress:** Phases 1, 2, 3, and 4 Completed
+**Current Phase:** Phase 5 — SQL Query Engine (Completed & Verified)
+**Current Milestone:** Phase 5 Completed (SQL Execution, Safety & History Verified)
+**Overall Progress:** Phases 1, 2, 3, 4, and 5 Completed
 **Last Updated:** 2026-12-29
 
 ---
@@ -17,7 +17,8 @@
 | Phase 2 | Backend Architecture & Reliability | Completed | Test DB safety, router/app factory reorganization, config & pool lifecycle, dataset service layer, global error handling, and README. |
 | Phase 3 | Database Connection and Management | Completed | External PostgreSQL connection management, Fernet credential encryption, catalog-based schema discovery, metadata persistence, SHA-256 fingerprinting, inspection APIs, and security/acceptance tests. |
 | Phase 4 | CSV-to-Database Ingestion | Completed | Import design, `datapilot_data` managed schema, streaming type inference, PostgreSQL `COPY` bulk loading, preview/import/lineage APIs, versioning, and real PostgreSQL acceptance tests. |
-| Future | NL-to-SQL, RAG, Analysis & Frontend | Not Started | Out of scope for Phase 4. |
+| Phase 5 | SQL Query Engine | Completed | PostgreSQL AST validation (`pglast`), dedicated restricted role (`datapilot_query_reader`), external execution credentials, read-only & timeout enforcement, bounded `QUERY_MAX_ROWS + 1` fetch, JSON-safe serialization, and `QueryExecution` history APIs. |
+| Future | NL-to-SQL, RAG, Analysis & Frontend | Not Started | Out of scope for Phase 5. |
 
 ---
 
@@ -88,11 +89,22 @@
 
 ---
 
+## Phase 5 — SQL Query Engine (Completed)
+
+- **Status:** Completed
+- **Milestones:**
+  - [x] 5.1 — Manual SQL query execution (`backend/app/services/query_execution.py`, `backend/app/api/queries.py`, `POST /api/queries/execute`, `GET /api/queries/history`, `GET /api/queries/{query_id}`)
+  - [x] 5.2 — Multi-layer SQL safety & PostgreSQL role isolation (`backend/app/services/sql_validation.py` with `pglast==8.9`, `scripts/provision_query_role.sql` creating `datapilot_query_reader`, external `execution_username`/`encrypted_execution_password`, `default_transaction_read_only=on`, `SET TRANSACTION READ ONLY`, `statement_timeout`)
+  - [x] 5.3 — Query execution history, bounded serialization & migrations (`QueryExecution` ORM model, Alembic migration `dd874c78b736`, `QUERY_MAX_ROWS + 1` truncation detection, `Decimal`/date/UUID serialization, non-sensitive logging)
+- **Tests Completed:** `test_sql_validation.py` (`5`), `test_queries_api.py` (`4`), `test_migrations.py` (`2`); full suite `115/115` passing
+
+---
+
 ## Progress Summary
 
-- **Completed Milestones:** Phase 1 (all), Phase 2 (2.1–2.6), Phase 3 (3.1–3.5), Phase 4 (4.1–4.3)
+- **Completed Milestones:** Phase 1 (all), Phase 2 (2.1–2.6), Phase 3 (3.1–3.5), Phase 4 (4.1–4.3), Phase 5 (5.1–5.3)
 - **Pending Milestones:** Future phases (NL-to-SQL, RAG, Analysis, Frontend)
-- **Currently Active Milestone:** Phase 4 Completed — Ready for Review
+- **Currently Active Milestone:** Phase 5 Completed — Ready for Review
 - **Blocked Items:** None
-- **Latest Completed Work:** Phase 4 CSV-to-Database Ingestion + Final Corrections (105/105 tests passing)
-- **Next Recommended Task:** Review Phase 4 commits and plan Phase 5 (NL-to-SQL / Query & Analysis)
+- **Latest Completed Work:** Phase 5 SQL Query Engine + PostgreSQL Role Security + Migration Tests (`115/115` tests passing)
+- **Next Recommended Task:** Review Phase 5 commits and plan Phase 6 (NL-to-SQL / Investigation Orchestration)

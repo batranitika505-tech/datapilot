@@ -16,6 +16,7 @@ DataPilot AI is an evidence-driven AI data investigation platform. This backend 
   - [System Endpoints](#system-endpoints)
   - [Dataset Endpoints](#dataset-endpoints)
   - [Database Connection & Schema Inspection Endpoints](#database-connection--schema-inspection-endpoints)
+  - [SQL Query Execution & History Endpoints](#sql-query-execution--history-endpoints)
 - [Validation, Security & Error Handling](#validation-security--error-handling)
 - [Testing & Test Safety](#testing--test-safety)
 
@@ -132,6 +133,11 @@ Configuration is loaded from environment variables and an optional `.env` file v
 | `DB_POOL_RECYCLE` | `int` | `1800` | Idle connection recycle seconds (`60`–`86400`). |
 | `DATAPILOT_ENCRYPTION_KEY` | `str \| None` | `None` | Fernet base64 encryption key required to encrypt/decrypt external database credentials. |
 | `MAX_UPLOAD_SIZE_BYTES` | `int` | `10485760` | Configurable maximum CSV upload size in bytes (`1024`–`524288000`, default 10 MB). |
+| `QUERY_EXECUTION_DATABASE_URL` | `str \| None` | `None` | Restricted read-only PostgreSQL URL (`datapilot_query_reader`) for querying `datapilot_data`. |
+| `QUERY_MAX_ROWS` | `int` | `1000` | Maximum returned rows per query (`1`–`10000`); fetches `QUERY_MAX_ROWS + 1` to detect truncation. |
+| `QUERY_TIMEOUT_SECONDS` | `int` | `10` | Server-enforced PostgreSQL `statement_timeout` in seconds (`1`–`300`). |
+| `QUERY_MAX_SQL_LENGTH` | `int` | `20000` | Maximum allowed SQL query text length in characters (`100`–`100000`). |
+| `QUERY_CONNECTION_TIMEOUT_SECONDS` | `int` | `5` | TCP/PostgreSQL `connect_timeout` in seconds (`1`–`60`) for query execution engines. |
 | `TEST_DATABASE_URL` | `str \| None` | `None` | **Isolated test database URL**. Required for integration tests; must end with `_test`. |
 
 ---
@@ -215,6 +221,21 @@ All connection endpoints are prefixed with `/api/connections`:
 - **Partial Discovery Preservation**: If a previously discovered schema becomes inaccessible (`is_accessible=False`), its existing metadata is preserved and marked `is_accessible=False` (`preserved_schemas`), rather than silently deleted. Schemas confirmed absent on the server are cleanly removed (`removed_schemas`).
 - **Deterministic Fingerprint & Diff**: Computes a SHA-256 `schema_fingerprint` over canonical sorted schemas, tables, `table_type`, columns (including `ordinal_position`, types, nullability, defaults, PK/FK flags), indexes, and relationships (including composite FK column order), while excluding volatile `estimated_rows` and timestamps.
 
+### SQL Query Execution & History Endpoints
+
+All query endpoints are prefixed with `/api/queries`:
+
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `POST` | `/api/queries/execute` | Validate SQL with `pglast` AST, execute against `datapilot_data` (`connection_id=null`) or an external connection's dedicated `execution_username`/`execution_password`, enforce read-only + `statement_timeout` + `QUERY_MAX_ROWS + 1` bounded fetch, persist `QueryExecution`, and return results (`200`, `400`, `404`, `408`, `422`, `500`, `503`). |
+| `GET` | `/api/queries/history` | List persisted query execution metadata ordered by `created_at` descending (`200`, optional `?connection_id=...&limit=...&offset=...`). |
+| `GET` | `/api/queries/{query_id}` | Retrieve full query execution metadata and stored bounded result snapshot (`200`, `404`, `422`). |
+
+Provision the restricted managed-query role before executing queries against `datapilot_data`:
+```bash
+psql -d datapilot -f scripts/provision_query_role.sql
+```
+
 ---
 
 ## Validation, Security & Error Handling
@@ -241,7 +262,10 @@ PYTHONPATH=backend python -m unittest tests/test_database_lifecycle.py -v
 PYTHONPATH=backend python -m unittest tests/test_profiling.py -v
 PYTHONPATH=backend python -m unittest tests/test_system_api.py -v
 
-# PostgreSQL integration & Phase 3 acceptance tests (requires test DB)
+# Unit tests (no DB required)
+PYTHONPATH=backend python -m unittest tests/test_sql_validation.py -v
+
+# PostgreSQL integration & acceptance tests (requires test DB)
 TEST_DATABASE_URL="postgresql+psycopg://postgres:your_password@localhost:5432/datapilot_test" \
 PYTHONPATH=backend python -m unittest tests/test_dataset_service.py -v
 

@@ -81,3 +81,19 @@ This is an append-only log of key architectural and security decisions. Existing
 - **Alternatives Considered:** Writing into `public` (risks table collisions); row-by-row SQLAlchemy `INSERT` (slow and memory-heavy); writing into external Phase 3 connections (violates read-only safety).
 - **Consequences:** Requires `datapilot_data` schema creation in Alembic migration; all future NL-to-SQL queries against imported CSVs target `datapilot_data`.
 - **Status:** Accepted
+
+
+---
+
+## ADR-008: PostgreSQL AST Validation (`pglast`) & Dedicated Read-Only Query Execution Role
+- **Date:** 2026-12-29
+- **Context:** Phase 5 exposes controlled SQL execution (`POST /api/queries/execute`) against DataPilot's managed `datapilot_data` schema and registered external PostgreSQL databases. Regex/keyword blacklists are bypassable, and reusing the application/admin database role or Phase 3 inspection credentials would risk privilege escalation or mutation of application tables.
+- **Decision:**
+  1. Use `pglast` (wrapping PostgreSQL's `libpg_query`) for structural AST validation allowing only single `SelectStmt` read-only queries and blocking data-modifying CTEs, `SELECT INTO`, locking clauses, and dangerous system functions (`pg_sleep`, file/network/advisory-lock/session/sequence functions).
+  2. Enforce database-level isolation for managed queries via a dedicated restricted PostgreSQL role (`datapilot_query_reader` provisioned by `scripts/provision_query_role.sql`, configured via `QUERY_EXECUTION_DATABASE_URL`) granted `USAGE` and `SELECT` only on `datapilot_data` and no privileges on `public`.
+  3. Require explicit `execution_username` and `execution_password` on external `DatabaseConnection` records for query execution, never falling back to inspection credentials.
+  4. Enforce `default_transaction_read_only=on`, `SET TRANSACTION READ ONLY`, server-side `statement_timeout` (`QUERY_TIMEOUT_SECONDS`), bounded row fetching (`QUERY_MAX_ROWS + 1` to detect truncation), and `Decimal`-as-string JSON serialization, persisting bounded results in `public.query_executions`.
+- **Reason:** Provides defense-in-depth where PostgreSQL permissions form the hard security boundary, while AST validation catches disallowed SQL cleanly before execution and `QueryExecution` records provide an audit trail for future NL-to-SQL verification.
+- **Alternatives Considered:** Regex-based SQL filtering (fragile and bypassable); reusing `DATABASE_URL` or Phase 3 inspection credentials (insufficient least-privilege isolation); `COUNT(*)` pre-queries (expensive on large tables).
+- **Consequences:** Requires `pglast==8.9`, configuring `QUERY_EXECUTION_DATABASE_URL` for managed queries, and supplying dedicated execution credentials on external connections before running queries against them.
+- **Status:** Accepted

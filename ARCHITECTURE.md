@@ -1,6 +1,6 @@
 # DataPilot AI — Architecture
 
-This document distinguishes **Implemented Architecture** (Phases 1–3) from **Planned / Deferred Architecture** (Phase 4 and beyond).
+This document distinguishes **Implemented Architecture** (Phases 1–5) from **Planned / Deferred Architecture** (Phase 6 and beyond).
 
 ---
 
@@ -12,6 +12,13 @@ flowchart TB
     FastAPI --> SystemAPI["System Router (/, /health/db)"]
     FastAPI --> DatasetsAPI["Datasets Router (/api/datasets/*)"]
     FastAPI --> ConnectionsAPI["Connections Router (/api/connections/*)"]
+    FastAPI --> QueriesAPI["Queries Router (/api/queries/*)"]
+
+    QueriesAPI --> SqlVal["SQL Validation Service (pglast AST)"]
+    QueriesAPI --> QueryExec["Query Execution Service & QueryEnginePool"]
+    QueryExec -- "datapilot_query_reader (Read-Only + Timeout)" --> ManagedSchema
+    QueryExec -- "execution_username/password (Read-Only + Timeout)" --> ExtDB
+    QueryExec -- "QueryExecution History" --> AppDB
 
     DatasetsAPI --> DatasetSvc["Dataset Service (CSV parse, profile, 'xb' storage)"]
     DatasetsAPI --> IngestionSvc["Ingestion Service (Type Inference + COPY FROM STDIN)"]
@@ -27,7 +34,7 @@ flowchart TB
     SchemaDisc -- "Read-Only Catalog Queries" --> ExtDB[("External Analytical PostgreSQL DBs")]
     MetaSvc -- "Normalized Metadata & Fingerprints" --> AppDB
 
-    FastAPI -. "Future Phase 4+" .-> NL2SQL["NL-to-SQL / Investigation & RAG (Planned)"]
+    FastAPI -. "Future Phase 6+" .-> NL2SQL["NL-to-SQL / Investigation & RAG (Planned)"]
 ```
 
 ---
@@ -46,7 +53,7 @@ flowchart TB
 
 ---
 
-## 3. Implemented Backend Components (Phases 1–3)
+## 3. Implemented Backend Components (Phases 1–5)
 
 - **API Layer (`backend/app/api/`)**: Thin FastAPI routers (`system.py`, `datasets.py`, `connections.py`) handling HTTP request validation, dependency injection, and mapping domain exceptions to HTTP status codes.
 - **Credential Protection (`backend/app/services/crypto.py`)**: Authenticated Fernet encryption-at-rest keyed by `DATAPILOT_ENCRYPTION_KEY`. Passwords are never stored in plaintext, logged, or serialized in API responses.
@@ -56,7 +63,12 @@ flowchart TB
   - Deterministic SHA-256 `schema_fingerprint` excluding timestamps and volatile `estimated_rows`.
   - Structured `SchemaDiff` detecting added/removed/modified tables, `table_type` changes, column changes (including `ordinal_position`, types, nullability, defaults, PK/FK flags), index changes, and relationship changes (including composite FK column ordering).
   - Atomic transactional refresh that updates accessible schemas, preserves prior metadata for inaccessible schemas (`is_accessible=False`), and removes schemas confirmed absent.
-- **Dataset Service (`backend/app/services/dataset.py`)**: CSV parsing, profiling (`profiling.py`), exclusive `"xb"` file storage, and compensating rollback cleanup.
+- **Dataset Service (`backend/app/services/dataset.py`)**: Disk-backed CSV streaming, profiling (`profiling.py`), atomic `os.replace` storage, and compensating rollback cleanup.
+- **Ingestion Service (`backend/app/services/ingestion.py` & `type_inference.py`)**: Bounded-memory strict CSV type inference, safe identifier normalization, atomic `CREATE TABLE` + `COPY FROM STDIN` into `datapilot_data`, versioned re-imports, and `DatasetImport` lineage.
+- **SQL Query Engine (`backend/app/services/sql_validation.py` & `query_execution.py`)**:
+  - `pglast` PostgreSQL AST parser rejecting DDL/DML, data-modifying CTEs, `SELECT INTO`, row locks, multiple statements, and dangerous functions.
+  - Isolated `QueryEnginePool` using `QUERY_EXECUTION_DATABASE_URL` (`datapilot_query_reader` restricted exclusively to `datapilot_data`) for managed queries, or dedicated `execution_username`/`encrypted_execution_password` for external connections (never falling back to inspection credentials).
+  - Enforces `default_transaction_read_only=on`, `SET TRANSACTION READ ONLY`, server-enforced `statement_timeout`, `QUERY_MAX_ROWS + 1` bounded fetch, JSON-safe serialization (`Decimal` as string), and `QueryExecution` history persistence.
 - **Error Handling (`backend/app/main.py`)**: Global `Exception` handler logging server-side via `logger.exception` and returning sanitized `{"detail": "Internal server error"}` JSON.
 
 ---
