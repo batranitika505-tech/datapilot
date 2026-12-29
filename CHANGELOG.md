@@ -4,6 +4,14 @@ All notable verified changes to the project are documented in this file.
 
 ---
 
+## [Phase 5 Ownership & Invalidation Race Corrections] — 2026-12-29
+
+### Security & Concurrency
+- **Non-superuser `datapilot_data` ownership & membership revocation** (`scripts/provision_query_role.sql`, `tests/test_provisioning_security.py`): Enforced that `datapilot_data` is never silently owned by a superuser (provisioning `NOLOGIN` `datapilot_data_owner` when needed), revoked any unintended non-superuser memberships in `v_managed_owner` (`pg_auth_members`) so `INHERIT` roles cannot acquire `CREATE` on `datapilot_data`, and added isolated superuser, membership, and authorized ingestion tests.
+- **Generation-safe external engine invalidation** (`backend/app/services/query_execution.py`, `tests/test_queries_api.py`): Added monotonic per-connection `_external_generations` so an in-flight initializer invalidated mid-build disposes its stale engine and raises `QueryConfigurationError("stale_execution_credentials")` instead of overwriting a newer engine; verified with a deterministic `threading.Event` race test (`124/124` total suite passing).
+
+---
+
 ## [Phase 5 Provisioning Isolation & Ownership Policy] — 2026-12-29
 
 ### Security & Tests
