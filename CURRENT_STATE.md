@@ -117,7 +117,7 @@ backend/app/
   TEST_DATABASE_URL="postgresql+psycopg://postgres:<password>@localhost:5432/datapilot_test" \
   PYTHONPATH=backend .venv/bin/python -m unittest discover -s tests -v
   ```
-- **Latest Verified Result:** **165 tests run — 163 passed, 0 failed, 2 skipped** (live OpenAI smoke & E2E tests skipped unless `RUN_LIVE_OPENAI_TESTS=1` and API credits are available).
+- **Latest Verified Result:** **168 tests run — 166 passed, 0 failed, 2 skipped** (mocked integration tests: verified; billing exhaustion: correctly handled; live OpenAI smoke & E2E tests: pending successful API billing).
 
 ---
 

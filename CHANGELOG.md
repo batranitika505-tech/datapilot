@@ -4,6 +4,13 @@ All notable verified changes to the project are documented in this file.
 
 ---
 
+## [Optional Live OpenAI Test Behavior] — 2026-12-30
+
+### Updated
+- **Billing-exhaustion skip guard on opt-in live tests** (`tests/test_llm_provider.py`, `tests/test_phase7_benchmark.py`, `tests/test_nl_sql_api_and_security.py`): Updated `test_optional_live_openai_smoke` and `test_optional_live_openai_end_to_end_novalab` (`RUN_LIVE_OPENAI_TESTS=1`) to skip explicitly only when the live API returns `billing_quota_exceeded` (while preserving `status="failed"` persistence in the application and continuing to fail on auth, model, validation, or DB errors). Mocked integration tests: verified; billing exhaustion: correctly handled; live API integration: pending successful API billing.
+
+---
+
 ## [Phase 8 Final Corrections & Limitation Management] — 2026-12-29
 
 ### Fixed & Clarified

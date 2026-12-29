@@ -270,48 +270,55 @@ class TestOpenAIProvider(unittest.TestCase):
     def test_optional_live_openai_smoke(self):
         provider = OpenAIProvider()
 
-        # 1. Question interpretation
-        interp = provider.interpret_question(
-            question="How many orders were completed last month?"
-        )
-        self.assertIsInstance(interp.parsed, QuestionInterpretationOutput)
-        self.assertTrue(bool(interp.parsed.intent))
-        self.assertEqual(interp.usage.provider, "openai")
+        try:
+            # 1. Question interpretation
+            interp = provider.interpret_question(
+                question="How many orders were completed last month?"
+            )
+            self.assertIsInstance(interp.parsed, QuestionInterpretationOutput)
+            self.assertTrue(bool(interp.parsed.intent))
+            self.assertEqual(interp.usage.provider, "openai")
 
-        # 2. SQL generation + Phase 5 AST validation
-        context_json = (
-            '{"tables":[{"full_name":"public.orders","columns":['
-            '{"column_name":"id","data_type":"integer"},'
-            '{"column_name":"status","data_type":"text"},'
-            '{"column_name":"amount","data_type":"numeric"}]}]}'
-        )
-        sql_res = provider.generate_sql(
-            question="Count completed orders",
-            interpretation_json=interp.parsed.model_dump_json(),
-            context_json=context_json,
-            resolved_dates_json="null",
-        )
-        self.assertIsInstance(sql_res.parsed, SQLGenerationOutput)
-        self.assertEqual(sql_res.parsed.status, "generated")
-        self.assertTrue(bool(sql_res.parsed.sql))
-        validated = validate_read_only_sql(
-            sql_res.parsed.sql,
-            parameters=sql_res.parsed.parameters,
-        )
-        self.assertEqual(validated.statement_type, "SELECT")
+            # 2. SQL generation + Phase 5 AST validation
+            context_json = (
+                '{"tables":[{"full_name":"public.orders","columns":['
+                '{"column_name":"id","data_type":"integer"},'
+                '{"column_name":"status","data_type":"text"},'
+                '{"column_name":"amount","data_type":"numeric"}]}]}'
+            )
+            sql_res = provider.generate_sql(
+                question="Count completed orders",
+                interpretation_json=interp.parsed.model_dump_json(),
+                context_json=context_json,
+                resolved_dates_json="null",
+            )
+            self.assertIsInstance(sql_res.parsed, SQLGenerationOutput)
+            self.assertEqual(sql_res.parsed.status, "generated")
+            self.assertTrue(bool(sql_res.parsed.sql))
+            validated = validate_read_only_sql(
+                sql_res.parsed.sql,
+                parameters=sql_res.parsed.parameters,
+            )
+            self.assertEqual(validated.statement_type, "SELECT")
 
-        # 3. Result explanation
-        exp_res = provider.explain_results(
-            question="Count completed orders",
-            sql=validated.sql,
-            columns_json='[{"name":"cnt","data_type":"bigint"}]',
-            rows_json="[[42]]",
-            row_count=1,
-            truncated=False,
-            assumptions=[],
-        )
-        self.assertIsInstance(exp_res.parsed, ResultExplanationOutput)
-        self.assertIn("42", exp_res.parsed.explanation)
+            # 3. Result explanation
+            exp_res = provider.explain_results(
+                question="Count completed orders",
+                sql=validated.sql,
+                columns_json='[{"name":"cnt","data_type":"bigint"}]',
+                rows_json="[[42]]",
+                row_count=1,
+                truncated=False,
+                assumptions=[],
+            )
+            self.assertIsInstance(exp_res.parsed, ResultExplanationOutput)
+            self.assertIn("42", exp_res.parsed.explanation)
+        except LLMProviderError as exc:
+            if exc.category == "billing_quota_exceeded":
+                self.skipTest(
+                    "OpenAI API billing credits are unavailable (billing_quota_exceeded)."
+                )
+            raise
 
 
 if __name__ == "__main__":

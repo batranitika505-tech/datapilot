@@ -798,6 +798,15 @@ class TestPhase7NovaLabBenchmark(unittest.TestCase, DatasetAPITestBase):
 
         self.assertEqual(resp.status_code, 200, resp.text)
         data = resp.json()
+        if data["status"] == "failed" and data.get("error_category") == "billing_quota_exceeded":
+            with self.TestingSessionLocal() as db:
+                saved = db.get(NaturalLanguageQuery, uuid.UUID(data["nl_query_id"]))
+                self.assertIsNotNone(saved)
+                self.assertEqual(saved.status, "failed")
+                self.assertEqual(saved.error_category, "billing_quota_exceeded")
+            self.skipTest(
+                "OpenAI API billing credits are unavailable (billing_quota_exceeded)."
+            )
         self.assertEqual(data["status"], "completed", data)
         self.assertEqual(data["llm_provider"], "openai")
         self.assertIsNotNone(data["query_execution_id"])

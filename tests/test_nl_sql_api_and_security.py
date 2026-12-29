@@ -735,6 +735,29 @@ class TestNLSQLAPIAndSecurityIntegration(unittest.TestCase, DatasetAPITestBase):
         self.assertIn("explanation generation failed", data["answer_summary"].lower())
         self.assertEqual(len(data["limitations"]), 2)
 
+    def test_billing_quota_exceeded_persists_failed_nl_query_truthfully(self):
+        class _BillingFailStub(_StubLLMProvider):
+            def interpret_question(self, *, question: str, context_summary: str | None = None):
+                raise LLMProviderError(
+                    "billing_quota_exceeded",
+                    "OpenAI API credit balance or billing quota is exhausted.",
+                )
+
+        fastapi_app.dependency_overrides[get_nl_sql_provider] = lambda: _BillingFailStub()
+        resp = self.client.post(
+            "/api/nl-sql/ask",
+            json={"connection_id": str(self.connection_id), "question": "Count orders"},
+        )
+        self.assertEqual(resp.status_code, 200, resp.text)
+        data = resp.json()
+        self.assertEqual(data["status"], "failed")
+        self.assertEqual(data["error_category"], "billing_quota_exceeded")
+        with self.TestingSessionLocal() as db:
+            saved = db.get(NaturalLanguageQuery, uuid.UUID(data["nl_query_id"]))
+            self.assertIsNotNone(saved)
+            self.assertEqual(saved.status, "failed")
+            self.assertEqual(saved.error_category, "billing_quota_exceeded")
+
 
 if __name__ == "__main__":
     unittest.main()
