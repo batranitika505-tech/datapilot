@@ -219,6 +219,27 @@ class TestPhase4MigrationDowngradeSafety(unittest.TestCase):
         self._run_alembic("upgrade", "head")
         self._run_alembic("check")
 
+    def test_phase10_pgvector_migration_upgrade_downgrade(self):
+        self._run_alembic("upgrade", "head")
+        insp = inspect(self.scratch_engine)
+        self.assertIn("documents", insp.get_table_names())
+        self.assertIn("document_chunks", insp.get_table_names())
+        with self.scratch_engine.connect() as conn:
+            ext = conn.execute(
+                text("SELECT extname FROM pg_extension WHERE extname = 'vector'")
+            ).scalar_one_or_none()
+            self.assertEqual(ext, "vector")
+
+        # Downgrade Phase 10 -> 19d5e7bdd298 (preserves vector extension)
+        self._run_alembic("downgrade", "19d5e7bdd298")
+        insp_down = inspect(self.scratch_engine)
+        self.assertNotIn("document_chunks", insp_down.get_table_names())
+        self.assertNotIn("documents", insp_down.get_table_names())
+        self.assertIn("investigations", insp_down.get_table_names())
+
+        self._run_alembic("upgrade", "head")
+        self._run_alembic("check")
+
 
 if __name__ == "__main__":
     unittest.main()
