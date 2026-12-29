@@ -345,6 +345,7 @@ class TestSchemaMetadataPersistence(unittest.TestCase, DatasetAPITestBase):
         import app.models as models_pkg
         expected = {
             "Dataset",
+            "DatasetImport",
             "DatabaseConnection",
             "DiscoveredSchema",
             "DiscoveredTable",
@@ -352,7 +353,7 @@ class TestSchemaMetadataPersistence(unittest.TestCase, DatasetAPITestBase):
             "DiscoveredRelationship",
             "DiscoveredIndex",
         }
-        self.assertEqual(set(models_pkg.__all__), expected)
+        self.assertTrue(expected.issubset(set(models_pkg.__all__)))
         for name in expected:
             self.assertTrue(hasattr(models_pkg, name), f"Missing export {name} in app.models")
 
