@@ -2,6 +2,7 @@ import os
 import subprocess
 import sys
 import unittest
+import uuid
 
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import make_url
@@ -14,21 +15,31 @@ except ImportError:
 
 class TestPhase4MigrationDowngradeSafety(unittest.TestCase):
     """
-    Isolated scratch-database tests verifying that Phase 4 Alembic downgrade
-    removes Phase 4 metadata objects while preserving imported user tables in datapilot_data.
+    Isolated scratch-database tests verifying that Phase 4/5 Alembic downgrades
+    remove their own metadata objects while preserving imported user tables in datapilot_data.
     """
 
     @classmethod
     def setUpClass(cls):
         base_test_url = make_url(get_test_database_url())
-        cls.scratch_db_name = "datapilot_mig_downgrade_test"
+        cls.scratch_db_name = f"datapilot_mig_test_{uuid.uuid4().hex[:12]}"
+        cls._created_scratch_db = False
+        if cls.scratch_db_name in ("datapilot", "datapilot_test", "postgres", "template0", "template1"):
+            raise RuntimeError(f"Unsafe scratch database name: {cls.scratch_db_name}")
+
         cls.admin_url = base_test_url.set(database="postgres")
         cls.scratch_url = base_test_url.set(database=cls.scratch_db_name)
 
         cls.admin_engine = create_engine(cls.admin_url, isolation_level="AUTOCOMMIT")
         with cls.admin_engine.connect() as conn:
-            conn.execute(text(f"DROP DATABASE IF EXISTS {cls.scratch_db_name}"))
+            exists = conn.execute(
+                text("SELECT 1 FROM pg_database WHERE datname = :name"),
+                {"name": cls.scratch_db_name},
+            ).scalar()
+            if exists is not None:
+                raise RuntimeError(f"Scratch database already exists unexpectedly: {cls.scratch_db_name}")
             conn.execute(text(f"CREATE DATABASE {cls.scratch_db_name}"))
+            cls._created_scratch_db = True
 
         cls.scratch_engine = create_engine(cls.scratch_url, pool_pre_ping=True)
 
@@ -37,8 +48,9 @@ class TestPhase4MigrationDowngradeSafety(unittest.TestCase):
         if hasattr(cls, "scratch_engine") and cls.scratch_engine is not None:
             cls.scratch_engine.dispose()
         if hasattr(cls, "admin_engine") and cls.admin_engine is not None:
-            with cls.admin_engine.connect() as conn:
-                conn.execute(text(f"DROP DATABASE IF EXISTS {cls.scratch_db_name}"))
+            if getattr(cls, "_created_scratch_db", False):
+                with cls.admin_engine.connect() as conn:
+                    conn.execute(text(f"DROP DATABASE IF EXISTS {cls.scratch_db_name} WITH (FORCE)"))
             cls.admin_engine.dispose()
 
     def _run_alembic(self, *args: str) -> str:
