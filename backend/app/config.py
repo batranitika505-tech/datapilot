@@ -40,6 +40,15 @@ class Settings(BaseSettings):
     CONTEXT_MAX_JOIN_DEPTH: int = Field(default=3, ge=1, le=6)
     CONTEXT_MAX_RESPONSE_BYTES: int = Field(default=256 * 1024, ge=4096, le=2 * 1024 * 1024)
 
+    # Phase 7 LLM / NL-to-SQL settings
+    OPENAI_API_KEY: str | None = None
+    OPENAI_MODEL: str = "gpt-4o-mini"
+    OPENAI_TIMEOUT_SECONDS: int = Field(default=30, ge=1, le=120)
+    OPENAI_MAX_RETRIES: int = Field(default=2, ge=0, le=5)
+    OPENAI_MAX_OUTPUT_TOKENS: int = Field(default=4000, ge=256, le=16000)
+    NL_SQL_MAX_CORRECTION_ATTEMPTS: int = Field(default=2, ge=0, le=5)
+    NL_SQL_MAX_QUESTION_LENGTH: int = Field(default=2000, ge=50, le=10000)
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
