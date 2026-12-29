@@ -346,18 +346,46 @@ class TestPhase12OrchestrationAndRecovery(unittest.TestCase, DatasetAPITestBase)
         self.assertEqual(inc_doc_step["status"], "completed", f"steps={inc_resp.json()['steps']}")
 
         from app.services.investigation_executor import InvestigationConflictError, resume_investigation
-        concur_llm = _StubOrchestrationLLM(sql=sql_ok)
+        owner_in_flight = threading.Event()
+        challenger_checked = threading.Event()
+
+        class _ContestedSQLStubLLM(_StubOrchestrationLLM):
+            def generate_sql(self, **kwargs):
+                # Signal that Thread 1 holds ownership (status='running') and wait for Thread 2 to contest
+                owner_in_flight.set()
+                challenger_checked.wait(timeout=10)
+                return super().generate_sql(**kwargs)
+
+        concur_llm = _ContestedSQLStubLLM(sql=sql_ok)
         concur_emb = _NovaLabP12Embedder()
-        barrier = threading.Barrier(2, timeout=10)
         concur_statuses: list[str] = []
         concur_conflicts: list[str] = []
         concur_errors: list[Exception] = []
         concur_lock = threading.Lock()
 
-        def _concurrent_resume_worker():
+        def _owner_worker():
             db_sess = self.TestingSessionLocal()
             try:
-                barrier.wait()
+                out = resume_investigation(
+                    db_sess,
+                    inc_id,
+                    llm_provider=concur_llm,
+                    embedding_provider=concur_emb,
+                )
+                with concur_lock:
+                    concur_statuses.append(out.status)
+            except Exception as exc:
+                with concur_lock:
+                    concur_errors.append(exc)
+            finally:
+                challenger_checked.set()
+                db_sess.close()
+
+        def _challenger_worker():
+            db_sess = self.TestingSessionLocal()
+            try:
+                # Wait deterministically until owner has committed status='running' and entered sql_exec
+                self.assertTrue(owner_in_flight.wait(timeout=10))
                 out = resume_investigation(
                     db_sess,
                     inc_id,
@@ -373,17 +401,18 @@ class TestPhase12OrchestrationAndRecovery(unittest.TestCase, DatasetAPITestBase)
                 with concur_lock:
                     concur_errors.append(exc)
             finally:
+                challenger_checked.set()
                 db_sess.close()
 
-        t1 = threading.Thread(target=_concurrent_resume_worker)
-        t2 = threading.Thread(target=_concurrent_resume_worker)
+        t1 = threading.Thread(target=_owner_worker)
+        t2 = threading.Thread(target=_challenger_worker)
         t1.start()
         t2.start()
         t1.join(timeout=15)
         t2.join(timeout=15)
         self.assertEqual(concur_errors, [])
-        self.assertIn("completed", concur_statuses)
-        self.assertEqual(len(concur_statuses) + len(concur_conflicts), 2)
+        self.assertEqual(concur_statuses, ["completed"])
+        self.assertEqual(concur_conflicts, ["already_running"])
         # SELECT FOR UPDATE + atomic status='running' ensured sql_exec ran ONLY ONCE
         self.assertEqual(concur_llm.sql_calls, 1)
         self.assertEqual(concur_emb.calls, 0)
