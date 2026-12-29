@@ -4,6 +4,15 @@ All notable verified changes to the project are documented in this file.
 
 ---
 
+## [Phase 5 Final Security & Lifecycle Corrections] — 2026-12-29
+
+### Security & Lifecycle
+- **Removed application-side `datapilot_data` creation** (`backend/app/services/ingestion.py`, `tests/test_ingestion_api.py`): `execute_dataset_import()` no longer runs `CREATE SCHEMA IF NOT EXISTS datapilot_data`; if the administrator-provisioned schema is absent, it rolls back, records a `schema_not_provisioned` failed import lineage, and raises `IngestionExecutionError`.
+- **Fixed stale waiting-initializer race** (`backend/app/services/query_execution.py`, `tests/test_queries_api.py`): `get_external_engine()` now captures `_external_epoch` and `_external_generations[conn.id]` **before** waiting on `_external_init_locks[conn.id]` and rejects stale waiters immediately after acquiring the lock, verified by `test_waiting_initializer_cannot_publish_stale_engine_after_invalidation`.
+- **Enforced `NOLOGIN` managed-owner policy across all provisioning paths** (`scripts/provision_query_role.sql`, `tests/test_provisioning_security.py`): Existing `LOGIN` schema/DB owners are never silently converted to `NOLOGIN`; instead, `datapilot_data` ownership transfers to the dedicated `NOLOGIN` role (`datapilot_data_owner` or explicit `NOLOGIN` override), while explicit `LOGIN` overrides fail safely (`127/127` total suite passing).
+
+---
+
 ## [Phase 5 Non-Superuser Ingestion & `dispose_all()` Epoch Hardening] — 2026-12-29
 
 ### Security & Concurrency

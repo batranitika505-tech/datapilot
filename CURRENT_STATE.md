@@ -107,7 +107,7 @@ backend/app/
   TEST_DATABASE_URL="postgresql+psycopg://postgres:<password>@localhost:5432/datapilot_test" \
   PYTHONPATH=backend .venv/bin/python -m unittest discover -s tests -v
   ```
-- **Latest Verified Result:** **124 tests passed** (full suite re-run after Phase 5 non-superuser `SET LOCAL ROLE` ingestion & `dispose_all()` global epoch corrections: `test_sql_validation.py`: 6, `test_queries_api.py`: 10, `test_provisioning_security.py`: 2, `test_migrations.py`: 2, plus Phases 1–4).
+- **Latest Verified Result:** **127 tests passed** (full suite re-run after Phase 5 missing-schema ingestion, stale-waiter engine race, and `NOLOGIN` managed-owner policy corrections: `test_sql_validation.py`: 6, `test_queries_api.py`: 11, `test_provisioning_security.py`: 3, `test_ingestion_api.py`: 7, `test_migrations.py`: 2, plus Phases 1–4).
 
 ---
 

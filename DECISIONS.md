@@ -126,3 +126,14 @@ This is an append-only log of key architectural and security decisions. Existing
   1. Grant the non-superuser ingestion login `WITH INHERIT FALSE, SET TRUE, ADMIN FALSE` membership in the `NOLOGIN` `datapilot_data` owner, and execute `SET LOCAL ROLE <schema_owner>` inside `execute_dataset_import()` before DDL/`COPY`, followed by `RESET ROLE` (or automatic `db.rollback()` restoration on failure).
   2. Add `_external_epoch` in `RestrictedQueryEnginePool`, incremented on `dispose_all()`, checked alongside per-connection `_external_generations` before publishing any external engine.
 - **Status:** Accepted
+
+---
+
+## ADR-012: Administrator-Only `datapilot_data` Provisioning, Strict `NOLOGIN` Owner & Pre-Lock Engine Epoch Capture
+- **Date:** 2026-12-29
+- **Context:** Three subtle security/lifecycle gaps remained: (1) `execute_dataset_import()` had a `CREATE SCHEMA IF NOT EXISTS datapilot_data` fallback, (2) `provision_query_role.sql` could leave a `LOGIN` role as `datapilot_data` owner, and (3) `get_external_engine()` captured `_external_epoch`/`_external_generations` *after* acquiring `_external_init_locks[conn.id]`, allowing a waiting caller with a stale connection snapshot to adopt a newer generation.
+- **Decision:**
+  1. Remove `CREATE SCHEMA IF NOT EXISTS datapilot_data` from `execute_dataset_import()`; fail safely with `schema_not_provisioned` if absent.
+  2. Enforce `NOLOGIN` on `datapilot_data`'s owner in all provisioning branches without silently disabling `LOGIN` on existing schema/DB owners (transferring ownership to `datapilot_data_owner` instead, and rejecting explicit `LOGIN` overrides).
+  3. Capture `(_external_epoch, _external_generations[conn.id])` under `_lock` **before** waiting on `_external_init_locks[conn.id]` and re-verify immediately after acquiring it.
+- **Status:** Accepted
