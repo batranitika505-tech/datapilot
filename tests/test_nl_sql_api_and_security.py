@@ -507,22 +507,148 @@ class TestNLSQLAPIAndSecurityIntegration(unittest.TestCase, DatasetAPITestBase):
         )
         self.assertEqual(resp.status_code, 404)
 
-    def test_cte_unknown_column_rejected_and_subquery_alias_allowed(self):
+    def test_cte_projection_validation(self):
         with self.TestingSessionLocal() as db:
+            # 1. Valid CTE with SELECT *
+            res_star = validate_generated_sql_against_schema(
+                db,
+                self.connection_id,
+                f"WITH c AS (SELECT * FROM {self.schema_a}.orders) SELECT id, customer_name FROM c",
+            )
+            self.assertEqual(res_star.referenced_tables, [f"{self.schema_a}.orders"])
+
+            # 2. Invalid column reference on SELECT * CTE (qualified and unqualified)
+            for bad_sql in [
+                f"WITH c AS (SELECT * FROM {self.schema_a}.orders) SELECT c.nonexistent FROM c",
+                f"WITH c AS (SELECT * FROM {self.schema_a}.orders) SELECT nonexistent FROM c",
+                f"WITH c AS (SELECT id FROM {self.schema_a}.orders) SELECT bogus_col FROM {self.schema_a}.orders",
+            ]:
+                with self.assertRaises(GeneratedSQLValidationError) as ctx:
+                    validate_generated_sql_against_schema(db, self.connection_id, bad_sql)
+                self.assertEqual(ctx.exception.category, "unknown_column")
+
+            # 3. Valid qualified wildcard projection (o.*)
+            res_qstar = validate_generated_sql_against_schema(
+                db,
+                self.connection_id,
+                f"WITH c AS (SELECT o.* FROM {self.schema_a}.orders AS o) SELECT c.id, c.amount FROM c",
+            )
+            self.assertEqual(res_qstar.referenced_tables, [f"{self.schema_a}.orders"])
+
+            # 4. Chained CTEs: valid vs invalid downstream reference
+            res_chain = validate_generated_sql_against_schema(
+                db,
+                self.connection_id,
+                (
+                    f"WITH c1 AS (SELECT id, amount FROM {self.schema_a}.orders), "
+                    f"c2 AS (SELECT id AS order_id FROM c1) "
+                    f"SELECT c2.order_id FROM c2"
+                ),
+            )
+            self.assertEqual(res_chain.referenced_tables, [f"{self.schema_a}.orders"])
+
+            with self.assertRaises(GeneratedSQLValidationError) as ctx_chain:
+                validate_generated_sql_against_schema(
+                    db,
+                    self.connection_id,
+                    (
+                        f"WITH c1 AS (SELECT id, amount FROM {self.schema_a}.orders), "
+                        f"c2 AS (SELECT id AS order_id FROM c1) "
+                        f"SELECT c2.amount FROM c2"
+                    ),
+                )
+            self.assertEqual(ctx_chain.exception.category, "unknown_column")
+
+            # 5. Explicitly aliased CTE output columns
+            res_alias = validate_generated_sql_against_schema(
+                db,
+                self.connection_id,
+                f"WITH c(order_id, buyer) AS (SELECT id, customer_name FROM {self.schema_a}.orders) SELECT c.buyer FROM c",
+            )
+            self.assertEqual(res_alias.referenced_tables, [f"{self.schema_a}.orders"])
+
+            with self.assertRaises(GeneratedSQLValidationError) as ctx_alias:
+                validate_generated_sql_against_schema(
+                    db,
+                    self.connection_id,
+                    f"WITH c(order_id, buyer) AS (SELECT id, customer_name FROM {self.schema_a}.orders) SELECT c.customer_name FROM c",
+                )
+            self.assertEqual(ctx_alias.exception.category, "unknown_column")
+
+            # 6. Conservative fallback on unaliased expression projection in CTE
+            res_fallback = validate_generated_sql_against_schema(
+                db,
+                self.connection_id,
+                f"WITH c AS (SELECT id + 1 FROM {self.schema_a}.orders) SELECT c.col FROM c",
+            )
+            self.assertEqual(res_fallback.referenced_tables, [f"{self.schema_a}.orders"])
+
+    def test_derived_subquery_projection_validation(self):
+        with self.TestingSessionLocal() as db:
+            # 1. Valid subquery with multiple projected columns
+            res = validate_generated_sql_against_schema(
+                db,
+                self.connection_id,
+                f"SELECT sub.id, sub.customer_name FROM (SELECT id, customer_name FROM {self.schema_a}.orders) AS sub",
+            )
+            self.assertEqual(res.referenced_tables, [f"{self.schema_a}.orders"])
+
+            # 2. Invalid nonexistent column on derived subquery
             with self.assertRaises(GeneratedSQLValidationError) as ctx:
                 validate_generated_sql_against_schema(
                     db,
                     self.connection_id,
-                    f"WITH c AS (SELECT id FROM {self.schema_a}.orders) SELECT bogus_col FROM {self.schema_a}.orders",
+                    f"SELECT sub.nonexistent_column FROM (SELECT id, customer_name FROM {self.schema_a}.orders) AS sub",
                 )
             self.assertEqual(ctx.exception.category, "unknown_column")
 
-            res = validate_generated_sql_against_schema(
+            # 3. Explicitly aliased projected column in subquery
+            res_alias = validate_generated_sql_against_schema(
                 db,
                 self.connection_id,
-                f"SELECT sub.id FROM (SELECT id FROM {self.schema_a}.orders) AS sub",
+                f"SELECT sub.buyer FROM (SELECT customer_name AS buyer FROM {self.schema_a}.orders) AS sub",
             )
-            self.assertEqual(res.referenced_tables, [f"{self.schema_a}.orders"])
+            self.assertEqual(res_alias.referenced_tables, [f"{self.schema_a}.orders"])
+
+            with self.assertRaises(GeneratedSQLValidationError) as ctx_orig:
+                validate_generated_sql_against_schema(
+                    db,
+                    self.connection_id,
+                    f"SELECT sub.customer_name FROM (SELECT customer_name AS buyer FROM {self.schema_a}.orders) AS sub",
+                )
+            self.assertEqual(ctx_orig.exception.category, "unknown_column")
+
+            # 4. Nested derived subquery
+            res_nested = validate_generated_sql_against_schema(
+                db,
+                self.connection_id,
+                f"SELECT s2.alias_id FROM (SELECT s1.id AS alias_id FROM (SELECT id FROM {self.schema_a}.orders) AS s1) AS s2",
+            )
+            self.assertEqual(res_nested.referenced_tables, [f"{self.schema_a}.orders"])
+
+            with self.assertRaises(GeneratedSQLValidationError) as ctx_nested:
+                validate_generated_sql_against_schema(
+                    db,
+                    self.connection_id,
+                    f"SELECT s2.id FROM (SELECT s1.id AS alias_id FROM (SELECT id FROM {self.schema_a}.orders) AS s1) AS s2",
+                )
+            self.assertEqual(ctx_nested.exception.category, "unknown_column")
+
+            # 5. Derived subquery containing a CTE
+            res_sub_cte = validate_generated_sql_against_schema(
+                db,
+                self.connection_id,
+                f"SELECT sub.id FROM (WITH inner_c AS (SELECT id FROM {self.schema_a}.orders) SELECT id FROM inner_c) AS sub",
+            )
+            self.assertEqual(res_sub_cte.referenced_tables, [f"{self.schema_a}.orders"])
+
+            # 6. Conservative fallback for unaliased expression projection in subquery
+            res_fallback = validate_generated_sql_against_schema(
+                db,
+                self.connection_id,
+                f"SELECT sub.expr_col FROM (SELECT 1 + 2 FROM {self.schema_a}.orders) AS sub",
+            )
+            self.assertEqual(res_fallback.referenced_tables, [f"{self.schema_a}.orders"])
 
     def test_cross_connection_isolation_and_business_rule_prompt_injection(self):
         with self.TestingSessionLocal() as db:
