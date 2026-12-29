@@ -24,12 +24,20 @@ from app.schemas.dataset_import import (
     ImportPreviewRequest,
     ImportPreviewResponse,
 )
+from app.schemas.investigation import (
+    InvestigationCreate,
+    InvestigationDetailResponse,
+    InvestigationListResponse,
+    InvestigationResponse,
+)
 from app.schemas.query import (
     QueryColumnMetadata,
     QueryExecuteRequest,
     QueryExecutionResponse,
     QueryHistoryItem,
     QueryHistoryResponse,
+    QueryRerunRequest,
+    RerunEligibility,
 )
 from app.schemas.context import (
     AmbiguityWarning,
@@ -99,6 +107,12 @@ __all__ = [
     "QueryExecutionResponse",
     "QueryHistoryItem",
     "QueryHistoryResponse",
+    "QueryRerunRequest",
+    "RerunEligibility",
+    "InvestigationCreate",
+    "InvestigationResponse",
+    "InvestigationDetailResponse",
+    "InvestigationListResponse",
     "AmbiguityWarning",
     "ColumnContextItem",
     "ContextRetrieveRequest",

@@ -1,3 +1,4 @@
+from datetime import datetime
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -9,8 +10,10 @@ from app.schemas.query import (
     QueryExecutionResponse,
     QueryHistoryItem,
     QueryHistoryResponse,
+    QueryRerunRequest,
 )
 from app.services.connection import ConnectionNotFoundError
+from app.services.generated_sql_validation import GeneratedSQLValidationError
 from app.services import query_execution as query_service
 from app.services.query_execution import (
     QueryConfigurationError,
@@ -62,6 +65,12 @@ def execute_sql_query(
 @router.get("/history", response_model=QueryHistoryResponse)
 def get_query_history(
     connection_id: uuid.UUID | None = Query(default=None),
+    investigation_id: uuid.UUID | None = Query(default=None),
+    status: str | None = Query(default=None),
+    query_source: str | None = Query(default=None),
+    dataset_id: uuid.UUID | None = Query(default=None),
+    start_date: datetime | None = Query(default=None),
+    end_date: datetime | None = Query(default=None),
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
@@ -70,6 +79,12 @@ def get_query_history(
         items, total = query_service.list_query_history(
             db,
             connection_id=connection_id,
+            investigation_id=investigation_id,
+            status=status,
+            query_source=query_source,
+            dataset_id=dataset_id,
+            start_date=start_date,
+            end_date=end_date,
             limit=limit,
             offset=offset,
         )
@@ -89,8 +104,46 @@ def get_query_execution(
     db: Session = Depends(get_db),
 ):
     try:
-        return query_service.get_query_execution(db, query_id)
+        record = query_service.get_query_execution(db, query_id)
+        return query_service.build_reopen_response(db, record)
     except QueryNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except QueryExecutionError as exc:
         raise HTTPException(status_code=500, detail=exc.message)
+
+
+@router.post("/{query_id}/rerun", response_model=QueryExecutionResponse)
+def rerun_query_execution(
+    query_id: uuid.UUID,
+    payload: QueryRerunRequest | None = None,
+    db: Session = Depends(get_db),
+):
+    req = payload or QueryRerunRequest()
+    try:
+        record = query_service.rerun_query_execution(
+            db,
+            query_id,
+            parameters=req.parameters,
+            investigation_id=req.investigation_id,
+        )
+        return query_service.build_reopen_response(db, record)
+    except QueryNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ConnectionNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except (SQLValidationError, GeneratedSQLValidationError) as exc:
+        raise HTTPException(status_code=400, detail=exc.message)
+    except QueryConfigurationError as exc:
+        status_code = 409 if exc.category in ("connection_unavailable", "rerun_ineligible") else 400
+        raise HTTPException(status_code=status_code, detail=exc.message)
+    except QueryPermissionError as exc:
+        raise HTTPException(status_code=403, detail=exc.message)
+    except QueryTimeoutError as exc:
+        raise HTTPException(status_code=504, detail=exc.message)
+    except QueryExecutionError as exc:
+        status_code = (
+            503
+            if exc.category in ("server_unavailable", "unreachable_host", "connection_timeout")
+            else 400
+        )
+        raise HTTPException(status_code=status_code, detail=exc.message)

@@ -13,7 +13,7 @@ from pglast import ast, parse_sql
 from pglast.parser import ParseError
 from pglast.visitors import Visitor
 from psycopg import Error as PsycopgError
-from sqlalchemy import create_engine, func, select, text
+from sqlalchemy import Text, cast, create_engine, func, select, text
 from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, load_only
@@ -23,9 +23,12 @@ from app.models.connection import DatabaseConnection
 from app.models.dataset_import import DatasetImport
 from app.models.investigation import Investigation
 from app.models.query_execution import QueryExecution
+from app.models.schema_metadata import DiscoveredTable
+from app.schemas.query import QueryExecutionResponse, RerunEligibility
 from app.services.connection import ConnectionNotFoundError, get_connection
 from app.services.connection_manager import build_external_url, classify_driver_error
 from app.services.crypto import CryptoError, decrypt_secret
+from app.services.generated_sql_validation import validate_generated_sql_against_schema
 from app.services.sql_validation import (
     SQLValidationError,
     prepare_psycopg_parameters,
@@ -742,14 +745,37 @@ def list_query_history(
     db: Session,
     *,
     connection_id: uuid.UUID | None = None,
+    investigation_id: uuid.UUID | None = None,
+    status: str | None = None,
+    query_source: str | None = None,
+    dataset_id: uuid.UUID | None = None,
+    start_date: datetime | None = None,
+    end_date: datetime | None = None,
     limit: int = 20,
     offset: int = 0,
 ) -> tuple[list[QueryExecution], int]:
-    """List query execution history with deterministic ordering and pagination."""
+    """List lightweight query execution history with filtering, ordering, and pagination."""
     try:
         base_filter = []
         if connection_id is not None:
             base_filter.append(QueryExecution.connection_id == connection_id)
+        if investigation_id is not None:
+            base_filter.append(QueryExecution.investigation_id == investigation_id)
+        if status is not None:
+            base_filter.append(QueryExecution.status == status)
+        if query_source is not None:
+            base_filter.append(QueryExecution.query_source == query_source)
+        if dataset_id is not None:
+            base_filter.append(
+                QueryExecution.dataset_provenance_json.is_not(None)
+            )
+            base_filter.append(
+                cast(QueryExecution.dataset_provenance_json, Text).contains(str(dataset_id))
+            )
+        if start_date is not None:
+            base_filter.append(QueryExecution.created_at >= start_date)
+        if end_date is not None:
+            base_filter.append(QueryExecution.created_at <= end_date)
 
         total = int(
             db.execute(
@@ -759,6 +785,32 @@ def list_query_history(
         items = list(
             db.execute(
                 select(QueryExecution)
+                .options(
+                    load_only(
+                        QueryExecution.id,
+                        QueryExecution.connection_id,
+                        QueryExecution.target_type,
+                        QueryExecution.sql_text,
+                        QueryExecution.status,
+                        QueryExecution.row_count,
+                        QueryExecution.truncated,
+                        QueryExecution.timed_out,
+                        QueryExecution.duration_ms,
+                        QueryExecution.started_at,
+                        QueryExecution.completed_at,
+                        QueryExecution.error_category,
+                        QueryExecution.error_message,
+                        QueryExecution.investigation_id,
+                        QueryExecution.parent_execution_id,
+                        QueryExecution.natural_language_query_id,
+                        QueryExecution.query_source,
+                        QueryExecution.original_question,
+                        QueryExecution.had_parameters,
+                        QueryExecution.connection_snapshot_json,
+                        QueryExecution.schema_fingerprint,
+                        QueryExecution.created_at,
+                    )
+                )
                 .where(*base_filter)
                 .order_by(QueryExecution.created_at.desc(), QueryExecution.id.desc())
                 .limit(limit)
@@ -770,3 +822,140 @@ def list_query_history(
         return items, total
     except SQLAlchemyError as exc:
         raise QueryExecutionError("database_error", "Failed to retrieve query history.") from exc
+
+
+def evaluate_rerun_eligibility(db: Session, record: QueryExecution) -> RerunEligibility:
+    """Assess whether a historical QueryExecution can currently be safely rerun."""
+    connection_available = True
+    schema_changed: bool | None = None
+    if record.target_type == "external":
+        if record.connection_id is None:
+            connection_available = False
+        else:
+            live_conn = db.get(DatabaseConnection, record.connection_id)
+            if live_conn is None:
+                connection_available = False
+            elif record.schema_fingerprint and live_conn.schema_fingerprint:
+                schema_changed = live_conn.schema_fingerprint != record.schema_fingerprint
+
+    if not connection_available:
+        return RerunEligibility(
+            eligible=False,
+            reason="Original database connection is no longer available.",
+            requires_parameters=bool(record.had_parameters),
+            connection_available=False,
+            schema_changed=schema_changed,
+        )
+
+    if record.error_category in (
+        "empty_sql",
+        "sql_syntax_error",
+        "unsupported_sql",
+        "blocked_function",
+        "multiple_statements",
+        "sql_too_long",
+    ):
+        return RerunEligibility(
+            eligible=False,
+            reason=f"Query failed SQL validation ({record.error_category}) and cannot be rerun.",
+            requires_parameters=bool(record.had_parameters),
+            connection_available=True,
+            schema_changed=schema_changed,
+        )
+
+    reason = (
+        "Explicit parameter values must be supplied to rerun this parameterized query."
+        if record.had_parameters
+        else None
+    )
+    return RerunEligibility(
+        eligible=True,
+        reason=reason,
+        requires_parameters=bool(record.had_parameters),
+        connection_available=True,
+        schema_changed=schema_changed,
+    )
+
+
+def build_reopen_response(db: Session, record: QueryExecution) -> QueryExecutionResponse:
+    """Serialize a QueryExecution with provenance metadata, snapshot notes, and rerun eligibility."""
+    resp = QueryExecutionResponse.model_validate(record)
+    if record.executed_sql is None:
+        resp.executed_sql = record.sql_text
+    if record.truncated:
+        resp.result_snapshot_note = (
+            "Stored result snapshot is bounded by server row/byte limits and does not contain "
+            "the full database result. Rerun to execute again."
+        )
+    resp.rerun_eligibility = evaluate_rerun_eligibility(db, record)
+    return resp
+
+
+def rerun_query_execution(
+    db: Session,
+    query_id: uuid.UUID,
+    *,
+    parameters: list[Any] | None = None,
+    investigation_id: uuid.UUID | None = None,
+) -> QueryExecution:
+    """
+    Safely rerun an eligible historical QueryExecution:
+    - Verifies original execution and live connection availability
+    - Requires explicit parameters when the original query was parameterized
+    - Revalidates SQL through Phase 5 AST (and Phase 7 schema validation when metadata exists)
+    - Executes through Phase 5 restricted execution, creating a new linked QueryExecution
+    - Never modifies the original QueryExecution record
+    """
+    original = get_query_execution(db, query_id)
+    eligibility = evaluate_rerun_eligibility(db, original)
+    if not eligibility.connection_available:
+        raise QueryConfigurationError(
+            "connection_unavailable",
+            eligibility.reason or "Original database connection is no longer available.",
+        )
+    if not eligibility.eligible:
+        raise QueryConfigurationError(
+            "rerun_ineligible",
+            eligibility.reason or "This query execution is not eligible for rerun.",
+        )
+    if original.had_parameters and parameters is None:
+        raise QueryConfigurationError(
+            "parameters_required",
+            "This parameterized query requires explicit parameter values to rerun.",
+        )
+
+    sql_to_run = original.executed_sql or original.sql_text
+    validate_read_only_sql(sql_to_run, parameters=parameters)
+
+    if original.connection_id is not None:
+        has_discovered = (
+            db.execute(
+                select(func.count(DiscoveredTable.id)).where(
+                    DiscoveredTable.connection_id == original.connection_id
+                )
+            ).scalar_one()
+            > 0
+        )
+        if has_discovered:
+            validate_generated_sql_against_schema(
+                db,
+                original.connection_id,
+                sql_to_run,
+                parameters=parameters,
+            )
+
+    target_inv_id = (
+        investigation_id if investigation_id is not None else original.investigation_id
+    )
+    return execute_query(
+        db,
+        sql_text=sql_to_run,
+        connection_id=original.connection_id,
+        parameters=parameters,
+        investigation_id=target_inv_id,
+        parent_execution_id=original.id,
+        natural_language_query_id=original.natural_language_query_id,
+        query_source="rerun",
+        original_question=original.original_question,
+        generated_sql=original.generated_sql,
+    )

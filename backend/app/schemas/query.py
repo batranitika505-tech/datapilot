@@ -29,6 +29,21 @@ class QueryColumnMetadata(BaseModel):
     data_type: str | None = None
 
 
+class RerunEligibility(BaseModel):
+    eligible: bool
+    reason: str | None = None
+    requires_parameters: bool = False
+    connection_available: bool = True
+    schema_changed: bool | None = None
+
+
+class QueryRerunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    parameters: list[SQLParamScalar] | None = Field(default=None, max_length=50)
+    investigation_id: UUID | None = None
+
+
 class QueryExecutionResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -47,6 +62,22 @@ class QueryExecutionResponse(BaseModel):
     completed_at: datetime | None
     error_category: str | None = None
     error_message: str | None = None
+    investigation_id: UUID | None = None
+    parent_execution_id: UUID | None = None
+    natural_language_query_id: UUID | None = None
+    query_source: str = "manual"
+    original_question: str | None = None
+    generated_sql: str | None = None
+    executed_sql: str | None = None
+    had_parameters: bool = False
+    parameter_count: int = 0
+    connection_snapshot_json: dict[str, Any] | None = None
+    schema_fingerprint: str | None = None
+    schema_snapshot_note: str | None = None
+    dataset_provenance_json: list[dict[str, Any]] | None = None
+    result_size_bytes: int | None = None
+    result_snapshot_note: str | None = None
+    rerun_eligibility: RerunEligibility | None = None
 
 
 class QueryHistoryItem(BaseModel):
@@ -65,6 +96,14 @@ class QueryHistoryItem(BaseModel):
     completed_at: datetime | None
     error_category: str | None = None
     error_message: str | None = None
+    investigation_id: UUID | None = None
+    parent_execution_id: UUID | None = None
+    natural_language_query_id: UUID | None = None
+    query_source: str = "manual"
+    original_question: str | None = None
+    had_parameters: bool = False
+    connection_snapshot_json: dict[str, Any] | None = None
+    schema_fingerprint: str | None = None
     created_at: datetime
 
 
