@@ -267,6 +267,80 @@ class TestDocumentsAndRAGAPI(unittest.TestCase, DatasetAPITestBase):
         self.assertEqual(fail_r.json()["status"], "failed")
         self.assertEqual(fail_r.json()["error_category"], "billing_quota_exceeded")
 
+    def test_audit_regressions_dimensions_concurrent_version_unlink_log_and_config(self):
+        from app.config import Settings
+        from app.services import document_ingestion as doc_ing
+        from sqlalchemy.exc import IntegrityError
+
+        # 1. Config rejects DOCUMENT_CHUNK_OVERLAP >= DOCUMENT_CHUNK_SIZE
+        with self.assertRaises(ValueError):
+            Settings(
+                DATABASE_URL="postgresql+psycopg://postgres:postgres@localhost:5432/datapilot_test",
+                DOCUMENT_CHUNK_SIZE=300,
+                DOCUMENT_CHUNK_OVERLAP=300,
+            )
+
+        # 2. Ingestion rejects wrong-dimension embedder safely and marks document failed
+        class _WrongDimEmbedder(EmbeddingProvider):
+            provider_name = "wrong-dim"
+            model_name = "text-embedding-3-small"
+            dimensions = 512
+
+            def embed_texts(self, texts: list[str]) -> EmbeddingBatchResult:
+                return EmbeddingBatchResult(vectors=[[0.1] * 512 for _ in texts], model=self.model_name, dimensions=512)
+
+        fastapi_app.dependency_overrides[get_doc_embedding_provider] = lambda: _WrongDimEmbedder()
+        bad_resp = self.client.post(
+            "/api/documents",
+            files={"file": ("bad_dim.txt", b"Valid text content for chunking.", "text/plain")},
+        )
+        self.assertEqual(bad_resp.status_code, 201)
+        bad_doc = bad_resp.json()
+        self.assertEqual(bad_doc["status"], "failed")
+        self.assertEqual(bad_doc["embedding_status"], "failed")
+        self.assertEqual(bad_doc["error_category"], "embedding_dimension_mismatch")
+
+        # 3. Concurrent IntegrityError on version insert retries cleanly
+        fastapi_app.dependency_overrides[get_doc_embedding_provider] = lambda: _KeywordEmbedder()
+        v1 = self.client.post(
+            "/api/documents",
+            files={"file": ("concurrent.txt", b"Version 1 text.", "text/plain")},
+        )
+        self.assertEqual(v1.status_code, 201)
+        self.assertEqual(v1.json()["version"], 1)
+
+        call_count = {"n": 0}
+        db = self.TestingSessionLocal()
+        try:
+            real_commit = db.commit
+
+            def flaky_commit():
+                call_count["n"] += 1
+                if call_count["n"] == 1:
+                    raise IntegrityError("INSERT", {}, Exception("duplicate key"))
+                return real_commit()
+
+            db.commit = flaky_commit  # type: ignore[method-assign]
+            from starlette.datastructures import UploadFile as StarletteUploadFile
+            uf = StarletteUploadFile(filename="concurrent.txt", file=BytesIO(b"Version 2 text."))
+            res_doc = doc_ing.upload_and_ingest_document(
+                db,
+                upload_file=uf,
+                embedding_provider=_KeywordEmbedder(),
+                storage_dir=self.doc_dir,
+            )
+            self.assertEqual(res_doc.status, "ready")
+            self.assertEqual(res_doc.version, 2)
+        finally:
+            db.close()
+
+        # 4. Failed file unlink logs warning without crashing deletion
+        with self.assertLogs("app.services.document_storage", level="WARNING") as cm:
+            with patch("pathlib.Path.unlink", side_effect=OSError("Permission denied")):
+                del_resp = self.client.delete(f"/api/documents/{v1.json()['id']}")
+        self.assertEqual(del_resp.status_code, 204)
+        self.assertTrue(any("Failed to remove stored document file" in m for m in cm.output))
+
 
 if __name__ == "__main__":
     unittest.main()

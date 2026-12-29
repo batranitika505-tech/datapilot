@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 import hashlib
+import logging
 import os
 from pathlib import Path
 import tempfile
@@ -8,6 +9,8 @@ import uuid
 from fastapi import UploadFile
 
 from app.config import settings
+
+logger = logging.getLogger(__name__)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 DOCUMENT_UPLOAD_DIR = PROJECT_ROOT / "data" / "documents"
@@ -151,8 +154,12 @@ def _safe_unlink(path: Path) -> None:
     try:
         if path.exists():
             path.unlink()
-    except OSError:
-        pass
+    except OSError as exc:
+        logger.warning(
+            "Failed to remove stored document file '%s': %s",
+            path.name,
+            type(exc).__name__,
+        )
 
 
 def remove_stored_document(storage_key: str, *, target_dir: Path | None = None) -> None:

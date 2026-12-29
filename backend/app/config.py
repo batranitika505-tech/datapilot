@@ -72,6 +72,10 @@ class Settings(BaseSettings):
             raise ValueError(
                 "Either DATABASE_URL or both DB_USER and DB_PASSWORD must be configured."
             )
+        if self.DOCUMENT_CHUNK_OVERLAP >= self.DOCUMENT_CHUNK_SIZE:
+            raise ValueError(
+                "DOCUMENT_CHUNK_OVERLAP must be strictly less than DOCUMENT_CHUNK_SIZE."
+            )
         return self
 
 
