@@ -4,7 +4,7 @@
 **Current Branch:** `main`
 **Latest Verified Commit:** Phase 7 implementation ready for commit
 **Uncommitted Changes:** Phase 7 NL-to-SQL implementation, migration, tests, and documentation
-**Current Phase / Milestone:** Phase 7 — Natural Language to SQL (Completed & Verified)
+**Current Phase / Milestone:** Phase 7 — Natural Language to SQL (Implementation Complete; Live OpenAI Smoke Test Pending `OPENAI_API_KEY`)
 
 ---
 

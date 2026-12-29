@@ -4,6 +4,15 @@ All notable verified changes to the project are documented in this file.
 
 ---
 
+## [Phase 7 Final SQL Validation & Closure] — 2026-12-29
+
+### Fixed
+- **Scope-aware CTE & derived-subquery projected-column validation** (`backend/app/services/generated_sql_validation.py`): Replaced flat global visitor logic with recursive lexical-scope resolution (`_resolve_select_stmt`), resolving `SELECT *` and `alias.*` against discovered table columns, tracking chained CTEs and explicit CTE/subquery column aliases, and validating `sub.col` against derived-subquery projected columns (including nested subqueries and subqueries containing CTEs). Unaliased expression projections without inferable output names fall back conservatively to PostgreSQL execution.
+- **Projection regression tests** (`tests/test_nl_sql_api_and_security.py`): Added `test_cte_projection_validation` and `test_derived_subquery_projection_validation` covering `SELECT *`, `o.*`, chained CTEs, explicit aliases, nested derived subqueries, subqueries with CTEs, and nonexistent column rejection.
+- **Live OpenAI smoke test status**: Not run (no `OPENAI_API_KEY` configured in `.env`); verified mocked provider unit tests and full PostgreSQL integration/benchmark suite.
+
+---
+
 ## [Phase 7 Independent Audit & Corrections] — 2026-12-29
 
 ### Fixed
