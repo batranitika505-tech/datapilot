@@ -4,6 +4,15 @@ All notable verified changes to the project are documented in this file.
 
 ---
 
+## [Phase 7 Independent Audit & Corrections] — 2026-12-29
+
+### Fixed
+- **CTE & subquery schema-reference validation** (`backend/app/services/generated_sql_validation.py`): Removed the broad `or collector.cte_names` bypass so unqualified unknown columns on base tables are still rejected when CTEs are present, while tracking CTE output columns (`cte_output_cols`) and subquery aliases (`visit_RangeSubselect`).
+- **Response status & explanation-failure handling** (`backend/app/schemas/nl_sql.py`, `backend/app/services/nl_sql.py`): Standardized success status to `"completed"`, exposed `relevant_tables`, `relevant_columns`, `assumptions`, and `limitations` on `NLSQLAskResponse`, and preserved successful `QueryExecution` records with an explicit explanation-failure notice and limitation when `explain_results` fails.
+- **Expanded verification & benchmark** (`tests/test_llm_provider.py`, `tests/test_migrations.py`, `tests/test_nl_sql_api_and_security.py`, `tests/test_phase7_benchmark.py`): Added optional skipped-by-default live OpenAI smoke test, isolated `b2a5a8399cea` upgrade/downgrade/check migration test, parameter/CTE/cross-connection/prompt-injection/truncation/explanation-failure tests, and expanded the NovaLab benchmark to 29 distinct questions covering all 28 categories.
+
+---
+
 ## [Phase 7 Completed — Natural Language to SQL] — 2026-12-29
 
 ### Added
