@@ -108,6 +108,27 @@ from app.services.question_understanding import (
 )
 from app.services.chart_selection import build_visualization
 from app.services.result_interpretation import interpret_query_result
+from app.services.document_chunking import DocumentChunkingError, chunk_extracted_document
+from app.services.document_extraction import DocumentExtractionError, extract_document_text
+from app.services.document_ingestion import (
+    DocumentNotFoundError,
+    DocumentServiceError,
+    DocumentValidationError,
+    delete_document,
+    get_document,
+    list_document_chunks,
+    list_document_versions,
+    list_documents,
+    upload_and_ingest_document,
+)
+from app.services.document_retrieval import retrieve_relevant_chunks
+from app.services.document_storage import DocumentStorageError
+from app.services.embedding_service import (
+    EmbeddingProvider,
+    EmbeddingProviderError,
+    OpenAIEmbeddingProvider,
+)
+from app.services.rag_service import ask_documents
 from app.services.schema_metadata import (
     AmbiguousTableError,
     MetadataPersistenceError,

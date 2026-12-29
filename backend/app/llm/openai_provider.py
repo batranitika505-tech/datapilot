@@ -23,15 +23,18 @@ from app.llm.base import (
     LLMResult,
     LLMUsage,
     QuestionInterpretationOutput,
+    RAGAnswerOutput,
     ResultExplanationOutput,
     SQLGenerationOutput,
 )
 from app.llm.prompts import (
     ANSWER_GENERATION_SYSTEM_PROMPT,
     QUESTION_UNDERSTANDING_SYSTEM_PROMPT,
+    RAG_ANSWER_SYSTEM_PROMPT,
     SQL_GENERATION_SYSTEM_PROMPT,
     build_answer_generation_input,
     build_question_understanding_input,
+    build_rag_answer_input,
     build_sql_generation_input,
 )
 
@@ -336,4 +339,19 @@ class OpenAIProvider(LLMProvider):
                 assumptions=assumptions,
             ),
             text_format=ResultExplanationOutput,
+        )
+
+    def answer_from_documents(
+        self,
+        *,
+        question: str,
+        passages_json: str,
+    ) -> LLMResult[RAGAnswerOutput]:
+        return self._call_structured(
+            instructions=RAG_ANSWER_SYSTEM_PROMPT,
+            user_input=build_rag_answer_input(
+                question=question,
+                passages_json=passages_json,
+            ),
+            text_format=RAGAnswerOutput,
         )

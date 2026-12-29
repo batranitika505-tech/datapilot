@@ -87,6 +87,15 @@ class ResultExplanationOutput(BaseModel):
     limitations: list[str] = Field(default_factory=list)
 
 
+class RAGAnswerOutput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    answer: str = Field(..., min_length=1)
+    insufficient_evidence: bool = False
+    cited_chunk_ids: list[str] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+
+
 class LLMProvider(ABC):
     """Provider-independent interface for Phase 7 NL-to-SQL operations."""
 
@@ -123,4 +132,13 @@ class LLMProvider(ABC):
         truncated: bool,
         assumptions: list[str],
     ) -> LLMResult[ResultExplanationOutput]:
+        raise NotImplementedError
+
+    @abstractmethod
+    def answer_from_documents(
+        self,
+        *,
+        question: str,
+        passages_json: str,
+    ) -> LLMResult[RAGAnswerOutput]:
         raise NotImplementedError

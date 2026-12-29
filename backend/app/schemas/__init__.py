@@ -36,6 +36,17 @@ from app.schemas.visualization import (
     VisualizationResponse,
     VisualizationSeries,
 )
+from app.schemas.document import (
+    DocumentChunkListResponse,
+    DocumentChunkResponse,
+    DocumentListResponse,
+    DocumentResponse,
+)
+from app.schemas.rag import (
+    RAGAskRequest,
+    RAGAskResponse,
+    RAGCitationItem,
+)
 from app.schemas.query import (
     QueryColumnMetadata,
     QueryExecuteRequest,
@@ -123,6 +134,13 @@ __all__ = [
     "VisualizationMethodology",
     "VisualizationResponse",
     "VisualizationSeries",
+    "DocumentResponse",
+    "DocumentListResponse",
+    "DocumentChunkResponse",
+    "DocumentChunkListResponse",
+    "RAGAskRequest",
+    "RAGAskResponse",
+    "RAGCitationItem",
     "AmbiguityWarning",
     "ColumnContextItem",
     "ContextRetrieveRequest",
