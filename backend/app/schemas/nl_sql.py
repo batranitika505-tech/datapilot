@@ -59,13 +59,17 @@ class NLSQLAskResponse(BaseModel):
     nl_query_id: UUID
     connection_id: UUID
     question: str
-    status: Literal["answered", "clarification_required", "unanswerable", "failed"]
+    status: Literal["completed", "clarification_required", "unanswerable", "failed"]
     interpretation: NLSQLInterpretationSummary | None = None
     context_summary: NLSQLContextSummary | None = None
+    relevant_tables: list[str] = []
+    relevant_columns: list[str] = []
     generated_sql: str | None = None
     sql_parameters: list[SQLParamScalar] | None = None
     sql_explanation: str | None = None
     answer_summary: str | None = None
+    assumptions: list[str] = []
+    limitations: list[str] = []
     confidence: Literal["high", "medium", "low"] | None = None
     clarification_questions: list[str] = []
     columns: list[QueryColumnMetadata] = []

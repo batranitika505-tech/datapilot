@@ -468,6 +468,7 @@ def ask_natural_language_question(
     last_sql: str | None = None
     last_params: list[Any] | None = None
     last_assumptions: list[str] = []
+    validated_gen = None
     exec_record = None
     final_error_category: str | None = None
     final_error_message: str | None = None
@@ -656,6 +657,8 @@ def ask_natural_language_question(
 
     answer_summary: str | None = None
     sql_explanation: str | None = None
+    assumptions_out: list[str] = list(last_assumptions)
+    limitations_out: list[str] = []
     if request.include_explanation:
         try:
             explain_res = active_provider.explain_results(
@@ -670,9 +673,30 @@ def ask_natural_language_question(
             usage.add(explain_res.usage)
             answer_summary = explain_res.parsed.explanation
             if explain_res.parsed.assumptions:
+                assumptions_out = list(explain_res.parsed.assumptions)
                 sql_explanation = "; ".join(explain_res.parsed.assumptions)
+            if explain_res.parsed.limitations:
+                limitations_out = list(explain_res.parsed.limitations)
         except LLMProviderError:
-            answer_summary = f"Query executed successfully and returned {len(rows_for_response)} row(s)."
+            answer_summary = (
+                f"Query executed and returned {len(rows_for_response)} row(s), "
+                "but explanation generation failed."
+            )
+            limitations_out.append("Explanation generation failed; showing verified query results only.")
+
+    if truncated_flag:
+        limitations_out.append("Result rows were truncated to the configured maximum row/byte limit.")
+
+    relevant_tables = (
+        list(validated_gen.referenced_tables)
+        if validated_gen is not None and validated_gen.referenced_tables
+        else list(context_summary.selected_tables)
+    )
+    relevant_columns = (
+        list(validated_gen.referenced_columns)
+        if validated_gen is not None
+        else []
+    )
 
     confidence = (
         "high"
@@ -684,7 +708,7 @@ def ask_natural_language_question(
         db,
         connection_id=request.connection_id,
         question=request.question,
-        status="answered",
+        status="completed",
         interpretation=interpretation,
         resolved_dates=resolved_dates,
         context_summary=context_summary,
@@ -702,13 +726,17 @@ def ask_natural_language_question(
         nl_query_id=record.id,
         connection_id=request.connection_id,
         question=request.question,
-        status="answered",
+        status="completed",
         interpretation=interp_summary,
         context_summary=context_summary,
+        relevant_tables=relevant_tables,
+        relevant_columns=relevant_columns,
         generated_sql=record.generated_sql,
         sql_parameters=last_params,
         sql_explanation=record.sql_explanation,
         answer_summary=record.answer_summary,
+        assumptions=assumptions_out,
+        limitations=limitations_out,
         confidence=confidence,
         columns=[QueryColumnMetadata.model_validate(c) for c in exec_record.columns],
         rows=rows_for_response,

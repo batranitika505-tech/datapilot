@@ -34,6 +34,9 @@ class _ReferenceCollector(Visitor):
     def __init__(self):
         super().__init__()
         self.cte_names: set[str] = set()
+        self.cte_output_cols: set[str] = set()
+        self.cte_has_star: bool = False
+        self.subquery_aliases: set[str] = set()
         self.range_vars: list[tuple[str | None, str, str | None]] = []  # (schema, table, alias)
         self.column_refs: list[tuple[str, ...]] = []
         self.select_aliases: set[str] = set()
@@ -41,6 +44,28 @@ class _ReferenceCollector(Visitor):
     def visit_CommonTableExpr(self, ancestors, node):
         if getattr(node, "ctename", None):
             self.cte_names.add(str(node.ctename).lower())
+        for col_node in getattr(node, "aliascolnames", None) or ():
+            if isinstance(col_node, ast.String) and col_node.sval:
+                self.cte_output_cols.add(str(col_node.sval).lower())
+        ctequery = getattr(node, "ctequery", None)
+        if isinstance(ctequery, ast.SelectStmt):
+            for target in getattr(ctequery, "targetList", None) or ():
+                if isinstance(target, ast.ResTarget):
+                    if getattr(target, "name", None):
+                        self.cte_output_cols.add(str(target.name).lower())
+                    else:
+                        val = getattr(target, "val", None)
+                        if isinstance(val, ast.ColumnRef):
+                            fields = getattr(val, "fields", None) or ()
+                            if any(isinstance(f, ast.A_Star) for f in fields):
+                                self.cte_has_star = True
+                            elif fields and isinstance(fields[-1], ast.String) and fields[-1].sval:
+                                self.cte_output_cols.add(str(fields[-1].sval).lower())
+
+    def visit_RangeSubselect(self, ancestors, node):
+        alias_node = getattr(node, "alias", None)
+        if alias_node and getattr(alias_node, "aliasname", None):
+            self.subquery_aliases.add(str(alias_node.aliasname).lower())
 
     def visit_RangeVar(self, ancestors, node):
         schema_name = str(node.schemaname) if getattr(node, "schemaname", None) else None
@@ -166,6 +191,8 @@ def validate_generated_sql_against_schema(
             referenced_cols.append(f"{parts[0]}.{parts[1]}.{parts[2]}")
         elif len(parts) == 2:
             qualifier, col_n = parts[0].lower(), parts[1].lower()
+            if qualifier in collector.subquery_aliases:
+                continue
             mapped = alias_to_fq.get(qualifier)
             if mapped is None:
                 raise GeneratedSQLValidationError(
@@ -182,7 +209,9 @@ def validate_generated_sql_against_schema(
             referenced_cols.append(f"{mapped}.{parts[1]}")
         elif len(parts) == 1:
             col_n = parts[0].lower()
-            if col_n in collector.select_aliases or not resolved_tables or collector.cte_names:
+            if col_n in collector.select_aliases or not resolved_tables:
+                continue
+            if col_n in collector.cte_output_cols or collector.cte_has_star:
                 continue
             matching_tbls = [fq for fq in resolved_tables if col_n in cols_by_fq.get(fq.lower(), set())]
             if not matching_tbls:
