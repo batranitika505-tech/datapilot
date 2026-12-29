@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     # Phase 5 SQL query execution configuration
     QUERY_EXECUTION_DATABASE_URL: str | None = None
     QUERY_MAX_ROWS: int = Field(default=1000, ge=1, le=10000)
+    QUERY_MAX_RESULT_BYTES: int = Field(default=1024 * 1024, ge=1024, le=50 * 1024 * 1024)
     QUERY_TIMEOUT_SECONDS: int = Field(default=10, ge=1, le=300)
     QUERY_MAX_SQL_LENGTH: int = Field(default=20000, ge=100, le=100000)
     QUERY_CONNECTION_TIMEOUT_SECONDS: int = Field(default=5, ge=1, le=60)

@@ -1,6 +1,7 @@
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 import hashlib
+import json
 import logging
 import math
 import threading
@@ -93,6 +94,8 @@ class RestrictedQueryEnginePool:
 
     def __init__(self):
         self._lock = threading.Lock()
+        self._managed_init_lock = threading.Lock()
+        self._external_init_lock = threading.Lock()
         self._managed_engine: tuple[str, Engine] | None = None
         self._external_engines: dict[uuid.UUID, tuple[str, Engine]] = {}
 
@@ -123,23 +126,30 @@ class RestrictedQueryEnginePool:
                 cached_sig, cached_eng = self._managed_engine
                 if cached_sig == sig:
                     return cached_eng
-                cached_eng.dispose()
-                self._managed_engine = None
 
-        try:
-            parsed_url = make_url(raw_url.strip())
-        except Exception as exc:
-            raise QueryConfigurationError(
-                "invalid_execution_configuration",
-                "QUERY_EXECUTION_DATABASE_URL is not a valid database URL.",
-            ) from exc
+        with self._managed_init_lock:
+            with self._lock:
+                if self._managed_engine is not None:
+                    cached_sig, cached_eng = self._managed_engine
+                    if cached_sig == sig:
+                        return cached_eng
 
-        new_eng = self._build_engine(parsed_url)
-        with self._lock:
-            if self._managed_engine is not None:
-                _, old_eng = self._managed_engine
+            try:
+                parsed_url = make_url(raw_url.strip())
+            except Exception as exc:
+                raise QueryConfigurationError(
+                    "invalid_execution_configuration",
+                    "QUERY_EXECUTION_DATABASE_URL is not a valid database URL.",
+                ) from exc
+
+            new_eng = self._build_engine(parsed_url)
+            old_eng: Engine | None = None
+            with self._lock:
+                if self._managed_engine is not None:
+                    old_eng = self._managed_engine[1]
+                self._managed_engine = (sig, new_eng)
+            if old_eng is not None:
                 old_eng.dispose()
-            self._managed_engine = (sig, new_eng)
             return new_eng
 
     def get_external_engine(self, conn: DatabaseConnection) -> Engine:
@@ -167,35 +177,40 @@ class RestrictedQueryEnginePool:
                 cached_sig, cached_eng = cached
                 if cached_sig == sig:
                     return cached_eng
-                cached_eng.dispose()
-                del self._external_engines[conn.id]
 
-        try:
-            exec_pw = decrypt_secret(conn.encrypted_execution_password)
-        except CryptoError as exc:
-            raise QueryConfigurationError(
-                "credential_decryption_failed",
-                "Stored restricted execution credentials could not be decrypted.",
-            ) from exc
+        with self._external_init_lock:
+            with self._lock:
+                cached = self._external_engines.get(conn.id)
+                if cached is not None:
+                    cached_sig, cached_eng = cached
+                    if cached_sig == sig:
+                        return cached_eng
 
-        url = build_external_url(
-            host=conn.host,
-            port=conn.port,
-            database_name=conn.database_name,
-            username=conn.execution_username,
-            password=exec_pw,
-            ssl_mode=conn.ssl_mode,
-        )
-        new_eng = self._build_engine(url)
-        with self._lock:
-            existing = self._external_engines.get(conn.id)
-            if existing is not None:
-                existing_sig, existing_eng = existing
-                if existing_sig == sig:
-                    new_eng.dispose()
-                    return existing_eng
-                existing_eng.dispose()
-            self._external_engines[conn.id] = (sig, new_eng)
+            try:
+                exec_pw = decrypt_secret(conn.encrypted_execution_password)
+            except CryptoError as exc:
+                raise QueryConfigurationError(
+                    "credential_decryption_failed",
+                    "Stored restricted execution credentials could not be decrypted.",
+                ) from exc
+
+            url = build_external_url(
+                host=conn.host,
+                port=conn.port,
+                database_name=conn.database_name,
+                username=conn.execution_username,
+                password=exec_pw,
+                ssl_mode=conn.ssl_mode,
+            )
+            new_eng = self._build_engine(url)
+            old_eng: Engine | None = None
+            with self._lock:
+                existing = self._external_engines.get(conn.id)
+                if existing is not None:
+                    old_eng = existing[1]
+                self._external_engines[conn.id] = (sig, new_eng)
+            if old_eng is not None:
+                old_eng.dispose()
             return new_eng
 
     def invalidate_external(self, connection_id: uuid.UUID) -> None:
@@ -366,6 +381,7 @@ def execute_query(
 
     # 4. Execute inside read-only transaction with statement_timeout and bounded fetch
     max_rows = settings.QUERY_MAX_ROWS
+    max_result_bytes = settings.QUERY_MAX_RESULT_BYTES
     timeout_ms = settings.QUERY_TIMEOUT_SECONDS * 1000
     t0 = time_mod.monotonic()
 
@@ -392,16 +408,34 @@ def execute_query(
                                 {"name": col.name, "data_type": type_name}
                             )
 
+                    bounded_rows: list[list[Any]] = []
+                    truncated = False
                     if cur.description is not None:
-                        fetched = cur.fetchmany(max_rows + 1)
-                    else:
-                        fetched = []
-
-                    truncated = len(fetched) > max_rows
-                    bounded_rows = [
-                        [serialize_value(cell) for cell in row]
-                        for row in fetched[:max_rows]
-                    ]
+                        total_bytes = len(
+                            json.dumps(columns_meta, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+                        ) + 2
+                        batch_size = min(100, max_rows + 1)
+                        while not truncated:
+                            batch = cur.fetchmany(batch_size)
+                            if not batch:
+                                break
+                            for row in batch:
+                                if len(bounded_rows) >= max_rows:
+                                    truncated = True
+                                    break
+                                serialized_row = [serialize_value(cell) for cell in row]
+                                row_bytes = len(
+                                    json.dumps(
+                                        serialized_row,
+                                        separators=(",", ":"),
+                                        ensure_ascii=False,
+                                    ).encode("utf-8")
+                                ) + (1 if bounded_rows else 0)
+                                if total_bytes + row_bytes > max_result_bytes:
+                                    truncated = True
+                                    break
+                                bounded_rows.append(serialized_row)
+                                total_bytes += row_bytes
             finally:
                 ext_conn.rollback()
 
