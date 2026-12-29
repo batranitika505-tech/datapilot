@@ -7,8 +7,12 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.models.document import Document
 from app.models.document_chunk import DocumentChunk
-from app.services.document_ingestion import get_embedding_provider
-from app.services.embedding_service import EmbeddingProvider
+from app.services.document_ingestion import EMBEDDING_STORAGE_DIMENSIONS, get_embedding_provider
+from app.services.embedding_service import (
+    EmbeddingProvider,
+    EmbeddingProviderError,
+    validate_embedding_vectors,
+)
 
 
 @dataclass(frozen=True)
@@ -39,8 +43,29 @@ def retrieve_relevant_chunks(
     search against ready documents matching the active embedding model.
     """
     embedder = embedding_provider or get_embedding_provider()
+    if embedder.dimensions != EMBEDDING_STORAGE_DIMENSIONS:
+        raise EmbeddingProviderError(
+            "embedding_dimension_mismatch",
+            f"Query embedding dimensions ({embedder.dimensions}) do not match storage ({EMBEDDING_STORAGE_DIMENSIONS}).",
+            provider=embedder.provider_name,
+            model=embedder.model_name,
+        )
     embed_res = embedder.embed_texts([question])
-    query_vec = embed_res.vectors[0]
+    if embed_res.model != embedder.model_name or embed_res.dimensions != EMBEDDING_STORAGE_DIMENSIONS:
+        raise EmbeddingProviderError(
+            "embedding_dimension_mismatch",
+            f"Query embedding result ({embed_res.model}, {embed_res.dimensions}d) does not match expected storage ({embedder.model_name}, {EMBEDDING_STORAGE_DIMENSIONS}d).",
+            provider=embedder.provider_name,
+            model=embed_res.model,
+        )
+    validated = validate_embedding_vectors(
+        embed_res.vectors,
+        expected_count=1,
+        expected_dimensions=EMBEDDING_STORAGE_DIMENSIONS,
+        provider=embedder.provider_name,
+        model=embed_res.model,
+    )
+    query_vec = validated[0]
 
     k = top_k if top_k is not None else settings.RAG_DEFAULT_TOP_K
     distance_expr = DocumentChunk.embedding.cosine_distance(query_vec).label("distance")
@@ -53,10 +78,12 @@ def retrieve_relevant_chunks(
             Document.embedding_status == "completed",
             DocumentChunk.embedding.is_not(None),
             DocumentChunk.embedding_model == embedder.model_name,
-            DocumentChunk.embedding_dimensions == embedder.dimensions,
+            DocumentChunk.embedding_dimensions == EMBEDDING_STORAGE_DIMENSIONS,
         )
     )
-    if document_ids:
+    if document_ids is not None:
+        if not document_ids:
+            return [], embedder.model_name
         stmt = stmt.where(DocumentChunk.document_id.in_(document_ids))
     if document_version is not None:
         stmt = stmt.where(DocumentChunk.document_version == document_version)

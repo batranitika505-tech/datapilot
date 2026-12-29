@@ -5,7 +5,7 @@ import uuid
 
 from fastapi import UploadFile
 from sqlalchemy import func, select
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -23,9 +23,12 @@ from app.services.embedding_service import (
     EmbeddingProvider,
     EmbeddingProviderError,
     OpenAIEmbeddingProvider,
+    validate_embedding_vectors,
 )
 
 logger = logging.getLogger(__name__)
+EMBEDDING_STORAGE_DIMENSIONS = 1536
+_VERSION_INSERT_MAX_ATTEMPTS = 5
 
 
 class DocumentServiceError(Exception):
@@ -69,40 +72,53 @@ def upload_and_ingest_document(
     except DocumentStorageError as exc:
         raise DocumentValidationError(exc.category, exc.message) from exc
 
-    # Determine next version for original_filename
-    latest_doc = db.execute(
-        select(Document)
-        .where(Document.original_filename == stored.original_filename)
-        .order_by(Document.version.desc())
-        .limit(1)
-    ).scalar_one_or_none()
+    # Determine next version for original_filename with bounded retry on concurrent IntegrityError
+    doc: Document | None = None
+    for attempt in range(1, _VERSION_INSERT_MAX_ATTEMPTS + 1):
+        latest_doc = db.execute(
+            select(Document)
+            .where(Document.original_filename == stored.original_filename)
+            .order_by(Document.version.desc())
+            .limit(1)
+        ).scalar_one_or_none()
 
-    next_version = (latest_doc.version + 1) if latest_doc is not None else 1
-    parent_id = latest_doc.id if latest_doc is not None else None
+        next_version = (latest_doc.version + 1) if latest_doc is not None else 1
+        parent_id = latest_doc.id if latest_doc is not None else None
 
-    doc = Document(
-        id=stored.document_id,
-        original_filename=stored.original_filename,
-        storage_key=stored.storage_key,
-        mime_type=stored.mime_type,
-        file_extension=stored.extension,
-        file_size_bytes=stored.file_size_bytes,
-        checksum_sha256=stored.checksum_sha256,
-        version=next_version,
-        parent_document_id=parent_id,
-        title=title.strip() if title and title.strip() else stored.original_filename,
-        status="processing",
-        extraction_status="pending",
-        embedding_status="pending",
-    )
-    try:
-        db.add(doc)
-        db.commit()
-        db.refresh(doc)
-    except SQLAlchemyError as exc:
-        db.rollback()
-        remove_stored_document(stored.storage_key, target_dir=target_dir)
-        raise DocumentServiceError("database_error", "Failed to persist document metadata.") from exc
+        candidate = Document(
+            id=stored.document_id,
+            original_filename=stored.original_filename,
+            storage_key=stored.storage_key,
+            mime_type=stored.mime_type,
+            file_extension=stored.extension,
+            file_size_bytes=stored.file_size_bytes,
+            checksum_sha256=stored.checksum_sha256,
+            version=next_version,
+            parent_document_id=parent_id,
+            title=title.strip() if title and title.strip() else stored.original_filename,
+            status="processing",
+            extraction_status="pending",
+            embedding_status="pending",
+        )
+        try:
+            db.add(candidate)
+            db.commit()
+            db.refresh(candidate)
+            doc = candidate
+            break
+        except IntegrityError as exc:
+            db.rollback()
+            if attempt >= _VERSION_INSERT_MAX_ATTEMPTS:
+                remove_stored_document(stored.storage_key, target_dir=target_dir)
+                raise DocumentServiceError(
+                    "database_error",
+                    "Failed to allocate unique document version after concurrent uploads.",
+                ) from exc
+        except SQLAlchemyError as exc:
+            db.rollback()
+            remove_stored_document(stored.storage_key, target_dir=target_dir)
+            raise DocumentServiceError("database_error", "Failed to persist document metadata.") from exc
+    assert doc is not None
 
     # 1. Extract text
     try:
@@ -140,16 +156,31 @@ def upload_and_ingest_document(
         db.refresh(doc)
         return doc
 
-    # 3. Generate embeddings in bounded batches
+    # 3. Generate embeddings in bounded batches and validate storage-compatible vectors
     try:
         active_embedder = embedding_provider or get_embedding_provider()
-        embed_result = active_embedder.embed_texts([c.content for c in chunks])
-        if embed_result.dimensions != settings.OPENAI_EMBEDDING_DIMENSIONS:
+        if active_embedder.dimensions != EMBEDDING_STORAGE_DIMENSIONS:
             raise EmbeddingProviderError(
                 "embedding_dimension_mismatch",
-                f"Expected {settings.OPENAI_EMBEDDING_DIMENSIONS} embedding dimensions, got {embed_result.dimensions}.",
+                f"Configured embedding dimensions ({active_embedder.dimensions}) do not match storage ({EMBEDDING_STORAGE_DIMENSIONS}).",
+                provider=active_embedder.provider_name,
+                model=active_embedder.model_name,
+            )
+        embed_result = active_embedder.embed_texts([c.content for c in chunks])
+        if embed_result.dimensions != EMBEDDING_STORAGE_DIMENSIONS:
+            raise EmbeddingProviderError(
+                "embedding_dimension_mismatch",
+                f"Expected {EMBEDDING_STORAGE_DIMENSIONS} embedding dimensions, got {embed_result.dimensions}.",
+                provider=active_embedder.provider_name,
                 model=embed_result.model,
             )
+        validated_vectors = validate_embedding_vectors(
+            embed_result.vectors,
+            expected_count=len(chunks),
+            expected_dimensions=EMBEDDING_STORAGE_DIMENSIONS,
+            provider=active_embedder.provider_name,
+            model=embed_result.model,
+        )
     except EmbeddingProviderError as exc:
         doc.status = "failed"
         doc.embedding_status = "failed"
@@ -161,7 +192,7 @@ def upload_and_ingest_document(
 
     # 4. Persist chunks + embeddings atomically and mark document ready
     try:
-        for chunk_rec, vec in zip(chunks, embed_result.vectors):
+        for chunk_rec, vec in zip(chunks, validated_vectors):
             db.add(
                 DocumentChunk(
                     document_id=doc.id,

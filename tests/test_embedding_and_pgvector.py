@@ -258,6 +258,44 @@ class TestPgVectorRetrievalIntegration(unittest.TestCase, DatasetAPITestBase):
             self.assertEqual(len(scoped_hits), 2)
             self.assertTrue(all(h.document_id == ready_doc_1.id for h in scoped_hits))
 
+            # Empty document_ids list must return [] rather than broadening to all documents
+            empty_hits, _ = retrieve_relevant_chunks(
+                db,
+                question="query",
+                embedding_provider=_DeterministicEmbedder(target_index=0),
+                document_ids=[],
+                top_k=5,
+            )
+            self.assertEqual(empty_hits, [])
+
+            # Query embedding dimension mismatch is rejected safely
+            class _BadDimEmbedder(EmbeddingProvider):
+                provider_name = "bad-dim"
+                model_name = "text-embedding-3-small"
+                dimensions = 512
+
+                def embed_texts(self, texts: list[str]) -> EmbeddingBatchResult:
+                    return EmbeddingBatchResult(vectors=[[0.1] * 512 for _ in texts], model=self.model_name, dimensions=512)
+
+            with self.assertRaises(EmbeddingProviderError) as dim_err:
+                retrieve_relevant_chunks(db, question="query", embedding_provider=_BadDimEmbedder())
+            self.assertEqual(dim_err.exception.category, "embedding_dimension_mismatch")
+
+            # NaN query vector is rejected safely even if provider claims 1536 dims
+            class _NaNEmbedder(EmbeddingProvider):
+                provider_name = "nan-embedder"
+                model_name = "text-embedding-3-small"
+                dimensions = 1536
+
+                def embed_texts(self, texts: list[str]) -> EmbeddingBatchResult:
+                    vec = _unit_vec(0)
+                    vec[10] = float("nan")
+                    return EmbeddingBatchResult(vectors=[vec for _ in texts], model=self.model_name, dimensions=1536)
+
+            with self.assertRaises(EmbeddingProviderError) as nan_err:
+                retrieve_relevant_chunks(db, question="query", embedding_provider=_NaNEmbedder())
+            self.assertEqual(nan_err.exception.category, "invalid_embedding_vector")
+
 
 if __name__ == "__main__":
     unittest.main()
