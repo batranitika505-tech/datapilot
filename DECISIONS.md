@@ -67,3 +67,17 @@ This is an append-only log of key architectural and security decisions. Existing
 - **Alternatives Considered:** Wiping all schemas on every refresh (causes data loss on partial discovery); preserving absent schemas forever (causes stale phantom schemas).
 - **Consequences:** Preserved inaccessible schemas remain queryable as stale (`is_accessible=False`) until access is restored or the schema is dropped.
 - **Status:** Accepted
+
+---
+
+## ADR-007: Dedicated `datapilot_data` Schema & `COPY FROM STDIN` for CSV Ingestion
+- **Date:** 2026-12-29
+- **Context:** Phase 4 converts uploaded CSV datasets into queryable PostgreSQL tables. These tables must be isolated from DataPilot's internal metadata tables (`public`) and must never be written to Phase 3 read-only external connections.
+- **Decision:**
+  1. Store imported CSV tables exclusively inside a dedicated `datapilot_data` schema in DataPilot's internal PostgreSQL database.
+  2. Use PostgreSQL `COPY ... FROM STDIN WITH (FORMAT CSV, NULL '')` via `psycopg` for bounded-memory bulk loading inside an atomic transaction covering `CREATE TABLE`, `COPY`, row/column validation, and `DatasetImport` lineage persistence.
+  3. Use non-destructive versioned table names (`{base_name}_v{version}`) on successful imports and record failures in a separate post-rollback transaction.
+- **Reason:** Keeps application metadata separate from user data, leverages PostgreSQL's transactional DDL so failed imports leave zero partial tables, and avoids loading large CSVs into Python memory for row-by-row `INSERT`s.
+- **Alternatives Considered:** Writing into `public` (risks table collisions); row-by-row SQLAlchemy `INSERT` (slow and memory-heavy); writing into external Phase 3 connections (violates read-only safety).
+- **Consequences:** Requires `datapilot_data` schema creation in Alembic migration; all future NL-to-SQL queries against imported CSVs target `datapilot_data`.
+- **Status:** Accepted
