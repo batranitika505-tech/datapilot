@@ -62,6 +62,13 @@ from app.schemas.semantic import (
     TermResponse,
     TermUpdate,
 )
+from app.schemas.nl_sql import (
+    NLSQLAskRequest,
+    NLSQLAskResponse,
+    NLSQLContextSummary,
+    NLSQLInterpretationSummary,
+    NLSQLTokenUsage,
+)
 
 __all__ = [
     "DatasetDetail",
@@ -119,4 +126,9 @@ __all__ = [
     "TermCreate",
     "TermResponse",
     "TermUpdate",
+    "NLSQLAskRequest",
+    "NLSQLAskResponse",
+    "NLSQLContextSummary",
+    "NLSQLInterpretationSummary",
+    "NLSQLTokenUsage",
 ]

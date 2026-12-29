@@ -5,11 +5,15 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
+SQLParamScalar = int | float | bool | str | None
+
+
 class QueryExecuteRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     connection_id: UUID | None = None
     sql: str = Field(..., min_length=1)
+    parameters: list[SQLParamScalar] | None = Field(default=None, max_length=50)
 
     @field_validator("sql")
     @classmethod

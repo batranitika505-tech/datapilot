@@ -78,6 +78,23 @@ from app.services.semantic_metadata import (
     SemanticValidationError,
     reconcile_semantic_metadata,
 )
+from app.services.generated_sql_validation import (
+    GeneratedSQLValidationError,
+    ValidatedGeneratedSQL,
+    validate_generated_sql_against_schema,
+)
+from app.services.nl_sql import (
+    NLSQLConfigurationError,
+    NLSQLServiceError,
+    NLSQLValidationError,
+    ask_natural_language_question,
+    get_llm_provider,
+)
+from app.services.question_understanding import (
+    ResolvedDateRange,
+    interpret_user_question,
+    resolve_relative_date_range,
+)
 from app.services.schema_metadata import (
     AmbiguousTableError,
     MetadataPersistenceError,

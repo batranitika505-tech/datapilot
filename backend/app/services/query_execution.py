@@ -21,7 +21,11 @@ from app.models.query_execution import QueryExecution
 from app.services.connection import ConnectionNotFoundError, get_connection
 from app.services.connection_manager import build_external_url, classify_driver_error
 from app.services.crypto import CryptoError, decrypt_secret
-from app.services.sql_validation import SQLValidationError, validate_read_only_sql
+from app.services.sql_validation import (
+    SQLValidationError,
+    prepare_psycopg_parameters,
+    validate_read_only_sql,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -353,6 +357,7 @@ def execute_query(
     *,
     sql_text: str,
     connection_id: uuid.UUID | None = None,
+    parameters: list[Any] | None = None,
 ) -> QueryExecution:
     """
     Validate and execute a read-only SQL query against either the managed datapilot_data
@@ -368,9 +373,12 @@ def execute_query(
     if connection_id is not None:
         conn_model = get_connection(db, connection_id)
 
-    # 2. Structural AST validation
+    # 2. Structural AST & parameter validation
     try:
-        validated = validate_read_only_sql(sql_text)
+        validated = validate_read_only_sql(sql_text, parameters=parameters)
+        exec_sql, exec_params = prepare_psycopg_parameters(
+            validated.sql, validated.param_refs, parameters
+        )
     except SQLValidationError as exc:
         completed_at = datetime.now(timezone.utc)
         record = _persist_query_execution(
@@ -441,7 +449,10 @@ def execute_query(
                 raw_conn = ext_conn.connection.driver_connection
                 cursor_name = f"dp_q_{uuid.uuid4().hex[:12]}"
                 with raw_conn.cursor(name=cursor_name) as cur:
-                    cur.execute(validated.sql)
+                    if exec_params:
+                        cur.execute(exec_sql, exec_params)
+                    else:
+                        cur.execute(exec_sql)
 
                     columns_meta: list[dict[str, Any]] = []
                     if cur.description:
