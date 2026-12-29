@@ -295,7 +295,7 @@ def get_schema_context_overview(
         last_refreshed_at=conn.last_refreshed_at,
         schemas=schema_summaries,
         tables=table_items,
-        ambiguities=detect_ambiguities(selected_tables),
+        ambiguities=detect_ambiguities(all_tables),
         total_tables=len(all_tables),
         truncated=truncated,
     )

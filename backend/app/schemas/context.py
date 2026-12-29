@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -31,7 +31,7 @@ class IndexContextItem(BaseModel):
     is_unique: bool
     is_primary: bool
     index_method: str | None = None
-    columns_or_expressions: list[str] = []
+    columns_or_expressions: list[Any] = []
 
 
 class RelationshipContextItem(BaseModel):
