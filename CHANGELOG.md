@@ -4,6 +4,16 @@ All notable verified changes to the project are documented in this file.
 
 ---
 
+## [Phase 6 Independent Audit & Corrections] — 2026-12-29
+
+### Fixed
+- **Term `related_metric_ids` validation** (`backend/app/services/semantic_metadata.py`): Added `_validate_metric_ids()` in `create_term` and `update_term` to validate UUID syntax, metric existence, and same-connection ownership.
+- **Concurrent table/column upsert safety** (`backend/app/services/semantic_metadata.py`): Handled `IntegrityError` race on concurrent `PUT` upserts by rolling back, re-fetching, enforcing `user_confirmed` vs `system_inferred` protection, and committing cleanly.
+- **Early BFS `max_paths` termination & preloaded relationships** (`backend/app/services/join_path.py`, `backend/app/services/context_retrieval.py`): Stopped BFS once `max_paths` paths are found and reused preloaded `rels` in `retrieve_context_for_question()` without redundant DB round-trips.
+- **Intermediate bridge table inclusion & strict byte-budget enforcement** (`backend/app/services/context_retrieval.py`): Included intermediate join-path bridge tables in `ranked_tables` and enforced `CONTEXT_MAX_RESPONSE_BYTES` strictly across tables, secondary lists, and columns (`131/131` total suite passing).
+
+---
+
 ## [Phase 6 Completed — Database Context & Semantic Understanding] — 2026-12-29
 
 ### Added

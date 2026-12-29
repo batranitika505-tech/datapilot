@@ -110,7 +110,7 @@
   - [x] 6.2 — Semantic metadata models, Alembic migration (`aa03e3bf9a4c`) & CRUD (`semantic_metadata.py`)
   - [x] 6.3 — Deterministic question-based context retrieval & ranking (`context_retrieval.py`)
   - [x] Schema refresh reconciliation & API routers (`/context/*`, `/semantic/*`)
-  - [x] Integration, 7-question benchmark, acceptance & full regression tests (`130/130` passing)
+  - [x] Integration, 7-question benchmark, acceptance, audit regression & full regression tests (`131/131` passing)
 
 ---
 
@@ -120,5 +120,5 @@
 - **Pending Milestones:** Phase 7+ (NL-to-SQL, RAG, Analysis, Frontend)
 - **Currently Active Milestone:** Phase 6 Completed & Verified
 - **Blocked Items:** None
-- **Latest Completed Work:** Phase 6 Database Context & Semantic Understanding (`130/130` tests passing)
+- **Latest Completed Work:** Phase 6 Independent Audit & Corrections (`131/131` tests passing)
 - **Next Recommended Task:** Review Phase 5 commits and plan Phase 6 (NL-to-SQL / Investigation Orchestration)

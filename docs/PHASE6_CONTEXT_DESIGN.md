@@ -27,9 +27,9 @@ All Phase 6 tables reside in DataPilot's internal PostgreSQL database (`public` 
 
 ## 3. Deterministic Retrieval, Ranking & Join-Path Discovery
 
-- **Join-Path Discovery:** Bidirectional BFS over confirmed `DiscoveredRelationship` foreign keys with cycle prevention, composite FK column ordering, configurable `max_depth`, deduplication, and shortest-path + lexicographical ranking. Never invents joins from similar column names.
-- **Tokenization & Ranking:** Normalizes question tokens (snake_case/camelCase splitting, singularization, stopword removal) and scores tables/columns transparently across: exact identifier match, exact synonym match, business term match, description match, metric/rule relevance, and FK connectivity. Ties break deterministically by `schema_name, table_name`.
-- **Ambiguity & Bounds:** Preserves fully qualified `schema.table` names, surfaces duplicate table/column name ambiguities, and enforces `max_tables`, `max_columns`, `max_relationships`, and `CONTEXT_MAX_RESPONSE_BYTES` with explicit `truncated` and `truncation_reasons` indicators.
+- **Join-Path Discovery:** Bidirectional BFS over confirmed `DiscoveredRelationship` foreign keys with cycle prevention, composite FK column ordering, configurable `max_depth`, early `max_paths` stopping, preloaded relationship reuse, and shortest-path + lexicographical ranking. Never invents joins from similar column names.
+- **Tokenization & Ranking:** Normalizes question tokens (snake_case/camelCase splitting, singularization, stopword removal) and scores tables/columns transparently across: exact identifier match, exact synonym match, business term match, description match, metric/rule relevance, and FK connectivity (including intermediate bridge tables discovered in `join_paths`). Ties break deterministically by `schema_name, table_name`.
+- **Ambiguity & Bounds:** Preserves fully qualified `schema.table` names, surfaces duplicate table/column name ambiguities, and strictly enforces `max_tables`, `max_columns`, `max_relationships`, and `CONTEXT_MAX_RESPONSE_BYTES` (trimming tables, secondary lists, and columns if needed) with explicit `truncated` and `truncation_reasons` indicators.
 
 ---
 
