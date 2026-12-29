@@ -159,3 +159,17 @@ This is an append-only log of key architectural and security decisions. Existing
   2. Represent SQL parameters using PostgreSQL `$1, $2, ...` placeholders (`pglast` `ParamRef` AST nodes) and convert only verified `ParamRef` byte offsets to Psycopg `%s` bindings during restricted execution.
   3. Persist natural-language interactions in `natural_language_queries` referencing `query_executions.id` (`ON DELETE SET NULL`) so clarification/unanswerable requests are also audited without duplicating `QueryExecution`.
 - **Status:** Accepted
+
+---
+
+## ADR-015: Immutable Execution Provenance, Fingerprint-Based Schema Versioning, Safe Reruns & Single-User Boundary (Phase 8)
+- **Date:** 2026-12-29
+- **Context:** Phase 8 requires every manual and NL-to-SQL investigation to remain reproducible and auditable even after connections are modified/deleted, schemas are refreshed, or new CSV dataset versions are imported, while full user authentication is deferred to Phase 16.
+- **Decision:**
+  1. Introduce a lightweight `Investigation` model (`public.investigations`) for grouping related queries without prematurely implementing Phase 12 orchestration.
+  2. Extend `QueryExecution` with immutable execution-time provenance (`connection_snapshot_json`, `schema_fingerprint`, `dataset_provenance_json`, `original_question`, `generated_sql`, `executed_sql`, `had_parameters`, `parameter_count`, `parent_execution_id`, `natural_language_query_id`, `investigation_id`), and change `NaturalLanguageQuery.connection_id` to `ON DELETE SET NULL` so deleting a connection never cascade-deletes historical records.
+  3. Capture `schema_fingerprint` at execution time rather than duplicating full immutable DDL snapshots on every query, explicitly documenting that fingerprints identify schema versions without reconstructing dropped historical DDL.
+  4. Resolve `datapilot_data` dataset provenance statically via `pglast` `RangeVar` matching against succeeded `DatasetImport` rows.
+  5. Require reruns (`POST /api/queries/{query_id}/rerun`) to create a new `QueryExecution` linked via `parent_execution_id`, revalidate AST and schema references, require explicit re-submission of parameters when `had_parameters=True`, and reject reruns when the live connection no longer exists.
+  6. Do not invent fake user-ownership fields before Phase 16; explicitly document the current single-user/local-development boundary.
+- **Status:** Accepted
