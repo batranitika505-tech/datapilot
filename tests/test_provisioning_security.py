@@ -156,6 +156,8 @@ class TestActualProvisioningScriptIsolation(unittest.TestCase):
             cls.scratch_admin_engine = create_engine(cls.scratch_url, pool_pre_ping=True)
 
             # Initialize application tables in scratch DB and grant app metadata CRUD to ingestion_role
+            with cls.scratch_admin_engine.begin() as conn:
+                conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
             Base.metadata.create_all(bind=cls.scratch_admin_engine)
             with cls.scratch_admin_engine.begin() as conn:
                 conn.execute(text("CREATE TABLE public.internal_secrets (id INT PRIMARY KEY, secret TEXT)"))

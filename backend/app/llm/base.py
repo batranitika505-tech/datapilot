@@ -134,11 +134,10 @@ class LLMProvider(ABC):
     ) -> LLMResult[ResultExplanationOutput]:
         raise NotImplementedError
 
-    @abstractmethod
     def answer_from_documents(
         self,
         *,
         question: str,
         passages_json: str,
     ) -> LLMResult[RAGAnswerOutput]:
-        raise NotImplementedError
+        raise NotImplementedError("answer_from_documents is not implemented by this provider")
