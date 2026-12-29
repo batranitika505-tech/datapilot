@@ -11,6 +11,7 @@ class NLSQLAskRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     connection_id: UUID
+    investigation_id: UUID | None = None
     question: str = Field(..., min_length=1, max_length=2000)
     include_explanation: bool = True
     max_tables: int | None = Field(default=None, ge=1, le=50)
@@ -58,6 +59,7 @@ class NLSQLTokenUsage(BaseModel):
 class NLSQLAskResponse(BaseModel):
     nl_query_id: UUID
     connection_id: UUID
+    investigation_id: UUID | None = None
     question: str
     status: Literal["completed", "clarification_required", "unanswerable", "failed"]
     interpretation: NLSQLInterpretationSummary | None = None

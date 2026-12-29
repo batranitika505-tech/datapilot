@@ -38,6 +38,7 @@ def execute_sql_query(
             sql_text=payload.sql,
             connection_id=payload.connection_id,
             parameters=payload.parameters,
+            investigation_id=payload.investigation_id,
         )
     except ConnectionNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))

@@ -9,14 +9,19 @@ import time as time_mod
 from typing import Any
 import uuid
 
+from pglast import ast, parse_sql
+from pglast.parser import ParseError
+from pglast.visitors import Visitor
 from psycopg import Error as PsycopgError
 from sqlalchemy import create_engine, func, select, text
 from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from app.config import settings
 from app.models.connection import DatabaseConnection
+from app.models.dataset_import import DatasetImport
+from app.models.investigation import Investigation
 from app.models.query_execution import QueryExecution
 from app.services.connection import ConnectionNotFoundError, get_connection
 from app.services.connection_manager import build_external_url, classify_driver_error
@@ -307,6 +312,86 @@ def _classify_query_error(exc: Exception) -> tuple[str, str, bool]:
     return (category, safe_msg, category == "connection_timeout")
 
 
+def _build_connection_snapshot(
+    conn_model: DatabaseConnection | None,
+    target_type: str,
+) -> dict[str, Any]:
+    if conn_model is not None:
+        return {
+            "connection_id": str(conn_model.id),
+            "name": conn_model.name,
+            "db_type": conn_model.db_type,
+            "database_name": conn_model.database_name,
+            "target_type": target_type,
+        }
+    return {
+        "connection_id": None,
+        "name": "DataPilot Managed Data (datapilot_data)",
+        "db_type": "postgresql",
+        "database_name": settings.DB_NAME or "datapilot",
+        "target_type": "managed",
+    }
+
+
+class _ManagedTableRefCollector(Visitor):
+    def __init__(self) -> None:
+        super().__init__()
+        self.tables: list[str] = []
+
+    def visit_RangeVar(self, ancestors, node):
+        schema_name = str(node.schemaname).lower() if getattr(node, "schemaname", None) else None
+        rel_name = str(node.relname) if getattr(node, "relname", None) else ""
+        if not rel_name:
+            return
+        if schema_name in (None, "datapilot_data") and rel_name not in self.tables:
+            self.tables.append(rel_name)
+
+
+def _resolve_dataset_provenance(db: Session, sql_text: str) -> list[dict[str, Any]]:
+    try:
+        stmts = parse_sql(sql_text)
+    except ParseError:
+        return []
+    if not stmts:
+        return []
+
+    collector = _ManagedTableRefCollector()
+    collector(stmts[0].stmt)
+    if not collector.tables:
+        return []
+
+    imports = list(
+        db.execute(
+            select(DatasetImport)
+            .where(
+                DatasetImport.destination_schema == "datapilot_data",
+                DatasetImport.destination_table.in_(collector.tables),
+                DatasetImport.status == "succeeded",
+            )
+            .order_by(DatasetImport.created_at.desc())
+        )
+        .scalars()
+        .all()
+    )
+    seen_tables: set[str] = set()
+    provenance: list[dict[str, Any]] = []
+    for imp in imports:
+        if imp.destination_table in seen_tables:
+            continue
+        seen_tables.add(imp.destination_table)
+        provenance.append(
+            {
+                "dataset_id": str(imp.dataset_id),
+                "import_id": str(imp.id),
+                "original_filename": imp.original_filename,
+                "destination_schema": imp.destination_schema,
+                "destination_table": imp.destination_table,
+                "import_version": imp.import_version,
+            }
+        )
+    return provenance
+
+
 def _persist_query_execution(
     db: Session,
     *,
@@ -324,6 +409,20 @@ def _persist_query_execution(
     timed_out: bool,
     error_category: str | None = None,
     error_message: str | None = None,
+    investigation_id: uuid.UUID | None = None,
+    parent_execution_id: uuid.UUID | None = None,
+    natural_language_query_id: uuid.UUID | None = None,
+    query_source: str = "manual",
+    original_question: str | None = None,
+    generated_sql: str | None = None,
+    executed_sql: str | None = None,
+    had_parameters: bool = False,
+    parameter_count: int = 0,
+    connection_snapshot_json: dict[str, Any] | None = None,
+    schema_fingerprint: str | None = None,
+    schema_snapshot_note: str | None = None,
+    dataset_provenance_json: list[dict[str, Any]] | None = None,
+    result_size_bytes: int | None = None,
 ) -> QueryExecution:
     record = QueryExecution(
         connection_id=connection_id,
@@ -340,6 +439,20 @@ def _persist_query_execution(
         timed_out=timed_out,
         error_category=error_category,
         error_message=error_message,
+        investigation_id=investigation_id,
+        parent_execution_id=parent_execution_id,
+        natural_language_query_id=natural_language_query_id,
+        query_source=query_source,
+        original_question=original_question,
+        generated_sql=generated_sql,
+        executed_sql=executed_sql,
+        had_parameters=had_parameters,
+        parameter_count=parameter_count,
+        connection_snapshot_json=connection_snapshot_json,
+        schema_fingerprint=schema_fingerprint,
+        schema_snapshot_note=schema_snapshot_note,
+        dataset_provenance_json=dataset_provenance_json,
+        result_size_bytes=result_size_bytes,
     )
     try:
         db.add(record)
@@ -358,6 +471,12 @@ def execute_query(
     sql_text: str,
     connection_id: uuid.UUID | None = None,
     parameters: list[Any] | None = None,
+    investigation_id: uuid.UUID | None = None,
+    parent_execution_id: uuid.UUID | None = None,
+    natural_language_query_id: uuid.UUID | None = None,
+    query_source: str = "manual",
+    original_question: str | None = None,
+    generated_sql: str | None = None,
 ) -> QueryExecution:
     """
     Validate and execute a read-only SQL query against either the managed datapilot_data
@@ -368,10 +487,40 @@ def execute_query(
     started_at = datetime.now(timezone.utc)
     target_type = "external" if connection_id is not None else "managed"
 
-    # 1. Resolve target connection first (raises 404 if connection_id is unknown)
+    # 1. Resolve target connection & investigation first
     conn_model: DatabaseConnection | None = None
     if connection_id is not None:
         conn_model = get_connection(db, connection_id)
+
+    if investigation_id is not None:
+        if db.get(Investigation, investigation_id) is None:
+            raise QueryConfigurationError("invalid_investigation", "Investigation not found.")
+
+    conn_snapshot = _build_connection_snapshot(conn_model, target_type)
+    schema_fp = conn_model.schema_fingerprint if conn_model is not None else None
+    schema_note = (
+        "Schema fingerprint identifies the discovered schema version at execution time; "
+        "full historical DDL is not stored."
+        if schema_fp
+        else None
+    )
+    dataset_prov = _resolve_dataset_provenance(db, sql_text) if target_type == "managed" else []
+    had_params = bool(parameters)
+    param_cnt = len(parameters) if parameters else 0
+    provenance_kwargs: dict[str, Any] = {
+        "investigation_id": investigation_id,
+        "parent_execution_id": parent_execution_id,
+        "natural_language_query_id": natural_language_query_id,
+        "query_source": query_source,
+        "original_question": original_question,
+        "generated_sql": generated_sql,
+        "had_parameters": had_params,
+        "parameter_count": param_cnt,
+        "connection_snapshot_json": conn_snapshot,
+        "schema_fingerprint": schema_fp,
+        "schema_snapshot_note": schema_note,
+        "dataset_provenance_json": dataset_prov or None,
+    }
 
     # 2. Structural AST & parameter validation
     try:
@@ -397,6 +546,9 @@ def execute_query(
             timed_out=False,
             error_category=exc.category,
             error_message=exc.message,
+            executed_sql=sql_text[: settings.QUERY_MAX_SQL_LENGTH],
+            result_size_bytes=0,
+            **provenance_kwargs,
         )
         logger.info(
             "Query validation rejected execution_id=%s connection_id=%s target=%s category=%s",
@@ -431,6 +583,9 @@ def execute_query(
             timed_out=False,
             error_category=exc.category,
             error_message=exc.message,
+            executed_sql=validated.sql,
+            result_size_bytes=0,
+            **provenance_kwargs,
         )
         raise QueryConfigurationError(exc.category, exc.message, execution_id=record.id) from exc
 
@@ -441,6 +596,7 @@ def execute_query(
     t0 = time_mod.monotonic()
 
     try:
+        total_bytes = 0
         with target_engine.connect() as ext_conn:
             try:
                 ext_conn.execute(text("SET TRANSACTION READ ONLY"))
@@ -514,6 +670,9 @@ def execute_query(
             row_count=len(bounded_rows),
             truncated=truncated,
             timed_out=False,
+            executed_sql=validated.sql,
+            result_size_bytes=total_bytes,
+            **provenance_kwargs,
         )
         logger.info(
             "Query executed execution_id=%s connection_id=%s target=%s status=completed rows=%s truncated=%s duration_ms=%s",
@@ -547,6 +706,9 @@ def execute_query(
             timed_out=timed_out,
             error_category=category,
             error_message=safe_msg,
+            executed_sql=validated.sql,
+            result_size_bytes=0,
+            **provenance_kwargs,
         )
         logger.warning(
             "Query execution failed execution_id=%s connection_id=%s target=%s category=%s timed_out=%s duration_ms=%s",

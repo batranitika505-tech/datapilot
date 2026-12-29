@@ -12,6 +12,7 @@ class QueryExecuteRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     connection_id: UUID | None = None
+    investigation_id: UUID | None = None
     sql: str = Field(..., min_length=1)
     parameters: list[SQLParamScalar] | None = Field(default=None, max_length=50)
 

@@ -14,6 +14,7 @@ from app.llm import (
     OpenAIProvider,
     QuestionInterpretationOutput,
 )
+from app.models.investigation import Investigation
 from app.models.natural_language_query import NaturalLanguageQuery
 from app.schemas.context import ContextRetrieveRequest, ContextRetrieveResponse
 from app.schemas.nl_sql import (
@@ -250,6 +251,9 @@ def _persist_nl_query(
     resolved_dates: ResolvedDateRange | None = None,
     context_summary: NLSQLContextSummary | None = None,
     generated_sql: str | None = None,
+    initial_generated_sql: str | None = None,
+    schema_fingerprint: str | None = None,
+    investigation_id: Any | None = None,
     sql_parameters: list[Any] | None = None,
     sql_explanation: str | None = None,
     answer_summary: str | None = None,
@@ -276,6 +280,9 @@ def _persist_nl_query(
         interpretation_json=interp_dict,
         context_summary_json=context_summary.model_dump() if context_summary else None,
         generated_sql=generated_sql,
+        initial_generated_sql=initial_generated_sql,
+        schema_fingerprint=schema_fingerprint,
+        investigation_id=investigation_id,
         sql_parameters_json=sql_parameters,
         sql_explanation=sql_explanation,
         answer_summary=answer_summary,
@@ -308,8 +315,12 @@ def ask_natural_language_question(
             f"Question exceeds maximum allowed length of {settings.NL_SQL_MAX_QUESTION_LENGTH} characters.",
         )
 
-    # 1. Verify connection exists (404 if not)
-    get_connection(db, request.connection_id)
+    # 1. Verify connection (404 if not) and optional investigation (400 if not)
+    conn_model = get_connection(db, request.connection_id)
+    schema_fp = conn_model.schema_fingerprint
+    if request.investigation_id is not None:
+        if db.get(Investigation, request.investigation_id) is None:
+            raise NLSQLValidationError("invalid_investigation", "Investigation not found.")
 
     usage = _UsageAccumulator()
 
@@ -465,11 +476,13 @@ def ask_natural_language_question(
     correction_error: str | None = None
     previous_sql: str | None = None
     retry_count = 0
+    initial_generated_sql: str | None = None
     last_sql: str | None = None
     last_params: list[Any] | None = None
     last_assumptions: list[str] = []
     validated_gen = None
     exec_record = None
+    last_failed_exec_id = None
     final_error_category: str | None = None
     final_error_message: str | None = None
 
@@ -555,6 +568,8 @@ def ask_natural_language_question(
             )
 
         last_sql = sql_out.sql
+        if initial_generated_sql is None:
+            initial_generated_sql = sql_out.sql
         last_params = list(sql_out.parameters)
 
         # Structural + Schema-grounded validation
@@ -596,15 +611,21 @@ def ask_natural_language_question(
                 sql_text=validated_gen.validated_sql.sql,
                 connection_id=request.connection_id,
                 parameters=sql_out.parameters,
+                investigation_id=request.investigation_id,
+                query_source="nl_sql",
+                original_question=request.question,
+                generated_sql=initial_generated_sql,
             )
             final_error_category = None
             final_error_message = None
             break
         except (QueryPermissionError, QueryTimeoutError, QueryConfigurationError) as exc:
+            last_failed_exec_id = getattr(exc, "execution_id", None)
             final_error_category = exc.category
             final_error_message = exc.message
             break
         except QueryExecutionError as exc:
+            last_failed_exec_id = getattr(exc, "execution_id", None)
             final_error_category = exc.category
             final_error_message = exc.message
             if exc.category == "sql_execution_error" and attempt < max_retries:
@@ -624,6 +645,10 @@ def ask_natural_language_question(
             resolved_dates=resolved_dates,
             context_summary=context_summary,
             generated_sql=last_sql,
+            initial_generated_sql=initial_generated_sql,
+            schema_fingerprint=schema_fp,
+            investigation_id=request.investigation_id,
+            query_execution_id=last_failed_exec_id,
             sql_parameters=last_params,
             retry_count=retry_count,
             usage=usage,
@@ -633,6 +658,7 @@ def ask_natural_language_question(
         return NLSQLAskResponse(
             nl_query_id=record.id,
             connection_id=request.connection_id,
+            investigation_id=request.investigation_id,
             question=request.question,
             status="failed",
             interpretation=interp_summary,
@@ -713,6 +739,9 @@ def ask_natural_language_question(
         resolved_dates=resolved_dates,
         context_summary=context_summary,
         generated_sql=last_sql or exec_record.sql_text,
+        initial_generated_sql=initial_generated_sql,
+        schema_fingerprint=schema_fp,
+        investigation_id=request.investigation_id,
         sql_parameters=last_params,
         sql_explanation=sql_explanation,
         answer_summary=answer_summary,
@@ -721,10 +750,13 @@ def ask_natural_language_question(
         query_execution_id=exec_record.id,
         usage=usage,
     )
+    exec_record.natural_language_query_id = record.id
+    db.commit()
 
     return NLSQLAskResponse(
         nl_query_id=record.id,
         connection_id=request.connection_id,
+        investigation_id=request.investigation_id,
         question=request.question,
         status="completed",
         interpretation=interp_summary,
