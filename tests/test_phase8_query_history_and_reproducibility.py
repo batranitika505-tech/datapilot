@@ -338,9 +338,10 @@ class TestPhase8QueryHistoryAndReproducibility(unittest.TestCase, DatasetAPITest
             new_fp = refresh_res.schema_fingerprint
         self.assertNotEqual(old_fp, new_fp)
 
-        # Old query still has old_fp, and rerun_eligibility reports schema_changed=True
+        # Old query still has old_fp, explicit schema_snapshot_note, and rerun_eligibility reports schema_changed=True
         reopen = self.client.get(f"/api/queries/{q_id}").json()
         self.assertEqual(reopen["schema_fingerprint"], old_fp)
+        self.assertIn("full historical DDL is not stored", reopen["schema_snapshot_note"])
         self.assertTrue(reopen["rerun_eligibility"]["schema_changed"])
 
     def test_acceptance_5_dataset_version_provenance_preserved(self):
@@ -450,6 +451,43 @@ class TestPhase8QueryHistoryAndReproducibility(unittest.TestCase, DatasetAPITest
         # Rerun returns 409 Conflict
         rerun = self.client.post(f"/api/queries/{q_id}/rerun", json={})
         self.assertEqual(rerun.status_code, 409)
+
+    def test_phase8_endpoints_never_expose_secrets_and_reject_invalid_ids(self):
+        inv_id = self.client.post(
+            "/api/investigations",
+            json={"title": "Secret Safety Check", "connection_id": str(self.connection_id)},
+        ).json()["id"]
+        q_id = self.client.post(
+            "/api/queries/execute",
+            json={
+                "connection_id": str(self.connection_id),
+                "investigation_id": inv_id,
+                "sql": f"SELECT COUNT(*) FROM {self.schema}.sales",
+            },
+        ).json()["id"]
+
+        for url in [
+            "/api/queries/history",
+            f"/api/queries/{q_id}",
+            "/api/investigations",
+            f"/api/investigations/{inv_id}",
+            f"/api/investigations/{inv_id}/queries",
+        ]:
+            resp = self.client.get(url)
+            self.assertEqual(resp.status_code, 200, url)
+            body = resp.text
+            self.assertNotIn(self.reader_pw, body)
+            self.assertNotIn("encrypted_password", body)
+            self.assertNotIn("postgresql://", body)
+
+        rerun = self.client.post(f"/api/queries/{q_id}/rerun", json={})
+        self.assertEqual(rerun.status_code, 200)
+        self.assertNotIn(self.reader_pw, rerun.text)
+
+        # Invalid/missing IDs
+        self.assertEqual(self.client.get("/api/investigations/not-a-uuid").status_code, 422)
+        self.assertEqual(self.client.get(f"/api/investigations/{uuid.uuid4()}").status_code, 404)
+        self.assertEqual(self.client.post(f"/api/queries/{uuid.uuid4()}/rerun", json={}).status_code, 404)
 
 
 if __name__ == "__main__":
