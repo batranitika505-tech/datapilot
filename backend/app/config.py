@@ -49,6 +49,17 @@ class Settings(BaseSettings):
     NL_SQL_MAX_CORRECTION_ATTEMPTS: int = Field(default=2, ge=0, le=5)
     NL_SQL_MAX_QUESTION_LENGTH: int = Field(default=2000, ge=50, le=10000)
 
+    # Phase 10 Document ingestion, embeddings & RAG settings
+    DOCUMENT_MAX_UPLOAD_SIZE_BYTES: int = Field(default=10 * 1024 * 1024, ge=1024, le=500 * 1024 * 1024)
+    DOCUMENT_CHUNK_SIZE: int = Field(default=1200, ge=200, le=8000)
+    DOCUMENT_CHUNK_OVERLAP: int = Field(default=200, ge=0, le=2000)
+    DOCUMENT_MAX_CHUNKS: int = Field(default=500, ge=1, le=5000)
+    OPENAI_EMBEDDING_MODEL: str = "text-embedding-3-small"
+    OPENAI_EMBEDDING_DIMENSIONS: int = Field(default=1536, ge=64, le=3072)
+    DOCUMENT_EMBEDDING_BATCH_SIZE: int = Field(default=64, ge=1, le=512)
+    RAG_DEFAULT_TOP_K: int = Field(default=5, ge=1, le=20)
+    RAG_MAX_CONTEXT_CHARS: int = Field(default=12000, ge=1000, le=50000)
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

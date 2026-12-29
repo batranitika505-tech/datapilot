@@ -1,6 +1,8 @@
 from app.models.connection import DatabaseConnection
 from app.models.dataset import Dataset
 from app.models.dataset_import import DatasetImport
+from app.models.document import Document
+from app.models.document_chunk import DocumentChunk
 from app.models.investigation import Investigation
 from app.models.natural_language_query import NaturalLanguageQuery
 from app.models.query_execution import QueryExecution
@@ -24,6 +26,8 @@ __all__ = [
     "Dataset",
     "DatasetImport",
     "DatabaseConnection",
+    "Document",
+    "DocumentChunk",
     "Investigation",
     "NaturalLanguageQuery",
     "QueryExecution",
