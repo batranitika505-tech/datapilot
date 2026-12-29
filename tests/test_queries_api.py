@@ -702,8 +702,8 @@ class TestQueriesAPIAndPostgreSQLSecurity(unittest.TestCase, DatasetAPITestBase)
             database_name=self.test_url.database,
             username=self.test_url.username or "postgres",
             encrypted_password=encrypt_secret(self.test_url.password or ""),
-            execution_username=self.reader_role,
-            encrypted_execution_password=encrypt_secret(self.reader_pw),
+            execution_username="stale_old_reader",
+            encrypted_execution_password=encrypt_secret("stale_old_pw"),
         )
         conn_new = DatabaseConnection(
             id=conn_id,
@@ -785,14 +785,17 @@ class TestQueriesAPIAndPostgreSQLSecurity(unittest.TestCase, DatasetAPITestBase)
         self.assertIsInstance(first_errors[0], QueryConfigurationError)
         self.assertEqual(first_errors[0].category, "stale_execution_credentials")
 
-        # 8. Cache must still contain eng_new
+        # 8. Cache must still contain eng_new with the NEW credentials (not stale_old_reader)
         self.assertIs(query_engine_pool._external_engines[conn_id][1], eng_new)
+        self.assertEqual(eng_new.url.username, self.reader_role)
 
         # 9. Stale engine was disposed
         stale_dispose_spy.assert_called_once()
 
-        # 10. Subsequent lookup returns eng_new
+        # 10. Subsequent lookup returns eng_new and executes cleanly
         self.assertIs(query_engine_pool.get_external_engine(conn_new), eng_new)
+        with eng_new.connect() as c:
+            self.assertEqual(c.execute(text("SELECT 1")).scalar(), 1)
 
     def test_dispose_all_during_external_engine_initialization_does_not_publish_stale_engine(self):
         from app.services.crypto import encrypt_secret
@@ -883,8 +886,8 @@ class TestQueriesAPIAndPostgreSQLSecurity(unittest.TestCase, DatasetAPITestBase)
             database_name=self.test_url.database,
             username=self.test_url.username or "postgres",
             encrypted_password=encrypt_secret(self.test_url.password or ""),
-            execution_username=self.reader_role,
-            encrypted_execution_password=encrypt_secret(self.reader_pw),
+            execution_username="stale_waiter_reader",
+            encrypted_execution_password=encrypt_secret("stale_waiter_pw"),
         )
         conn_new = DatabaseConnection(
             id=conn_id,
@@ -1001,10 +1004,13 @@ class TestQueriesAPIAndPostgreSQLSecurity(unittest.TestCase, DatasetAPITestBase)
         self.assertEqual(b_err[0].category, "stale_execution_credentials")
         self.assertEqual(build_counter, 2)  # Only Caller A and Caller C built engines
 
-        # 7-9. Stale engine disposed, cache holds eng_new, subsequent lookup returns eng_new
+        # 7-9. Stale engine disposed, cache holds eng_new with new credentials, subsequent lookup returns eng_new
         stale_dispose_spy.assert_called_once()
         self.assertIs(query_engine_pool._external_engines[conn_id][1], eng_new)
+        self.assertEqual(eng_new.url.username, self.reader_role)
         self.assertIs(query_engine_pool.get_external_engine(conn_new), eng_new)
+        with eng_new.connect() as c:
+            self.assertEqual(c.execute(text("SELECT 1")).scalar(), 1)
 
 
 if __name__ == "__main__":

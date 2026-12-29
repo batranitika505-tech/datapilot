@@ -320,6 +320,46 @@ class TestActualProvisioningScriptIsolation(unittest.TestCase):
                     )
                 )
 
+            # Create a second schema owned by managed_owner_role with USAGE granted to unrelated_role
+            # to prove global ALTER DEFAULT PRIVILEGES blocks PUBLIC EXECUTE across all schemas.
+            with self.scratch_admin_engine.begin() as aconn:
+                aconn.execute(text(f"CREATE SCHEMA other_schema AUTHORIZATION {self.managed_owner_role}"))
+                aconn.execute(text(f"GRANT USAGE ON SCHEMA other_schema TO {self.unrelated_role}"))
+            with ingestion_engine.begin() as iconn:
+                iconn.execute(text(f"SET LOCAL ROLE {self.managed_owner_role}"))
+                iconn.execute(
+                    text(
+                        "CREATE FUNCTION other_schema.cross_schema_udf(val TEXT) "
+                        "RETURNS TEXT LANGUAGE sql AS $$ SELECT val $$"
+                    )
+                )
+
+            # Verify pg_proc.proacl excludes PUBLIC (grantee = 0) and has_function_privilege is False for unrelated_role
+            with self.scratch_admin_engine.connect() as aconn:
+                for fq_fn in ("datapilot_data.owner_future_udf(text)", "other_schema.cross_schema_udf(text)"):
+                    acl = aconn.execute(
+                        text("SELECT proacl::text FROM pg_proc WHERE oid = to_regprocedure(:fn)"),
+                        {"fn": fq_fn},
+                    ).scalar()
+                    self.assertIsNotNone(acl, msg=f"Expected explicit non-default ACL on {fq_fn}")
+                    public_grants = aconn.execute(
+                        text(
+                            "SELECT COUNT(*) FROM pg_proc p, LATERAL aclexplode(p.proacl) a "
+                            "WHERE p.oid = to_regprocedure(:fn) AND a.grantee = 0"
+                        ),
+                        {"fn": fq_fn},
+                    ).scalar()
+                    self.assertEqual(public_grants, 0, msg=f"PUBLIC EXECUTE must be revoked on {fq_fn}: {acl}")
+                    can_exec = aconn.execute(
+                        text("SELECT has_function_privilege(:u, :fn, 'EXECUTE')"),
+                        {"u": self.unrelated_role, "fn": fq_fn},
+                    ).scalar()
+                    self.assertFalse(can_exec, msg=f"Unrelated role must not execute {fq_fn}")
+
+            with self.assertRaises(SQLAlchemyError):
+                with unrelated_engine.connect() as uconn:
+                    uconn.execute(text("SELECT other_schema.cross_schema_udf('blocked')"))
+
             # C. Actual CSV ingestion service (import_dataset) running as non-superuser ingestion login
             with tempfile.TemporaryDirectory() as tmpdir:
                 csv_path = Path(tmpdir) / "sales_ingest.csv"
@@ -443,15 +483,17 @@ class TestActualProvisioningScriptIsolation(unittest.TestCase):
     def test_login_schema_and_db_owners_preserved_and_transferred_to_nologin_owner(self):
         """
         Verify that when existing DB and schema owners have LOGIN, provisioning:
-        1. Transfers datapilot_data ownership to a NOLOGIN non-superuser role
+        1. Transfers datapilot_data ownership to the configured unique NOLOGIN fallback owner
         2. Preserves LOGIN on existing DB and schema owner roles
         3. Fails explicitly if managed_schema_owner is configured as a LOGIN role
+        4. Never creates, modifies, or drops the fixed production datapilot_data_owner role
         """
         sub_id = uuid.uuid4().hex[:12]
         sub_db = f"datapilot_nologin_test_{sub_id}"
         login_db_owner = f"dp_login_db_{sub_id}"
         login_schema_owner = f"dp_login_sch_{sub_id}"
         sub_reader = f"dp_sub_reader_{sub_id}"
+        sub_fallback_owner = f"dp_fallback_owner_{sub_id}"
         sub_pw = f"sub_pw_{sub_id}"
 
         created_sub_db = False
@@ -462,10 +504,9 @@ class TestActualProvisioningScriptIsolation(unittest.TestCase):
 
         try:
             with self.admin_engine.connect() as conn:
-                fallback_existed = (
-                    conn.execute(text("SELECT 1 FROM pg_roles WHERE rolname = 'datapilot_data_owner'")).scalar()
-                    is not None
-                )
+                prod_fallback_before = conn.execute(
+                    text("SELECT rolcanlogin, rolsuper, rolpassword FROM pg_authid WHERE rolname = 'datapilot_data_owner'")
+                ).mappings().first()
                 conn.execute(
                     text(
                         f"CREATE ROLE {login_db_owner} WITH LOGIN PASSWORD '{sub_pw}' "
@@ -508,17 +549,20 @@ class TestActualProvisioningScriptIsolation(unittest.TestCase):
                 finally:
                     raw_conn.close()
 
-                # 2. Default fallback path transfers ownership to NOLOGIN datapilot_data_owner
+                # 2. Fallback path transfers ownership to unique NOLOGIN fallback owner
                 #    without disabling LOGIN on login_db_owner or login_schema_owner
                 raw_conn = sub_admin_eng.raw_connection()
                 try:
                     with raw_conn.cursor() as cur:
                         cur.execute("SELECT set_config('datapilot.query_reader_role', %s, false)", (sub_reader,))
+                        cur.execute(
+                            "SELECT set_config('datapilot.fallback_managed_schema_owner', %s, false)",
+                            (sub_fallback_owner,),
+                        )
                         cur.execute(script_sql)
                     raw_conn.commit()
                     created_sub_reader = True
-                    if not fallback_existed:
-                        created_fallback_owner = True
+                    created_fallback_owner = True
                 finally:
                     raw_conn.close()
 
@@ -540,7 +584,7 @@ class TestActualProvisioningScriptIsolation(unittest.TestCase):
                         {"r": login_schema_owner},
                     ).scalar()
 
-                self.assertEqual(final_owner["rolname"], "datapilot_data_owner")
+                self.assertEqual(final_owner["rolname"], sub_fallback_owner)
                 self.assertFalse(final_owner["rolcanlogin"])
                 self.assertFalse(final_owner["rolsuper"])
                 self.assertFalse(final_owner["rolcreatedb"])
@@ -550,6 +594,16 @@ class TestActualProvisioningScriptIsolation(unittest.TestCase):
                 self.assertFalse(final_owner["rolbypassrls"])
                 self.assertTrue(db_owner_login_after)
                 self.assertTrue(sch_owner_login_after)
+
+                # Production fixed fallback role must remain completely untouched
+                with self.admin_engine.connect() as conn:
+                    prod_fallback_after = conn.execute(
+                        text("SELECT rolcanlogin, rolsuper, rolpassword FROM pg_authid WHERE rolname = 'datapilot_data_owner'")
+                    ).mappings().first()
+                self.assertEqual(
+                    dict(prod_fallback_after) if prod_fallback_after else None,
+                    dict(prod_fallback_before) if prod_fallback_before else None,
+                )
             finally:
                 sub_admin_eng.dispose()
         finally:
@@ -563,7 +617,7 @@ class TestActualProvisioningScriptIsolation(unittest.TestCase):
                 if created_login_db_owner:
                     conn.execute(text(f"DROP ROLE IF EXISTS {login_db_owner}"))
                 if created_fallback_owner:
-                    conn.execute(text("DROP ROLE IF EXISTS datapilot_data_owner"))
+                    conn.execute(text(f"DROP ROLE IF EXISTS {sub_fallback_owner}"))
 
 
 if __name__ == "__main__":
