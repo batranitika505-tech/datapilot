@@ -105,3 +105,14 @@ This is an append-only log of key architectural and security decisions. Existing
 - **Context:** Audit of Phase 5 identified four hardening gaps: (1) `provision_query_role.sql` lacked `NOBYPASSRLS`, `ALTER ROLE` on existing roles, and `PUBLIC` schema/function revocations; (2) `QUERY_MAX_ROWS` alone did not bound oversized `TEXT`/`JSON` payloads; (3) `RestrictedQueryEnginePool` could create competing engines under concurrent cold-start initialization; and (4) `tests/test_migrations.py` used a fixed scratch database name.
 - **Decision:** Enforce `NOBYPASSRLS` and `ALTER ROLE` idempotently, revoke `USAGE` on `public` and `EXECUTE` on functions via global `ALTER DEFAULT PRIVILEGES FOR ROLE <owner> REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC`, enforce `QUERY_MAX_RESULT_BYTES` (UTF-8 JSON bytes) incrementally during cursor fetching before history persistence, serialize engine initialization per target via double-checked locking (`_managed_init_lock`, `_external_init_lock`), and isolate scratch migration databases with per-run UUIDs.
 - **Status:** Accepted
+
+---
+
+## ADR-010: Server-Side Cursor Streaming, Owner-Aware Provisioning & Per-Connection Engine Locks
+- **Date:** 2026-12-29
+- **Context:** Final Phase 5 verification required (1) genuine server-side cursor streaming instead of client-side buffering, (2) owner-aware global default function privilege revocation with explicit `PUBLIC` scope documentation, and (3) per-connection external engine initialization locks.
+- **Decision:**
+  1. Execute queries via a named `psycopg.ServerCursor` (`dp_q_*`) inside the open read-only transaction, fetching bounded batches until `QUERY_MAX_ROWS` or `QUERY_MAX_RESULT_BYTES` is reached (acknowledging that a single oversized field still allocates memory for that value).
+  2. Resolve actual database/schema/current owners dynamically in `scripts/provision_query_role.sql` for global `ALTER DEFAULT PRIVILEGES` and explicitly document that revoking `public` schema `USAGE` and default function `EXECUTE` from `PUBLIC` affects all non-superuser roles unless explicitly granted.
+  3. Use per-connection `_external_init_locks` in `RestrictedQueryEnginePool` so initializing one external connection never blocks another.
+- **Status:** Accepted

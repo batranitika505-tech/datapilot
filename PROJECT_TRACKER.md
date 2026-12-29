@@ -96,15 +96,15 @@
   - [x] 5.1 — Manual SQL query execution (`backend/app/services/query_execution.py`, `backend/app/api/queries.py`, `POST /api/queries/execute`, `GET /api/queries/history`, `GET /api/queries/{query_id}`)
   - [x] 5.2 — Multi-layer SQL safety & PostgreSQL role isolation (`backend/app/services/sql_validation.py` with `pglast==8.9`, `scripts/provision_query_role.sql` creating `datapilot_query_reader`, external `execution_username`/`encrypted_execution_password`, `default_transaction_read_only=on`, `SET TRANSACTION READ ONLY`, `statement_timeout`)
   - [x] 5.3 — Query execution history, bounded serialization & migrations (`QueryExecution` ORM model, Alembic migration `dd874c78b736`, `QUERY_MAX_ROWS + 1` truncation detection, `Decimal`/date/UUID serialization, non-sensitive logging)
-- **Tests Completed:** `test_sql_validation.py` (`6`), `test_queries_api.py` (`6`), `test_migrations.py` (`2`); full suite `118/118` passing
+- **Tests Completed:** `test_sql_validation.py` (`6`), `test_queries_api.py` (`8`), `test_provisioning_security.py` (`1`), `test_migrations.py` (`2`); full suite `121/121` passing
 
 ---
 
 ## Progress Summary
 
-- **Completed Milestones:** Phase 1 (all), Phase 2 (2.1–2.6), Phase 3 (3.1–3.5), Phase 4 (4.1–4.3), Phase 5 (5.1–5.3 + Security Hardening)
+- **Completed Milestones:** Phase 1 (all), Phase 2 (2.1–2.6), Phase 3 (3.1–3.5), Phase 4 (4.1–4.3), Phase 5 (5.1–5.3 + Security Hardening & Final Corrections)
 - **Pending Milestones:** Future phases (NL-to-SQL, RAG, Analysis, Frontend)
 - **Currently Active Milestone:** Phase 5 Completed — Ready for Review
 - **Blocked Items:** None
-- **Latest Completed Work:** Phase 5 SQL Query Engine + Security Hardening (118/118 tests passing)
+- **Latest Completed Work:** Phase 5 SQL Query Engine + Provisioning Verification + Server-Side Cursor Streaming + External Concurrency (121/121 tests passing)
 - **Next Recommended Task:** Review Phase 5 commits and plan Phase 6 (NL-to-SQL / Investigation Orchestration)

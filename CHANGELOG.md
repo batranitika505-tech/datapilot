@@ -4,6 +4,16 @@ All notable verified changes to the project are documented in this file.
 
 ---
 
+## [Phase 5 Final Targeted Corrections] — 2026-12-29
+
+### Security & Reliability
+- **Provisioning script owner & PUBLIC documentation** (`scripts/provision_query_role.sql`): Dynamically resolved actual object owners (`pg_database.datdba`, `datapilot_data` schema owner, `current_user`) for global `ALTER DEFAULT PRIVILEGES ... REVOKE EXECUTE ON FUNCTIONS FROM datapilot_query_reader, PUBLIC`, and explicitly documented database-wide `PUBLIC` privilege impacts on unrelated roles.
+- **Actual provisioning script integration test** (`tests/test_provisioning_security.py`): Executes `scripts/provision_query_role.sql` against an isolated UUID scratch database with a non-`postgres` owner, verifying role attributes, `public` denial, existing/future UDF denial, `NOBYPASSRLS`, safe analytical functions, and `PUBLIC` scope.
+- **Genuine server-side cursor streaming** (`backend/app/services/query_execution.py`): Switched `execute_query()` to a named Psycopg `ServerCursor` (`dp_q_*`) inside the open read-only transaction with incremental batch fetching and early stop on `QUERY_MAX_ROWS` / `QUERY_MAX_RESULT_BYTES`.
+- **Isolated permission tests & external engine concurrency** (`backend/app/services/query_execution.py`, `tests/test_queries_api.py`): Removed `PUBLIC` mutations from `datapilot_test`, added per-connection `_external_init_locks` so different external connections do not block each other, and added deterministic server-side cursor and external-engine concurrency tests (`121/121` total suite passing).
+
+---
+
 ## [Phase 5 Security Hardening & Audit Corrections] — 2026-12-29
 
 ### Security & Fixes
