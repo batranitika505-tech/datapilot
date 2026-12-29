@@ -1,4 +1,5 @@
 from collections import defaultdict, deque
+from typing import Sequence
 import uuid
 
 from sqlalchemy import select
@@ -22,6 +23,8 @@ def discover_join_paths(
     *,
     max_depth: int | None = None,
     max_paths: int = 10,
+    relationships: Sequence[DiscoveredRelationship] | None = None,
+    skip_connection_check: bool = False,
 ) -> list[JoinPathItem]:
     """
     Deterministically discover valid foreign-key join paths between two fully qualified
@@ -29,29 +32,33 @@ def discover_join_paths(
 
     - Preserves exact source/target column pairs (including composite FKs).
     - Prevents cycles by tracking visited tables per path.
-    - Deduplicates equivalent paths and ranks by shortest length then deterministic key.
+    - Stops early once max_paths shortest-first paths are collected.
     """
-    get_connection(db, connection_id)
+    if not skip_connection_check:
+        get_connection(db, connection_id)
     depth_limit = max_depth if max_depth is not None else settings.CONTEXT_MAX_JOIN_DEPTH
     if depth_limit < 1:
         depth_limit = 1
 
-    if source_table == target_table:
+    if source_table == target_table or max_paths < 1:
         return []
 
-    rels = list(
-        db.execute(
-            select(DiscoveredRelationship)
-            .where(DiscoveredRelationship.connection_id == connection_id)
-            .order_by(
-                DiscoveredRelationship.source_schema.asc(),
-                DiscoveredRelationship.source_table.asc(),
-                DiscoveredRelationship.constraint_name.asc(),
+    if relationships is not None:
+        rels = list(relationships)
+    else:
+        rels = list(
+            db.execute(
+                select(DiscoveredRelationship)
+                .where(DiscoveredRelationship.connection_id == connection_id)
+                .order_by(
+                    DiscoveredRelationship.source_schema.asc(),
+                    DiscoveredRelationship.source_table.asc(),
+                    DiscoveredRelationship.constraint_name.asc(),
+                )
             )
+            .scalars()
+            .all()
         )
-        .scalars()
-        .all()
-    )
 
     adj: dict[str, list[tuple[str, JoinHopItem]]] = defaultdict(list)
     for r in rels:
@@ -94,7 +101,7 @@ def discover_join_paths(
     queue: deque[tuple[str, list[JoinHopItem], set[str]]] = deque()
     queue.append((source_table, [], {source_table}))
 
-    while queue:
+    while queue and len(found_paths) < max_paths:
         current, hops, visited = queue.popleft()
         if len(hops) >= depth_limit:
             continue
@@ -108,6 +115,8 @@ def discover_join_paths(
                 if sig not in seen_signatures:
                     seen_signatures.add(sig)
                     found_paths.append(new_hops)
+                    if len(found_paths) >= max_paths:
+                        break
             elif len(new_hops) < depth_limit:
                 queue.append((next_node, new_hops, visited | {next_node}))
 

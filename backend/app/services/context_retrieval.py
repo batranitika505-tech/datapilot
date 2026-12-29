@@ -491,7 +491,95 @@ def retrieve_context_for_question(
             )
         )
 
-    # Relevant direct relationships between selected tables
+    # Join paths between top selected tables (reusing preloaded rels without extra DB queries)
+    join_paths: list[JoinPathItem] = []
+    top_for_joins = [t.full_name for t in ranked_tables[:4]]
+    for i in range(len(top_for_joins)):
+        for j in range(i + 1, len(top_for_joins)):
+            paths = discover_join_paths(
+                db,
+                connection_id,
+                top_for_joins[i],
+                top_for_joins[j],
+                max_depth=max_join_depth,
+                max_paths=2,
+                relationships=rels,
+                skip_connection_check=True,
+            )
+            join_paths.extend(paths)
+    join_paths.sort(key=lambda p: (p.path_length, -p.score, p.source_table, p.target_table))
+    join_paths = join_paths[:max_relationships]
+
+    # Include intermediate bridge tables discovered in multi-hop join_paths if budget permits
+    tables_by_fq = {f"{t.schema_name}.{t.table_name}": t for t in tables}
+    bridge_fqs: list[str] = []
+    for jp in join_paths:
+        for hop in jp.relationships:
+            for node in (hop.source_table, hop.target_table):
+                if node not in selected_fq and node in tables_by_fq and node not in bridge_fqs:
+                    bridge_fqs.append(node)
+
+    for bridge_fq in bridge_fqs:
+        if len(ranked_tables) >= max_tables:
+            truncated = True
+            if f"max_tables={max_tables}" not in truncation_reasons:
+                truncation_reasons.append(f"max_tables={max_tables}")
+            break
+        bt = tables_by_fq[bridge_fq]
+        t_sem_row = table_sem.get((bt.schema_name, bt.table_name))
+        if t_sem_row and t_sem_row.is_stale and not request.include_stale:
+            t_sem_row = None
+        bridge_cols: list[RankedColumnContext] = []
+        for c in sorted(bt.columns, key=lambda col: (-(1 if (col.is_primary_key or col.is_foreign_key) else 0), col.ordinal_position)):
+            if remaining_cols <= 0:
+                truncated = True
+                if f"max_columns={max_columns}" not in truncation_reasons:
+                    truncation_reasons.append(f"max_columns={max_columns}")
+                break
+            c_sem_row = col_sem.get((bt.schema_name, bt.table_name, c.column_name))
+            if c_sem_row and c_sem_row.is_stale and not request.include_stale:
+                c_sem_row = None
+            bridge_cols.append(
+                RankedColumnContext(
+                    schema_name=bt.schema_name,
+                    table_name=bt.table_name,
+                    column_name=c.column_name,
+                    data_type=c.data_type,
+                    is_nullable=c.is_nullable,
+                    is_primary_key=c.is_primary_key,
+                    is_foreign_key=c.is_foreign_key,
+                    score=0.25 if (c.is_primary_key or c.is_foreign_key) else 0.0,
+                    matched_reasons=["join key column"] if (c.is_primary_key or c.is_foreign_key) else [],
+                    db_comment=c.description,
+                    business_description=c_sem_row.business_description if c_sem_row else None,
+                    semantic_classification=c_sem_row.semantic_classification if c_sem_row else None,
+                    unit_or_format=c_sem_row.unit_or_format if c_sem_row else None,
+                    synonyms=col_syns.get((bt.schema_name, bt.table_name, c.column_name), []),
+                    is_confirmed=bool(c_sem_row.is_confirmed) if c_sem_row else False,
+                )
+            )
+            remaining_cols -= 1
+        selected_fq.add(bridge_fq)
+        ranked_tables.append(
+            RankedTableContext(
+                schema_name=bt.schema_name,
+                table_name=bt.table_name,
+                full_name=bridge_fq,
+                table_type=bt.table_type,
+                score=0.25,
+                matched_reasons=["intermediate join bridge table"],
+                estimated_rows=bt.estimated_rows,
+                primary_key_columns=list(bt.primary_key_columns or []),
+                db_comment=bt.description,
+                business_description=t_sem_row.business_description if t_sem_row else None,
+                description_source=t_sem_row.source if t_sem_row else ("postgres_comment" if bt.description else None),
+                is_confirmed=bool(t_sem_row.is_confirmed) if t_sem_row else False,
+                synonyms=table_syns.get((bt.schema_name, bt.table_name), []),
+                columns=bridge_cols,
+            )
+        )
+
+    # Relevant direct relationships between selected (including bridge) tables
     rel_items: list[RelationshipContextItem] = []
     for r in rels:
         src = f"{r.source_schema}.{r.source_table}"
@@ -515,23 +603,6 @@ def retrieve_context_for_question(
         truncated = True
         truncation_reasons.append(f"max_relationships={max_relationships}")
         rel_items = rel_items[:max_relationships]
-
-    # Join paths between top selected tables
-    join_paths: list[JoinPathItem] = []
-    top_for_joins = [t.full_name for t in ranked_tables[:4]]
-    for i in range(len(top_for_joins)):
-        for j in range(i + 1, len(top_for_joins)):
-            paths = discover_join_paths(
-                db,
-                connection_id,
-                top_for_joins[i],
-                top_for_joins[j],
-                max_depth=max_join_depth,
-                max_paths=2,
-            )
-            join_paths.extend(paths)
-    join_paths.sort(key=lambda p: (p.path_length, -p.score, p.source_table, p.target_table))
-    join_paths = join_paths[:max_relationships]
 
     # Ambiguity detection among selected/all tables with matching names
     ambiguities: list[AmbiguityWarning] = []
@@ -589,13 +660,33 @@ def retrieve_context_for_question(
         truncation_reasons=truncation_reasons,
     )
 
-    # Enforce maximum serialized response byte budget
-    payload_bytes = len(json.dumps(response.model_dump(mode="json"), separators=(",", ":")).encode("utf-8"))
-    while payload_bytes > max_bytes and len(response.tables) > 1:
-        response.tables.pop()
-        response.truncated = True
-        if f"max_response_bytes={max_bytes}" not in response.truncation_reasons:
-            response.truncation_reasons.append(f"max_response_bytes={max_bytes}")
-        payload_bytes = len(json.dumps(response.model_dump(mode="json"), separators=(",", ":")).encode("utf-8"))
+    def _serialized_size(resp_obj: ContextRetrieveResponse) -> int:
+        return len(json.dumps(resp_obj.model_dump(mode="json"), separators=(",", ":")).encode("utf-8"))
 
+    def _mark_byte_truncated() -> None:
+        response.truncated = True
+        reason = f"max_response_bytes={max_bytes}"
+        if reason not in response.truncation_reasons:
+            response.truncation_reasons.append(reason)
+
+    # Strictly enforce CONTEXT_MAX_RESPONSE_BYTES across tables, secondary lists, and columns
+    while _serialized_size(response) > max_bytes and len(response.tables) > 1:
+        _mark_byte_truncated()
+        response.tables.pop()
+
+    for attr in ("join_paths", "relationships", "business_rules", "terms", "metrics", "missing_metadata_warnings", "ambiguities"):
+        seq = getattr(response, attr)
+        while _serialized_size(response) > max_bytes and seq:
+            _mark_byte_truncated()
+            seq.pop()
+
+    while _serialized_size(response) > max_bytes and response.tables and response.tables[0].columns:
+        _mark_byte_truncated()
+        response.tables[0].columns.pop()
+
+    if _serialized_size(response) > max_bytes and response.tables:
+        _mark_byte_truncated()
+        response.tables.clear()
+
+    response.relevant_schemas = sorted({rt.schema_name for rt in response.tables})
     return response
