@@ -242,6 +242,21 @@ class TestPhase4MigrationDowngradeSafety(unittest.TestCase):
         self._run_alembic("upgrade", "head")
         self._run_alembic("check")
 
+    def test_phase11_combined_investigations_migration_upgrade_downgrade(self):
+        self._run_alembic("upgrade", "head")
+        insp = inspect(self.scratch_engine)
+        self.assertIn("combined_investigations", insp.get_table_names())
+
+        # Downgrade Phase 11 -> 0a273f03d535 (preserves Phase 8 investigations and Phase 10 documents)
+        self._run_alembic("downgrade", "0a273f03d535")
+        insp_down = inspect(self.scratch_engine)
+        self.assertNotIn("combined_investigations", insp_down.get_table_names())
+        self.assertIn("investigations", insp_down.get_table_names())
+        self.assertIn("document_chunks", insp_down.get_table_names())
+
+        self._run_alembic("upgrade", "head")
+        self._run_alembic("check")
+
 
 if __name__ == "__main__":
     unittest.main()
