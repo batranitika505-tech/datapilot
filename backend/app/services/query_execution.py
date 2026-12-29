@@ -95,9 +95,17 @@ class RestrictedQueryEnginePool:
     def __init__(self):
         self._lock = threading.Lock()
         self._managed_init_lock = threading.Lock()
-        self._external_init_lock = threading.Lock()
+        self._external_init_locks: dict[uuid.UUID, threading.Lock] = {}
         self._managed_engine: tuple[str, Engine] | None = None
         self._external_engines: dict[uuid.UUID, tuple[str, Engine]] = {}
+
+    def _get_external_init_lock(self, connection_id: uuid.UUID) -> threading.Lock:
+        with self._lock:
+            lock = self._external_init_locks.get(connection_id)
+            if lock is None:
+                lock = threading.Lock()
+                self._external_init_locks[connection_id] = lock
+            return lock
 
     def _build_engine(self, url: Any) -> Engine:
         return create_engine(
@@ -178,7 +186,8 @@ class RestrictedQueryEnginePool:
                 if cached_sig == sig:
                     return cached_eng
 
-        with self._external_init_lock:
+        init_lock = self._get_external_init_lock(conn.id)
+        with init_lock:
             with self._lock:
                 cached = self._external_engines.get(conn.id)
                 if cached is not None:
@@ -216,6 +225,7 @@ class RestrictedQueryEnginePool:
     def invalidate_external(self, connection_id: uuid.UUID) -> None:
         with self._lock:
             cached = self._external_engines.pop(connection_id, None)
+            self._external_init_locks.pop(connection_id, None)
         if cached is not None:
             cached[1].dispose()
 
@@ -225,6 +235,7 @@ class RestrictedQueryEnginePool:
             self._managed_engine = None
             externals = list(self._external_engines.values())
             self._external_engines.clear()
+            self._external_init_locks.clear()
         if managed is not None:
             managed[1].dispose()
         for _, eng in externals:
@@ -392,7 +403,8 @@ def execute_query(
                 ext_conn.execute(text(f"SET LOCAL statement_timeout = {int(timeout_ms)}"))
 
                 raw_conn = ext_conn.connection.driver_connection
-                with raw_conn.cursor() as cur:
+                cursor_name = f"dp_q_{uuid.uuid4().hex[:12]}"
+                with raw_conn.cursor(name=cursor_name) as cur:
                     cur.execute(validated.sql)
 
                     columns_meta: list[dict[str, Any]] = []
