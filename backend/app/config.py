@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     DB_POOL_TIMEOUT: int = Field(default=30, ge=1, le=300)
     DB_POOL_RECYCLE: int = Field(default=1800, ge=60, le=86400)
 
+    # Encryption key for external database credentials (Fernet base64 key)
+    DATAPILOT_ENCRYPTION_KEY: str | None = None
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

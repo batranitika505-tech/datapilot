@@ -1,3 +1,36 @@
+from app.schemas.connection import (
+    ConnectionCreate,
+    ConnectionResponse,
+    ConnectionTestResponse,
+    ConnectionUpdate,
+    DiscoveredColumnResponse,
+    DiscoveredIndexResponse,
+    DiscoveredRelationshipResponse,
+    DiscoveredSchemaResponse,
+    DiscoveredTableDetail,
+    DiscoveredTableSummary,
+    RelationshipChangeResponse,
+    SchemaDiffResponse,
+    SchemaRefreshResponse,
+    TableDiffResponse,
+)
 from app.schemas.dataset import DatasetDetail, DatasetSummary
 
-__all__ = ["DatasetDetail", "DatasetSummary"]
+__all__ = [
+    "DatasetDetail",
+    "DatasetSummary",
+    "ConnectionCreate",
+    "ConnectionUpdate",
+    "ConnectionResponse",
+    "ConnectionTestResponse",
+    "DiscoveredSchemaResponse",
+    "DiscoveredTableSummary",
+    "DiscoveredColumnResponse",
+    "DiscoveredIndexResponse",
+    "DiscoveredRelationshipResponse",
+    "DiscoveredTableDetail",
+    "RelationshipChangeResponse",
+    "TableDiffResponse",
+    "SchemaDiffResponse",
+    "SchemaRefreshResponse",
+]

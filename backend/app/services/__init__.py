@@ -1,3 +1,23 @@
+from app.services.connection import (
+    ConnectionConfigurationError,
+    ConnectionConflictError,
+    ConnectionNotFoundError,
+    ConnectionPersistenceError,
+    ConnectionServiceError,
+    create_connection,
+    delete_connection,
+    get_connection,
+    list_connections,
+    test_connection,
+    update_connection,
+)
+from app.services.crypto import (
+    CryptoConfigurationError,
+    CryptoError,
+    CredentialDecryptionError,
+    decrypt_secret,
+    encrypt_secret,
+)
 from app.services.dataset import (
     DatasetDatabaseError,
     DatasetNotFoundError,
@@ -11,6 +31,18 @@ from app.services.dataset import (
     inspect_dataset,
     list_datasets,
     parse_and_profile_csv,
+)
+from app.services.schema_metadata import (
+    AmbiguousTableError,
+    MetadataPersistenceError,
+    MetadataServiceError,
+    TableNotFoundError,
+    compute_schema_diff,
+    compute_schema_fingerprint,
+    get_stored_schemas,
+    get_stored_table_detail,
+    get_stored_tables,
+    refresh_connection_schema,
 )
 
 __all__ = [

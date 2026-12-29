@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 
 from app.api import api_router
 from app.database import engine
+from app.services.connection_manager import connection_manager
 
 logger = logging.getLogger(__name__)
 
@@ -16,7 +17,8 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
-        # Application shutdown: gracefully dispose database connections
+        # Application shutdown: gracefully dispose application and external database connections
+        connection_manager.dispose_all()
         engine.dispose()
 
 
