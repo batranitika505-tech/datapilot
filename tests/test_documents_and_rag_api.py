@@ -317,7 +317,11 @@ class TestDocumentsAndRAGAPI(unittest.TestCase, DatasetAPITestBase):
             def flaky_commit():
                 call_count["n"] += 1
                 if call_count["n"] == 1:
-                    raise IntegrityError("INSERT", {}, Exception("duplicate key"))
+                    raise IntegrityError(
+                        "INSERT",
+                        {},
+                        Exception('duplicate key value violates unique constraint "uq_documents_filename_version"'),
+                    )
                 return real_commit()
 
             db.commit = flaky_commit  # type: ignore[method-assign]
@@ -340,6 +344,144 @@ class TestDocumentsAndRAGAPI(unittest.TestCase, DatasetAPITestBase):
                 del_resp = self.client.delete(f"/api/documents/{v1.json()['id']}")
         self.assertEqual(del_resp.status_code, 204)
         self.assertTrue(any("Failed to remove stored document file" in m for m in cm.output))
+
+    def test_genuine_concurrent_versioning_and_retry_boundaries(self):
+        import threading
+        from sqlalchemy import select
+        from sqlalchemy.exc import IntegrityError
+        from starlette.datastructures import UploadFile as StarletteUploadFile
+        from app.models.document import Document
+        from app.models.document_chunk import DocumentChunk
+        from app.services import document_ingestion as doc_ing
+
+        # 1. Genuine two-thread, two-session PostgreSQL race on uq_documents_filename_version
+        barrier = threading.Barrier(2, timeout=10)
+        results: list[Document] = []
+        errors: list[Exception] = []
+        lock = threading.Lock()
+
+        def worker(payload_text: bytes):
+            db = self.TestingSessionLocal()
+            real_execute = db.execute
+            first_select_hit = {"done": False}
+
+            def synced_execute(stmt, *args, **kwargs):
+                res = real_execute(stmt, *args, **kwargs)
+                # Synchronize both threads right after reading latest_doc on attempt 1
+                if not first_select_hit["done"]:
+                    first_select_hit["done"] = True
+                    barrier.wait()
+                return res
+
+            db.execute = synced_execute  # type: ignore[method-assign]
+            try:
+                uf = StarletteUploadFile(filename="concurrent_race.txt", file=BytesIO(payload_text))
+                doc = doc_ing.upload_and_ingest_document(
+                    db,
+                    upload_file=uf,
+                    embedding_provider=_KeywordEmbedder(),
+                    storage_dir=self.doc_dir,
+                )
+                with lock:
+                    results.append(doc)
+            except Exception as exc:
+                with lock:
+                    errors.append(exc)
+            finally:
+                db.close()
+
+        t1 = threading.Thread(target=worker, args=(b"Concurrent alpha content.",))
+        t2 = threading.Thread(target=worker, args=(b"Concurrent beta content.",))
+        t1.start()
+        t2.start()
+        t1.join(timeout=15)
+        t2.join(timeout=15)
+
+        self.assertEqual(errors, [], f"Unexpected concurrent upload errors: {errors}")
+        self.assertEqual(len(results), 2)
+        self.assertEqual(sorted(d.version for d in results), [1, 2])
+        self.assertTrue(all(d.status == "ready" for d in results))
+
+        with self.TestingSessionLocal() as verify_db:
+            db_docs = list(
+                verify_db.execute(
+                    select(Document)
+                    .where(Document.original_filename == "concurrent_race.txt")
+                    .order_by(Document.version.asc())
+                )
+                .scalars()
+                .all()
+            )
+            self.assertEqual([d.version for d in db_docs], [1, 2])
+            for d in db_docs:
+                chunks = list(
+                    verify_db.execute(
+                        select(DocumentChunk).where(DocumentChunk.document_id == d.id)
+                    )
+                    .scalars()
+                    .all()
+                )
+                self.assertEqual(len(chunks), 1)
+                self.assertEqual(chunks[0].document_version, d.version)
+                self.assertTrue((self.doc_dir / d.storage_key).exists())
+
+        # 2. Exhausted retry limit cleans up file and raises DocumentServiceError
+        db_exhaust = self.TestingSessionLocal()
+        try:
+            commit_calls = {"n": 0}
+            before_files = set(self.doc_dir.iterdir())
+
+            def always_version_conflict():
+                commit_calls["n"] += 1
+                raise IntegrityError(
+                    "INSERT",
+                    {},
+                    Exception('duplicate key value violates unique constraint "uq_documents_filename_version"'),
+                )
+
+            db_exhaust.commit = always_version_conflict  # type: ignore[method-assign]
+            uf_ex = StarletteUploadFile(filename="exhaust.txt", file=BytesIO(b"Exhaust retry content."))
+            with self.assertRaises(doc_ing.DocumentServiceError) as ctx_ex:
+                doc_ing.upload_and_ingest_document(
+                    db_exhaust,
+                    upload_file=uf_ex,
+                    embedding_provider=_KeywordEmbedder(),
+                    storage_dir=self.doc_dir,
+                )
+            self.assertEqual(ctx_ex.exception.category, "database_error")
+            self.assertEqual(commit_calls["n"], doc_ing._VERSION_INSERT_MAX_ATTEMPTS)
+            self.assertEqual(set(self.doc_dir.iterdir()), before_files)
+        finally:
+            db_exhaust.close()
+
+        # 3. Unrelated IntegrityError is NOT retried and cleans up stored file
+        db_unrel = self.TestingSessionLocal()
+        try:
+            unrel_calls = {"n": 0}
+            before_files = set(self.doc_dir.iterdir())
+
+            def unrelated_integrity():
+                unrel_calls["n"] += 1
+                raise IntegrityError(
+                    "INSERT",
+                    {},
+                    Exception('null value in column "mime_type" violates not-null constraint'),
+                )
+
+            db_unrel.commit = unrelated_integrity  # type: ignore[method-assign]
+            uf_unrel = StarletteUploadFile(filename="unrelated.txt", file=BytesIO(b"Unrelated integrity error."))
+            with self.assertRaises(doc_ing.DocumentServiceError) as ctx_unrel:
+                doc_ing.upload_and_ingest_document(
+                    db_unrel,
+                    upload_file=uf_unrel,
+                    embedding_provider=_KeywordEmbedder(),
+                    storage_dir=self.doc_dir,
+                )
+            self.assertEqual(ctx_unrel.exception.category, "database_error")
+            self.assertEqual(unrel_calls["n"], 1)
+            self.assertEqual(set(self.doc_dir.iterdir()), before_files)
+        finally:
+            db_unrel.close()
 
 
 if __name__ == "__main__":

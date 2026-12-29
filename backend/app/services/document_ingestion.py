@@ -53,6 +53,16 @@ def get_embedding_provider() -> EmbeddingProvider:
     return OpenAIEmbeddingProvider()
 
 
+def _is_version_conflict_integrity_error(exc: IntegrityError) -> bool:
+    """Return True only when IntegrityError is caused by uq_documents_filename_version."""
+    orig = getattr(exc, "orig", None)
+    diag = getattr(orig, "diag", None) if orig is not None else None
+    constraint_name = getattr(diag, "constraint_name", None)
+    if constraint_name is not None:
+        return constraint_name == "uq_documents_filename_version"
+    return "uq_documents_filename_version" in str(orig or exc)
+
+
 def upload_and_ingest_document(
     db: Session,
     *,
@@ -108,6 +118,12 @@ def upload_and_ingest_document(
             break
         except IntegrityError as exc:
             db.rollback()
+            if not _is_version_conflict_integrity_error(exc):
+                remove_stored_document(stored.storage_key, target_dir=target_dir)
+                raise DocumentServiceError(
+                    "database_error",
+                    "Failed to persist document metadata due to integrity constraint.",
+                ) from exc
             if attempt >= _VERSION_INSERT_MAX_ATTEMPTS:
                 remove_stored_document(stored.storage_key, target_dir=target_dir)
                 raise DocumentServiceError(
