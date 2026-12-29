@@ -231,6 +231,73 @@ class TestCSVIngestionAndLineageAPI(unittest.TestCase, DatasetAPITestBase):
         self.assertEqual(versions, [1, 2])
         self.assertEqual(tables, ["concurrent_v1", "concurrent_v2"])
 
+    def test_malformed_csv_quoting_rejected_in_preview_and_import_with_rollback(self):
+        from unittest.mock import patch
+        from app.services.type_inference import InferredCSVSchema, InferredColumnInfo
+
+        # Create a Dataset record pointing to a CSV with an unclosed quoted field
+        ds_id = uuid.uuid4()
+        bad_csv_path = self.temp_upload_dir / f"{ds_id}.csv"
+        bad_csv_path.write_text('a,b\n"unclosed,2\n', encoding="utf-8")
+
+        with self.TestingSessionLocal() as session:
+            session.add(
+                Dataset(
+                    id=ds_id,
+                    filename="bad_quote.csv",
+                    storage_path=f"data/uploads/{ds_id}.csv",
+                    total_rows=1,
+                    total_columns=2,
+                    columns=[{"name": "a", "data_type": "object"}, {"name": "b", "data_type": "int64"}],
+                    profile={"total_missing_values": 0, "duplicate_rows": 0, "columns": []},
+                )
+            )
+            session.commit()
+
+        # 1. Preview rejects malformed quoting with HTTP 400
+        prev_resp = self.client.post(f"/api/datasets/{ds_id}/import/preview", json={})
+        self.assertEqual(prev_resp.status_code, 400)
+        self.assertIn("Invalid CSV format or quoting", prev_resp.json()["detail"])
+
+        # 2. Import rejects malformed quoting with HTTP 400 before table creation
+        imp_resp = self.client.post(f"/api/datasets/{ds_id}/import", json={})
+        self.assertEqual(imp_resp.status_code, 400)
+        with self.engine.connect() as conn:
+            self.assertIsNone(conn.execute(text(f"SELECT to_regclass('{MANAGED_DATA_SCHEMA}.bad_quote_v1')")).scalar())
+
+        # 3. Even if malformed quoting were encountered during COPY streaming, transaction rolls back cleanly
+        fake_inferred = InferredCSVSchema(
+            total_rows=1,
+            total_columns=2,
+            columns=[
+                InferredColumnInfo("a", "a", 1, "TEXT", False, [], [], False),
+                InferredColumnInfo("b", "b", 2, "INTEGER", False, [], [], False),
+            ],
+        )
+        with patch("app.services.ingestion.infer_csv_schema_from_path", return_value=fake_inferred):
+            imp_copy_fail = self.client.post(f"/api/datasets/{ds_id}/import", json={})
+        self.assertEqual(imp_copy_fail.status_code, 400)
+        with self.engine.connect() as conn:
+            self.assertIsNone(conn.execute(text(f"SELECT to_regclass('{MANAGED_DATA_SCHEMA}.bad_quote_v1')")).scalar())
+
+        # Verify no succeeded import lineage exists and failed attempt is recorded
+        hist = self.client.get(f"/api/datasets/{ds_id}/imports").json()
+        self.assertEqual(len(hist), 1)
+        self.assertEqual(hist[0]["status"], "failed")
+        self.assertIsNone(hist[0]["import_version"])
+
+    def test_valid_quoted_commas_and_escaped_quotes_imported_accurately(self):
+        csv_content = b'name,note\n"Alice, Jr.","Says ""hello"""\n'
+        uploaded = self._upload_sample_csv("quoted.csv", csv_content)
+        dataset_id = uploaded["id"]
+
+        resp = self.client.post(f"/api/datasets/{dataset_id}/import", json={})
+        self.assertEqual(resp.status_code, 201)
+        with self.engine.connect() as conn:
+            row = conn.execute(text(f'SELECT name, note FROM {MANAGED_DATA_SCHEMA}."quoted_v1"')).one()
+        self.assertEqual(row[0], "Alice, Jr.")
+        self.assertEqual(row[1], 'Says "hello"')
+
 
 if __name__ == "__main__":
     unittest.main()

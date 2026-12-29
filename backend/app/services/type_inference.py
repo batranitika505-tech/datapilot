@@ -269,7 +269,7 @@ def infer_csv_schema_from_path(csv_path: Path) -> InferredCSVSchema:
     """
     try:
         with open(csv_path, "r", encoding="utf-8-sig", newline="") as f:
-            reader = csv.reader(f)
+            reader = csv.reader(f, strict=True)
             try:
                 headers = next(reader)
             except StopIteration:

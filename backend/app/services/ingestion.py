@@ -365,7 +365,7 @@ def execute_dataset_import(
                 line_buf = io.StringIO()
                 csv_writer = csv.writer(line_buf, lineterminator="\n")
                 with open(csv_path, "r", encoding="utf-8-sig", newline="") as f:
-                    reader = csv.reader(f)
+                    reader = csv.reader(f, strict=True)
                     next(reader)  # skip header row
                     for row in reader:
                         normalized_row = [
@@ -465,6 +465,25 @@ def execute_dataset_import(
             failure_message=str(exc),
         )
         raise
+
+    except (csv.Error, UnicodeDecodeError) as exc:
+        db.rollback()
+        safe_msg = "Invalid CSV format or quoting"
+        _record_failed_import(
+            db,
+            dataset=dataset,
+            destination_database=db_name,
+            destination_table=destination_table,
+            import_config=import_config,
+            column_mapping=column_mapping,
+            inferred_types=inferred_types,
+            confirmed_types=confirmed_types,
+            source_row_count=inferred.total_rows,
+            started_at=started_at,
+            failure_category="validation_failed",
+            failure_message=safe_msg,
+        )
+        raise IngestionValidationError(safe_msg) from exc
 
     except (PsycopgError, SQLAlchemyError) as exc:
         db.rollback()

@@ -110,6 +110,22 @@ class TestStreamingTypeInference(unittest.TestCase):
             self._infer_from_csv_text("a,b\n1,2\n3,4,5\n")
         self.assertIn("expected 2 columns, got 3", str(ctx.exception))
 
+    def test_strict_csv_rejects_unclosed_quoted_field(self):
+        with self.assertRaises(ValueError) as ctx:
+            self._infer_from_csv_text('a,b\n"unclosed,2\n')
+        self.assertIn("Invalid CSV format or quoting", str(ctx.exception))
+
+    def test_strict_csv_rejects_invalid_quote_placement_after_closing_quote(self):
+        with self.assertRaises(ValueError) as ctx:
+            self._infer_from_csv_text('a,b\n"foo"bar,2\n')
+        self.assertIn("Invalid CSV format or quoting", str(ctx.exception))
+
+    def test_strict_csv_accepts_valid_quoted_commas_and_escaped_quotes(self):
+        schema = self._infer_from_csv_text('a,b\n"hello, world","say ""hi"""\n')
+        self.assertEqual(schema.total_rows, 1)
+        self.assertEqual(schema.columns[0].sample_values, ["hello, world"])
+        self.assertEqual(schema.columns[1].sample_values, ['say "hi"'])
+
 
 if __name__ == "__main__":
     unittest.main()
