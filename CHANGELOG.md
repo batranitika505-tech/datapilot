@@ -4,6 +4,18 @@ All notable verified changes to the project are documented in this file.
 
 ---
 
+## [Remaining Non-OpenAI Phases 1–17 Work Completed] — 2026-12-31
+
+### Added & Verified
+- **Phase 16 Ownership & Phase 14 Verification Edge Cases (`06ac934`, `33e8886`)**: Added ownership isolation tests for `/api/connections/{id}/tables/{table}`, `/api/rag/ask`, `/api/investigations/combined`, and `/api/investigations/orchestrate`; added Phase 14 tests for wrong document page, missing chunk IDs, cross-investigation `AnalysisRun` rejection, and PostgreSQL `ON DELETE SET NULL` provenance preservation.
+- **Phase 12 Lease Crash Recovery & Automatic Phase 14 Verification (`1db17fd`)**: Added `lease_owner`, `lease_expires_at`, `heartbeat_at` (`alembic/versions/32d796e77d48_add_investigation_lease_and_heartbeat_.py`, `INVESTIGATION_LEASE_TTL_SECONDS=60`) to recover stale `status="running"` investigations and automatically run deterministic Phase 14 verification after eligible Phase 12 investigations.
+- **Phase 13 Bounded Forecasting (`1765c53`)**: Added `backend/app/services/forecasting_analysis.py` (`naive`, `moving_average`, `exponential_smoothing`, chronological train/test split, MAE/RMSE/WAPE/MAPE, horizon `1..24`), wired it into `analysis_registry`, `analysis_execution`, `question_router`, `investigation_executor`, and `/analysis` UI.
+- **Phase 15 Playwright E2E & Responsive Coverage (`d7e0a58`)**: Added `frontend/playwright.config.ts`, `frontend/e2e/datapilot.spec.ts`, and `scripts/run_e2e_backend.py` covering auth, CSRF, CSV upload, documents/RAG, investigations, forecasting UI, and Desktop/Tablet/Mobile viewports (`3/3` passed).
+- **Automated Backup & Recovery (`cef0b7e`)**: Added `backend/app/services/backup.py`, `scripts/backup_datapilot.py`, and `tests/test_backup_and_recovery.py` (`pg_dump --format=custom`, `data/uploads` + `data/documents` archive, SHA-256 verification, retention pruning, secret redaction, and disposable DB `pg_restore` verification).
+- **Expanded Deterministic Retrieval & Cross-Phase Verification (`9b43177`)**: Expanded `tests/test_phase17_retrieval_improvement.py` for version superseding, conflicting passages, owner isolation, and candidate-pool bounds; verified `249` backend tests (`247` passed, `0` failed, `2` optional live OpenAI skipped), `21/21` frontend Vitest, `next lint`, `tsc --noEmit`, `next build`, `3/3` Playwright E2E, `alembic check`, and `compileall`. Noted environment blocker for `REM-07`: `redis-server` / Python `redis` not installed, so `InMemoryRateLimiter` is retained.
+
+---
+
 ## [Phase 17 Completed — Evaluation, Reliability, Benchmarking and Quality Assurance] — 2026-12-31
 
 ### Added

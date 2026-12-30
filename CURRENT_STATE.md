@@ -2,9 +2,9 @@
 
 **Last Updated:** 2026-12-31
 **Current Branch:** `main`
-**Latest Verified Commit:** `8e4ea45` -> Final Phase 17 Retrieval Audit (`retrieval_final_audit.{json,md}`)
-**Uncommitted Changes:** None (clean tracked working tree; `datapilot_phase16_clean.zip` untracked; nothing pushed to GitHub)
-**Current Phase / Milestone:** Phase 17 — Evaluation, Reliability, Benchmarking and Quality Assurance (Completed; Live OpenAI Pending Billing)
+**Latest Verified Commit:** `9b43177` (plus documentation sync) — Remaining Non-OpenAI Phases 1–17 Work Completed
+**Uncommitted Changes:** None after documentation sync (`datapilot_phase16_clean.zip` preserved untracked; nothing pushed to GitHub)
+**Current Phase / Milestone:** Phases 1–17 Non-OpenAI Engineering Complete (Live OpenAI Validation Pending Billing)
 
 ---
 
@@ -45,7 +45,7 @@ backend/app/
 ## 3. Existing Application Database Design & Migrations
 
 - **Database Engine:** PostgreSQL 18.4 via `postgresql+psycopg` (`SQLAlchemy==2.1.8`) with `pgvector` v0.8.1 (`pgvector==0.5.1`).
-- **Alembic Head:** `3574526b3a92` (`add auth tables and user ownership columns`, revising `bdc913b09f65` -> `4e2cc39ce92c` -> `00f240f5a3da` -> `41c1dca2815f` -> `0a273f03d535` -> `fbf7cd1dd885` -> `19d5e7bdd298` -> `b2a5a8399cea` -> `aa03e3bf9a4c` -> `dd874c78b736` -> `ded6ebb3354e` -> `44aa0e9b2789` -> `74a2d4b2a52c` -> `f424885817e6`).
+- **Alembic Head:** `32d796e77d48` (`add investigation lease and heartbeat columns`, revising `3574526b3a92` -> `bdc913b09f65` -> `4e2cc39ce92c` -> `00f240f5a3da` -> `41c1dca2815f` -> `0a273f03d535` -> `fbf7cd1dd885` -> `19d5e7bdd298` -> `b2a5a8399cea` -> `aa03e3bf9a4c` -> `dd874c78b736` -> `ded6ebb3354e` -> `44aa0e9b2789` -> `74a2d4b2a52c` -> `f424885817e6`).
 - **Managed Data Schema:** `datapilot_data` (stores imported CSV PostgreSQL tables).
 - **Tables (`public` schema):**
   - `public.datasets`
