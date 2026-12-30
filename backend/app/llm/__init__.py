@@ -1,4 +1,5 @@
 from app.llm.base import (
+    ClaimSemanticOutput,
     CombinedSynthesisOutput,
     LLMProvider,
     LLMProviderError,
@@ -14,6 +15,7 @@ from app.llm.base import (
 from app.llm.openai_provider import OpenAIProvider
 
 __all__ = [
+    "ClaimSemanticOutput",
     "CombinedSynthesisOutput",
     "LLMProvider",
     "LLMProviderError",

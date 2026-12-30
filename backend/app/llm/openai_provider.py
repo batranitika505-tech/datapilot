@@ -18,6 +18,7 @@ from pydantic import BaseModel, ValidationError
 
 from app.config import settings
 from app.llm.base import (
+    ClaimSemanticOutput,
     CombinedSynthesisOutput,
     LLMProvider,
     LLMProviderError,
@@ -29,7 +30,9 @@ from app.llm.base import (
     SQLGenerationOutput,
 )
 from app.llm.prompts import (
+    CLAIM_VERIFICATION_SYSTEM_PROMPT,
     COMBINED_INVESTIGATION_SYSTEM_PROMPT,
+    build_claim_verification_input,
     build_combined_investigation_input,
     ANSWER_GENERATION_SYSTEM_PROMPT,
     QUESTION_UNDERSTANDING_SYSTEM_PROMPT,
@@ -372,4 +375,19 @@ class OpenAIProvider(LLMProvider):
                 evidence_json=evidence_json,
             ),
             text_format=CombinedSynthesisOutput,
+        )
+
+    def verify_claim_semantics(
+        self,
+        *,
+        claim_text: str,
+        evidence_json: str,
+    ) -> LLMResult[ClaimSemanticOutput]:
+        return self._call_structured(
+            instructions=CLAIM_VERIFICATION_SYSTEM_PROMPT,
+            user_input=build_claim_verification_input(
+                claim_text=claim_text,
+                evidence_json=evidence_json,
+            ),
+            text_format=ClaimSemanticOutput,
         )

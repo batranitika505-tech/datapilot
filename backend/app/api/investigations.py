@@ -21,6 +21,11 @@ from app.schemas.orchestration import (
     OrchestrateInvestigationRequest,
 )
 from app.schemas.query import QueryHistoryItem, QueryHistoryResponse
+from app.schemas.verification import (
+    InvestigationVerificationResponse,
+    VerifyInvestigationRequest,
+)
+from app.services import claim_verification as verification_service
 from app.services import combined_investigation as combined_service
 from app.services import investigation as investigation_service
 from app.services import investigation_executor as executor_service
@@ -148,6 +153,43 @@ def resume_investigation(
         raise HTTPException(status_code=404, detail=exc.message)
     except InvestigationConflictError as exc:
         raise HTTPException(status_code=409, detail=exc.message)
+
+
+def get_verification_llm_provider() -> LLMProvider | None:
+    """FastAPI dependency hook for injecting an LLMProvider in Phase 14 verification tests."""
+    return None
+
+
+@router.post("/{investigation_id}/verify", response_model=InvestigationVerificationResponse)
+def verify_investigation(
+    investigation_id: uuid.UUID,
+    payload: VerifyInvestigationRequest = VerifyInvestigationRequest(),
+    db: Session = Depends(get_db),
+    llm_provider: LLMProvider | None = Depends(get_verification_llm_provider),
+):
+    try:
+        return verification_service.verify_investigation_findings(
+            db,
+            investigation_id=investigation_id,
+            request=payload,
+            llm_provider=llm_provider,
+        )
+    except InvestigationNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=exc.message)
+
+
+@router.get("/{investigation_id}/verification", response_model=InvestigationVerificationResponse)
+def get_investigation_verification(
+    investigation_id: uuid.UUID,
+    db: Session = Depends(get_db),
+):
+    try:
+        return verification_service.get_investigation_verification(
+            db,
+            investigation_id=investigation_id,
+        )
+    except InvestigationNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=exc.message)
 
 
 @router.post("", response_model=InvestigationResponse, status_code=201)

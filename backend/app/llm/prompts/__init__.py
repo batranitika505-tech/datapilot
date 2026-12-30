@@ -2,6 +2,10 @@ from app.llm.prompts.answer_generation import (
     ANSWER_GENERATION_SYSTEM_PROMPT,
     build_answer_generation_input,
 )
+from app.llm.prompts.claim_verification import (
+    CLAIM_VERIFICATION_SYSTEM_PROMPT,
+    build_claim_verification_input,
+)
 from app.llm.prompts.combined_investigation import (
     COMBINED_INVESTIGATION_SYSTEM_PROMPT,
     build_combined_investigation_input,
@@ -30,4 +34,6 @@ __all__ = [
     "build_rag_answer_input",
     "COMBINED_INVESTIGATION_SYSTEM_PROMPT",
     "build_combined_investigation_input",
+    "CLAIM_VERIFICATION_SYSTEM_PROMPT",
+    "build_claim_verification_input",
 ]

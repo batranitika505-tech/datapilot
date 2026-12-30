@@ -119,6 +119,16 @@ class QuestionRouteOutput(BaseModel):
     clarification_question: str | None = None
 
 
+class ClaimSemanticOutput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    verdict: Literal["supported", "partially_supported", "unsupported", "contradicted", "unverifiable"]
+    explanation: str = Field(..., min_length=1)
+    supporting_evidence_ids: list[str] = Field(default_factory=list)
+    contradicting_evidence_ids: list[str] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+
+
 class LLMProvider(ABC):
     """Provider-independent interface for Phase 7 NL-to-SQL operations."""
 
@@ -181,3 +191,11 @@ class LLMProvider(ABC):
         has_documents: bool,
     ) -> LLMResult[QuestionRouteOutput]:
         raise NotImplementedError("classify_question_route is not implemented by this provider")
+
+    def verify_claim_semantics(
+        self,
+        *,
+        claim_text: str,
+        evidence_json: str,
+    ) -> LLMResult[ClaimSemanticOutput]:
+        raise NotImplementedError("verify_claim_semantics is not implemented by this provider")
