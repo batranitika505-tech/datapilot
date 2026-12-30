@@ -19,7 +19,7 @@ Phase 12 adds controlled, inspectable, and resumable multi-step investigation or
 - **Plan Validation Rules**: Rejects unsupported step types, duplicate `step_key`s, missing dependency references, dependency cycles (topological check), > `8` steps (`MAX_PLAN_STEPS`), > `6` dependency depth, and steps whose required sources (`connection_id` or `document_ids`) are unavailable.
 
 ## 4. Controlled Execution, Dependencies & Retries (`backend/app/services/investigation_executor.py`)
-- **Sequential Dependency Execution**: Executes steps in topological order sequentially (deterministic, safe for shared SQLAlchemy sessions, and cleanly bounded). Independent steps continue when a non-required/optional step fails; required-dependency failures block downstream dependent steps (`status="blocked"`).
+- **Sequential Dependency Execution**: Executes steps in topological order sequentially (deterministic, safe for shared SQLAlchemy sessions, and cleanly bounded). Independent steps continue when a non-required/optional step fails; required-dependency failures block downstream dependent steps (`status="blocked"`). In `combined_sql_documents` plans, if `sql_exec` fails while `doc_retrieve` succeeds with chunks, `compare` is `skipped` and `ev_validate` + `report` produce a `partially_completed` grounded document report (explicitly noting SQL failure without fabricating SQL evidence); if both fail, downstream steps are `blocked` and status is `failed`.
 - **Bounded Retries**: Retries only transient provider/database connectivity errors (up to `MAX_STEP_ATTEMPTS = 2`). Never retries invalid SQL, SQL permission denials, missing tables/columns, billing/quota exhaustion, invalid plans, or citation validation failures.
 
 ## 5. Lifecycle, Checkpoints, Persistence & Recovery

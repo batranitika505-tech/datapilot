@@ -2,10 +2,10 @@
 
 **Project Name:** DataPilot AI
 **Product Purpose:** Evidence-driven AI data investigation platform (`Question → Plan → Query and retrieve → Analyze → Verify → Explain`)
-**Current Phase:** Phase 10 — Document Ingestion and RAG (In Progress)
-**Current Milestone:** Milestone 10.1 — Architecture & Design
-**Overall Progress:** Phases 1–9 Completed; Phase 10 In Progress
-**Last Updated:** 2026-12-29
+**Current Phase:** Phase 12 — Investigation Planner and Controlled Orchestration (Implemented & Audited; Live OpenAI Pending Billing)
+**Current Milestone:** Phases 1–12 Implemented & Audited; Phase 13+ Not Started
+**Overall Progress:** Phases 1–12 Implemented & Verified (Mocked OpenAI + PostgreSQL/pgvector); Live OpenAI Pending Billing
+**Last Updated:** 2026-12-30
 
 ---
 
@@ -22,8 +22,10 @@
 | Phase 7 | Natural Language to SQL | Completed (Live OpenAI Pending) | OpenAI provider abstraction (`openai==3.76.1` Structured Outputs), question interpretation & deterministic date resolution, parameterized SQL generation & scope-aware `pglast` schema/CTE/subquery validation, bounded correction retries, grounded result explanation with failure preservation, `NaturalLanguageQuery` persistence (`b2a5a8399cea`), `POST /api/nl-sql/ask`, and 29-case NovaLab benchmark (`157` passing mocked/PostgreSQL tests; live OpenAI smoke test pending `OPENAI_API_KEY`). |
 | Phase 8 | Query History and Reproducibility | Completed | Lightweight `Investigation` grouping, immutable `QueryExecution` provenance (`connection_snapshot_json`, `schema_fingerprint`, `dataset_provenance_json`, `parent_execution_id`, `natural_language_query_id`), `ON DELETE SET NULL` connection retention, filtered lightweight `GET /api/queries/history`, reopen provenance + `rerun_eligibility`, safe `POST /api/queries/{query_id}/rerun`, `/api/investigations` endpoints, Alembic `19d5e7bdd298`, and acceptance/migration tests. |
 | Phase 9 | Automatic Visualizations | Completed | Deterministic result interpretation (`result_interpretation.py`), chart selection/validation/methodology (`chart_selection.py` for `line`, `bar`, `scatter`, `histogram`, and `table` fallbacks), `VisualizationResponse` attached to query execution, NL-to-SQL, reopen, and rerun APIs with zero extra migrations or LLM calls. |
-| Phase 10 | Document Ingestion and RAG | In Progress | PDF/TXT upload, page-aware extraction & chunking, `EmbeddingProvider` + `pgvector`, scoped vector retrieval, grounded RAG answers with citations, and retrieval evaluation benchmark. |
-| Future | Phase 11+ (Combined SQL+RAG, Analysis, Frontend, Auth) | Not Started | Out of scope for Phase 10. |
+| Phase 10 | Document Ingestion and RAG | Implemented & Audited (Live OpenAI Pending Billing) | PDF/TXT upload, page-aware extraction & chunking, `EmbeddingProvider` + `pgvector` HNSW index, scoped vector retrieval, grounded RAG answers with citations, concurrent versioning, and retrieval evaluation benchmark. |
+| Phase 11 | Combined Database + Document Investigation | Implemented & Audited (Live OpenAI Pending Billing) | Coordinates Phase 7 NL-to-SQL and Phase 10 `pgvector` retrieval, deterministic temporal/group/contradiction comparison, grounded synthesis with strict SQL-ID/chunk-ID validation, `CombinedInvestigation` persistence (`41c1dca2815f`), and 20-scenario NovaLab benchmark. |
+| Phase 12 | Investigation Planner & Controlled Orchestration | Implemented & Audited (Live OpenAI Pending Billing) | Strict `InvestigationRoute` routing, validated DAG planner (`StepType` enum, max 8 steps), checkpointed executor (`investigation_steps`, `investigation_step_attempts`, `00f240f5a3da`), partial document fallback, deterministic `SELECT FOR UPDATE` concurrent-resume (`717f066`), and source-drift detection. |
+| Future | Phase 13+ (Statistical Analysis, Verification, Frontend, Auth) | Not Started | Planned future phases; not yet implemented. |
 
 ---
 
@@ -169,6 +171,7 @@
 |---|---|
 | Multi-user isolation | Deferred to Phase 16 |
 | Historical schema reconstruction | Fingerprint available; full reconstruction unavailable unless snapshots are implemented |
+| Interrupted-running investigation recovery | `status == "running"` returns `409 Conflict` until lease/heartbeat recovery is added |
 | Live OpenAI verification | Pending API billing credits |
 
 ---

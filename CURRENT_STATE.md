@@ -1,16 +1,16 @@
 # DataPilot AI — Current State
 
-**Last Updated:** 2026-12-29
+**Last Updated:** 2026-12-30
 **Current Branch:** `main`
-**Latest Verified Commit:** Phase 7 implementation ready for commit
-**Uncommitted Changes:** Phase 7 NL-to-SQL implementation, migration, tests, and documentation
-**Current Phase / Milestone:** Phase 9 — Automatic Visualizations (Completed & Verified)
+**Latest Verified Commit:** `fa1c068` (following `717f066` deterministic concurrent-resume test)
+**Uncommitted Changes:** None (clean tracked working tree; nothing pushed to GitHub)
+**Current Phase / Milestone:** Phase 12 — Investigation Planner and Controlled Orchestration (Implemented & Audited; Live OpenAI Pending Billing)
 
 ---
 
 ## 1. Project Overview
 
-DataPilot AI is an evidence-driven AI data investigation platform built as a synchronous FastAPI monolith backed by PostgreSQL, SQLAlchemy 2.0, and Alembic. Phases 1–7 are complete, covering CSV ingestion/profiling, external PostgreSQL connection management, schema discovery, CSV-to-PostgreSQL ingestion, restricted read-only SQL execution, semantic context retrieval, and Natural Language to SQL (`POST /api/nl-sql/ask`).
+DataPilot AI is an evidence-driven AI data investigation platform built as a synchronous FastAPI monolith backed by PostgreSQL 18.4, `pgvector` v0.8.1, SQLAlchemy 2.0, and Alembic. Phases 1–12 are implemented and verified (mocked OpenAI + real PostgreSQL/`pgvector`), covering CSV ingestion/profiling, external PostgreSQL connections, schema discovery, CSV-to-PostgreSQL ingestion, restricted read-only SQL execution, semantic context retrieval, NL-to-SQL, query history/reruns, automatic visualizations, document RAG, combined SQL+document investigation, and controlled multi-step investigation orchestration. Phases 13–16 remain future work.
 
 ---
 
@@ -19,37 +19,21 @@ DataPilot AI is an evidence-driven AI data investigation platform built as a syn
 ```text
 backend/app/
 ├── api/
-│   ├── __init__.py       # api_router aggregating system, datasets, connections, and queries routers
+│   ├── __init__.py       # api_router aggregating system, datasets, connections, context, semantic, queries, nl_sql, investigations, documents, rag
 │   ├── connections.py    # /api/connections/* endpoints
+│   ├── context.py        # /api/connections/{id}/context/* endpoints
 │   ├── datasets.py       # /api/datasets/* endpoints
-│   ├── queries.py        # /api/queries/* endpoints (execute, history, detail)
+│   ├── documents.py      # /api/documents/* endpoints
+│   ├── investigations.py # /api/investigations/* (Phase 8, 11 combined, 12 orchestrate/plan/resume)
+│   ├── nl_sql.py         # /api/nl-sql/ask
+│   ├── queries.py        # /api/queries/* endpoints (execute, history, detail, rerun)
+│   ├── rag.py            # /api/rag/ask
+│   ├── semantic.py       # /api/connections/{id}/semantic/* endpoints
 │   └── system.py         # / and /health/db endpoints
-├── models/
-│   ├── __init__.py       # Exports Dataset, DatasetImport, DatabaseConnection, Discovered*, QueryExecution models
-│   ├── connection.py     # DatabaseConnection ORM model (including execution_username / encrypted_execution_password)
-│   ├── dataset.py        # Dataset ORM model ('datasets' table)
-│   ├── dataset_import.py # DatasetImport ORM model ('dataset_imports' table)
-│   ├── query_execution.py# QueryExecution ORM model ('query_executions' table)
-│   └── schema_metadata.py# DiscoveredSchema, DiscoveredTable, DiscoveredColumn, DiscoveredRelationship, DiscoveredIndex
-├── schemas/
-│   ├── __init__.py       # Exports Dataset, DatasetImport, Connection/Schema, and Query schemas
-│   ├── connection.py     # Request/response schemas for connections & discovered metadata
-│   ├── dataset.py        # DatasetSummary, DatasetDetail
-│   ├── dataset_import.py # Import preview, execution, and lineage schemas
-│   └── query.py          # QueryExecuteRequest, QueryExecuteResponse, QueryExecutionSummary/Detail
-├── services/
-│   ├── __init__.py       # Re-exports dataset, ingestion, connection, crypto, metadata, and query services
-│   ├── connection.py     # Connection CRUD, credential rotation, deletion, connectivity testing
-│   ├── connection_manager.py # Isolated external engine lifecycle, URL builder, timeouts, error classifier
-│   ├── crypto.py         # Fernet authenticated encryption/decryption (DATAPILOT_ENCRYPTION_KEY)
-│   ├── dataset.py        # Disk-backed CSV streaming, profiling, atomic file promotion, DB CRUD
-│   ├── ingestion.py      # Import preview, DDL, COPY FROM STDIN, versioning, lineage
-│   ├── query_execution.py# Restricted QueryEnginePool, read-only & timeout execution, bounded fetch, history
-│   ├── schema_discovery.py # PostgreSQL catalog-based discovery (read-only)
-│   ├── schema_metadata.py  # SHA-256 fingerprinting, schema diffing, atomic refresh, metadata queries
-│   ├── sql_validation.py # pglast PostgreSQL AST parser & structural safety validator
-│   └── type_inference.py # Safe PostgreSQL identifier normalization & streaming type inference
-├── config.py             # Pydantic BaseSettings (DB, pool, DATAPILOT_ENCRYPTION_KEY)
+├── models/               # Dataset, DatasetImport, DatabaseConnection, Discovered*, Semantic*, QueryExecution, NaturalLanguageQuery, Investigation, InvestigationStep, InvestigationStepAttempt, CombinedInvestigation, Document, DocumentChunk
+├── schemas/              # Pydantic request/response schemas for Phases 1–12
+├── services/             # dataset, ingestion, connection, connection_manager, crypto, schema_discovery, schema_metadata, sql_validation, query_execution, schema_context, join_path, semantic_metadata, context_retrieval, nl_sql, result_interpretation, chart_selection, document_storage, document_extraction, document_chunking, embedding_service, document_ingestion, document_retrieval, rag_service, evidence_comparison, combined_investigation, question_router, investigation_planner, investigation_executor
+├── config.py             # Pydantic BaseSettings (DB, pool, DATAPILOT_ENCRYPTION_KEY, OpenAI, Phase 10 doc/RAG settings)
 ├── database.py           # Application SQLAlchemy engine, SessionLocal, Base, get_db()
 ├── datasets.py           # Backward-compatible re-export shim
 ├── main.py               # create_app(), lifespan (engine + external engine disposal), global 500 handler
@@ -135,4 +119,5 @@ backend/app/
 | :--- | :--- |
 | Multi-user isolation | Deferred to Phase 16 (single-user/local-development boundary; no fake ownership fields) |
 | Historical schema reconstruction | Fingerprint available; full reconstruction unavailable unless snapshots are implemented |
+| Interrupted-running investigation recovery | `status == "running"` returns `409 Conflict` without lease/heartbeat expiration |
 | Live OpenAI verification | Pending API billing credits (`OPENAI_API_KEY` loads & authenticates; `billing_quota_exceeded` 429 handled without retry) |

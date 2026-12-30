@@ -313,7 +313,7 @@ SET datapilot.managed_schema_ingestion_role = 'custom_ingestion_login';
 
 ### Controlled Investigation Planner & Orchestration (Phase 12)
 
-- `POST /api/investigations/orchestrate`, `GET /api/investigations/{investigation_id}/plan`, `POST /api/investigations/{investigation_id}/resume` — Classifies questions into strict `InvestigationRoute` values (`sql_only`, `document_only`, `combined_sql_documents`, `statistical_analysis`, `unanswerable`, `clarification_required`), builds and validates bounded step DAGs (`MAX_PLAN_STEPS=8`, cycle & source checks), executes steps sequentially with checkpoints (`investigation_steps`, `investigation_step_attempts`, Alembic `00f240f5a3da`), retries only transient errors (`MAX_STEP_ATTEMPTS=2`), detects schema/document drift on resume, and serializes concurrent resume requests with `SELECT FOR UPDATE`. See [docs/PHASE12_INVESTIGATION_ORCHESTRATION_DESIGN.md](docs/PHASE12_INVESTIGATION_ORCHESTRATION_DESIGN.md).
+- `POST /api/investigations/orchestrate`, `GET /api/investigations/{investigation_id}/plan`, `POST /api/investigations/{investigation_id}/resume` — Classifies questions into strict `InvestigationRoute` values (`sql_only`, `document_only`, `combined_sql_documents`, `statistical_analysis`, `unanswerable`, `clarification_required`), builds and validates bounded step DAGs (`MAX_PLAN_STEPS=8`, cycle & source checks), executes steps sequentially with checkpoints (`investigation_steps`, `investigation_step_attempts`, Alembic `00f240f5a3da`), retries only transient errors (`MAX_STEP_ATTEMPTS=2`), produces `partially_completed` document-only reports when SQL fails in combined orchestration, detects schema/document drift on resume, and serializes concurrent resume requests with `SELECT FOR UPDATE` (`409 Conflict` while `running`; interrupted crashes in `running` remain `409` until lease recovery is added). See [docs/PHASE12_INVESTIGATION_ORCHESTRATION_DESIGN.md](docs/PHASE12_INVESTIGATION_ORCHESTRATION_DESIGN.md).
 
 ### Outstanding Limitations and Deferred Guarantees
 
@@ -321,6 +321,7 @@ SET datapilot.managed_schema_ingestion_role = 'custom_ingestion_login';
 | :--- | :--- | :--- |
 | Multi-user isolation | Deferred to Phase 16 | No user authentication or RBAC is implemented yet; Phase 8 operates within a single-user/local-development boundary and exposes no cross-user ownership claims. |
 | Historical schema reconstruction | Fingerprint available; full reconstruction unavailable | `QueryExecution.schema_fingerprint` preserves the execution-time schema version across refreshes, but full immutable DDL snapshots are not stored. |
+| Interrupted-running investigation recovery | `409 Conflict` without lease expiration | `POST /api/investigations/{id}/resume` rejects `status == "running"` with `409 Conflict` to protect concurrent execution; crashed `running` investigations require future lease/heartbeat recovery. |
 | Live OpenAI verification | Pending API billing credits | `OPENAI_API_KEY` loads and authenticates, and `billing_quota_exceeded` (429) is handled without unnecessary retries; live structured-output/E2E verification awaits API credits. |
 
 ---

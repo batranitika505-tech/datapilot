@@ -4,6 +4,15 @@ All notable verified changes to the project are documented in this file.
 
 ---
 
+## [Phase 1–12 Final Consistency & Partial-Evidence Audit] — 2026-12-30
+
+### Fixed & Synchronized
+- **Deterministic Concurrent-Resume Handshake (`717f066`)** (`tests/test_phase12_orchestration_and_recovery.py`, `docs/PHASE12_INVESTIGATION_ORCHESTRATION_DESIGN.md`): Replaced timing-sensitive barrier test with a deterministic two-event handshake (`owner_in_flight` / `challenger_checked`) proving one concurrent session completes (`sql_calls == 1`) while the contesting session receives `InvestigationConflictError` (`409`); documented the interrupted-running-investigation limitation.
+- **Phase 12 Partial Document Fallback (`fa1c068`)** (`backend/app/services/investigation_planner.py`, `investigation_executor.py`, `tests/test_phase12_orchestration_and_recovery.py`): In `combined_sql_documents` plans, when `sql_exec` fails while `doc_retrieve` succeeds with chunks, `compare` is `skipped` and `ev_validate` + `report` produce a `partially_completed` grounded document report (without fabricating SQL evidence); when both fail, `ev_validate` and `report` are `blocked` and status is `failed`.
+- **Documentation & Tracker Synchronization** (`PROJECT_TRACKER.md`, `CURRENT_STATE.md`, `CHANGELOG.md`, `README.md`, `docs/PHASE12_INVESTIGATION_ORCHESTRATION_DESIGN.md`): Reconciled stale Phase 9/10 headers so all docs consistently reflect Phases 1–12 implemented and verified (mocked OpenAI + PostgreSQL/`pgvector`), Phase 13+ as future work, and live OpenAI verification as pending API billing credits.
+
+---
+
 ## [Phase 11 & 12 Independent Audit & Corrections] — 2026-12-30
 
 ### Fixed & Verified
