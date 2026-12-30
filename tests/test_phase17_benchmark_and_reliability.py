@@ -134,6 +134,40 @@ class TestPhase17BenchmarkAndReliability(unittest.TestCase, DatasetAPITestBase):
             db.delete(conn_obj)
             db.commit()
 
+    def test_cleanup_after_partial_init_execution_failure_and_unrelated_schema_preserved(self):
+        test_url = get_test_database_url()
+        unrelated_schema = f"keep_unrelated_{uuid.uuid4().hex[:8]}"
+        with self.engine.begin() as conn:
+            conn.execute(text(f"CREATE SCHEMA {unrelated_schema}"))
+
+        try:
+            # 1. Exception during _setup_schema (partial initialization)
+            runner1 = BenchmarkRunner(mode="mock", database_url=test_url)
+            with patch.object(BenchmarkRunner, "_setup_schema", side_effect=RuntimeError("boom_setup")):
+                with self.assertRaises(RuntimeError):
+                    runner1.run(category="sql_aggregation")
+
+            # 2. Exception during _run_single_case (mid-execution failure)
+            runner2 = BenchmarkRunner(mode="mock", database_url=test_url)
+            with patch.object(BenchmarkRunner, "_run_single_case", side_effect=RuntimeError("boom_exec")):
+                with self.assertRaises(RuntimeError):
+                    runner2.run(category="sql_aggregation")
+
+            # 3. Verify no eval_bench_* schemas remain AND unrelated schema is untouched
+            with self.engine.connect() as conn:
+                leftover = conn.execute(
+                    text("SELECT schema_name FROM information_schema.schemata WHERE schema_name LIKE 'eval_bench_%'")
+                ).fetchall()
+                self.assertEqual(leftover, [])
+                kept = conn.execute(
+                    text("SELECT schema_name FROM information_schema.schemata WHERE schema_name = :s"),
+                    {"s": unrelated_schema},
+                ).scalar()
+                self.assertEqual(kept, unrelated_schema)
+        finally:
+            with self.engine.begin() as conn:
+                conn.execute(text(f"DROP SCHEMA IF EXISTS {unrelated_schema} CASCADE"))
+
 
 if __name__ == "__main__":
     unittest.main()

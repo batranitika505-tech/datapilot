@@ -90,20 +90,124 @@ class TestPhase17EvaluationMetrics(unittest.TestCase):
 
         self.assertFalse(assess_query_ast(spec, "SELECT * FROM").parsed)
 
-    def test_retrieval_metrics_deduplication_and_zero_relevant(self):
-        # Duplicate chunks from same doc are deduplicated
-        m = compute_retrieval_metrics(["doc_b.txt", "doc_a.txt", "doc_a.txt"], ["doc_a.txt"], k=3)
-        self.assertEqual(m.relevant_retrieved, 1)
-        self.assertEqual(m.total_retrieved, 2)
-        self.assertAlmostEqual(m.precision_at_k, 0.5)
-        self.assertAlmostEqual(m.recall_at_k, 1.0)
-        self.assertAlmostEqual(m.mrr, 0.5)
-        self.assertEqual(m.hit_rate_at_k, 1.0)
+    def test_retrieval_metrics_manual_cases_and_empty_relevant(self):
+        # Case 1: Relevant={A,B}, Retrieved=[A,B,C] -> P@3=2/3, R@3=1.0, MRR=1.0
+        c1 = compute_retrieval_metrics(["A", "B", "C"], ["A", "B"], k=3)
+        self.assertTrue(c1.eligible)
+        self.assertAlmostEqual(c1.precision_at_k or 0.0, 0.6667)
+        self.assertAlmostEqual(c1.recall_at_k or 0.0, 1.0)
+        self.assertAlmostEqual(c1.mrr or 0.0, 1.0)
 
-        m_zero = compute_retrieval_metrics(["doc_b.txt"], ["doc_a.txt"], k=3)
-        self.assertEqual(m_zero.recall_at_k, 0.0)
-        self.assertEqual(m_zero.mrr, 0.0)
-        self.assertEqual(m_zero.hit_rate_at_k, 0.0)
+        # Case 2: Relevant={A,B,C}, Retrieved=[A,X,Y] -> P@3=1/3, R@3=1/3, MRR=1.0
+        c2 = compute_retrieval_metrics(["A", "X", "Y"], ["A", "B", "C"], k=3)
+        self.assertAlmostEqual(c2.precision_at_k or 0.0, 0.3333)
+        self.assertAlmostEqual(c2.recall_at_k or 0.0, 0.3333)
+        self.assertAlmostEqual(c2.mrr or 0.0, 1.0)
+
+        # Case 3: Relevant={A}, Retrieved=[X,A,Y] -> P@3=1/3, R@3=1.0, MRR=0.5
+        c3 = compute_retrieval_metrics(["X", "A", "Y"], ["A"], k=3)
+        self.assertAlmostEqual(c3.precision_at_k or 0.0, 0.3333)
+        self.assertAlmostEqual(c3.recall_at_k or 0.0, 1.0)
+        self.assertAlmostEqual(c3.mrr or 0.0, 0.5)
+
+        # Case 4: Relevant={A}, Retrieved=[X,Y,Z] -> 0.0 across all
+        c4 = compute_retrieval_metrics(["X", "Y", "Z"], ["A"], k=3)
+        self.assertEqual(c4.precision_at_k, 0.0)
+        self.assertEqual(c4.recall_at_k, 0.0)
+        self.assertEqual(c4.mrr, 0.0)
+        self.assertEqual(c4.hit_rate_at_k, 0.0)
+
+        # Case 5: Duplicate retrieved chunks [A, A, X] -> deduplicated, denominator still k=3
+        c5 = compute_retrieval_metrics(["A", "A", "X"], ["A"], k=3)
+        self.assertEqual(c5.relevant_retrieved, 1)
+        self.assertAlmostEqual(c5.precision_at_k or 0.0, 0.3333)
+
+        # Case 6: No relevant documents -> ineligible, excluded from denominator
+        c6 = compute_retrieval_metrics(["A", "B", "C"], [], k=3)
+        self.assertFalse(c6.eligible)
+        self.assertIsNone(c6.precision_at_k)
+        self.assertIsNone(c6.recall_at_k)
+        self.assertIsNone(c6.mrr)
+
+    def test_ast_structural_match_does_not_imply_semantic_correctness(self):
+        spec = ExpectedSQLSpec(
+            required_tables=["orders"],
+            required_columns=["status"],
+            require_aggregation=True,
+            require_group_by=True,
+            expected_columns=["status", "order_count"],
+            expected_rows=[["cancelled", 1], ["completed", 6]],
+        )
+        # Semantically wrong filter (excludes completed), yet structurally matches AST
+        semantically_wrong_sql = (
+            "SELECT status, COUNT(*) AS order_count "
+            "FROM s1.orders WHERE status = 'cancelled' GROUP BY status"
+        )
+        ast_res = assess_query_ast(spec, semantically_wrong_sql)
+        self.assertTrue(ast_res.overall_match)
+        res_comp = compare_sql_results(spec, ["status", "order_count"], [["cancelled", 1]])
+        self.assertFalse(res_comp.tolerance_match)
+
+    def test_faithfulness_all_nine_failure_and_success_modes(self):
+        valid_cit = assess_citations(
+            [{"chunk_id": "c1", "filename": "a.txt", "same_owner": True, "in_scope": True}],
+            expected_doc_filenames=["a.txt"],
+            min_citations=1,
+        )
+        fab_cit = assess_citations(
+            [{"chunk_id": None, "filename": "a.txt", "same_owner": True, "in_scope": True}],
+            expected_doc_filenames=["a.txt"],
+            min_citations=1,
+        )
+        cross_cit = assess_citations(
+            [{"chunk_id": "c2", "filename": "b.txt", "same_owner": False, "in_scope": True}],
+            expected_doc_filenames=["a.txt"],
+            min_citations=1,
+        )
+
+        # 1. Fully supported
+        ok1, _ = assess_answer_faithfulness(
+            "Observed yield was 79.0%.",
+            allowed_numbers=[79.0],
+            expected_phrases=["79.0%"],
+            citation_assessment=valid_cit,
+            require_citation=True,
+        )
+        self.assertTrue(ok1)
+        # 2. Partially supported (missing expected phrase)
+        ok2, _ = assess_answer_faithfulness(
+            "Observed yield was 79.0%.", expected_phrases=["79.0%", "supplier transition"]
+        )
+        self.assertFalse(ok2)
+        # 3. Completely unsupported (empty / missing citation)
+        ok3, _ = assess_answer_faithfulness("", require_citation=True)
+        self.assertFalse(ok3)
+        # 4. Incorrect numerical value
+        ok4, _ = assess_answer_faithfulness("Observed yield was 92.0%.", allowed_numbers=[79.0])
+        self.assertFalse(ok4)
+        # 5. Fabricated citation
+        ok5, _ = assess_answer_faithfulness("Observed yield was 79.0%.", citation_assessment=fab_cit)
+        self.assertFalse(ok5)
+        # 6. Cross-scope / unsupported conclusion with valid-looking citation
+        ok6, _ = assess_answer_faithfulness("Observed yield was 79.0%.", citation_assessment=cross_cit)
+        self.assertFalse(ok6)
+        # 7. Contradicts source evidence
+        ok7, _ = assess_answer_faithfulness("Observed yield was 79.0%.", contradiction_detected=True)
+        self.assertFalse(ok7)
+        # 8. Causal claim from observational evidence
+        ok8, _ = assess_answer_faithfulness("The batch change caused the drop.", forbid_causal_claim=True)
+        self.assertFalse(ok8)
+        # 9. Mixed supported + unsupported claims
+        ok9, _ = assess_answer_faithfulness("Yield was 79.0%.", unsupported_claim_detected=True)
+        self.assertFalse(ok9)
+
+    def test_ground_truth_module_is_independent_of_sql_and_nl_sql(self):
+        import app.evaluation.fixtures as fx
+        import inspect
+        src = inspect.getsource(fx)
+        self.assertNotIn("nl_sql", src)
+        self.assertNotIn("query_execution", src)
+        self.assertNotIn("sqlalchemy", src)
 
     def test_citation_faithfulness_and_chart_assessment(self):
         cit = assess_citations(
@@ -180,9 +284,9 @@ class TestPhase17EvaluationMetrics(unittest.TestCase):
                 sql_execution_success=ratio,
                 sql_exact_match=ratio,
                 sql_tolerance_match=ratio,
-                query_generation_accuracy=ratio,
+                ast_structural_match=ratio,
                 citation_validity_rate=ratio,
-                answer_faithfulness_rate=ratio,
+                deterministic_faithfulness_rate=ratio,
                 chart_correctness_rate=ratio,
                 investigation_completion_rate=ratio,
                 security_rejection_rate=ratio,
