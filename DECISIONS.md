@@ -229,3 +229,14 @@ This is an append-only log of key architectural and security decisions. Existing
   2. Enforce deterministic verification first (`verify_sql_execution`, `verify_numeric_claim`, `verify_visualization_evidence`, `verify_document_citation`, `verify_statistical_evidence`) so failed SQL, zero-row unsupported claims, numerical/statistical/visualization mismatches, invalid/out-of-scope chunk citations, and unsupported causal claims always govern the final verification status.
   3. Keep `LLMProvider.verify_claim_semantics()` strictly advisory and optional; if disabled or if `LLMProviderError` occurs, deterministic verification completes with `llm_used=False`.
 - **Status:** Accepted
+
+---
+
+## ADR-021: Next.js App Router Frontend with Same-Origin Proxy Rewrites (Phase 15)
+- **Date:** 2026-12-30
+- **Context:** Phase 15 introduces a TypeScript/React/Tailwind/Recharts frontend in `frontend/` integrating with the existing FastAPI backend, which does not configure `CORSMiddleware`.
+- **Decision:**
+  1. Build the frontend in `frontend/` using Next.js 15 (App Router), strict TypeScript, Tailwind CSS v4, Recharts, and `lucide-react`, keeping all API calls centralized in `frontend/src/lib/api/`.
+  2. Proxy `/api/datasets/`, `/api/:path*`, and `/health/:path*` to `BACKEND_URL` (default `http://127.0.0.1:8000`) via `next.config.ts` `rewrites` when `NEXT_PUBLIC_API_BASE_URL` is unset, avoiding unnecessary backend CORS changes while preserving direct-origin configurability.
+  3. Enforce strict UI honesty: never persist DB passwords in browser storage, never render document passages as raw HTML, and distinguish investigation completion from explicit Phase 14 verification (`Awaiting Verification`).
+- **Status:** Accepted

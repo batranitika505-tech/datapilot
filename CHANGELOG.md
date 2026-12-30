@@ -4,6 +4,17 @@ All notable verified changes to the project are documented in this file.
 
 ---
 
+## [Phase 15 Completed — Complete Frontend] — 2026-12-30
+
+### Added
+- **Frontend Architecture & Design** (`docs/PHASE15_FRONTEND_DESIGN.md`, `ADR-021`, `acf6748`): Established Next.js 15 (App Router) + React 19 + strict TypeScript + Tailwind CSS + Recharts application in `frontend/` with same-origin `/api/*` and `/health/*` proxy rewrites to FastAPI (`987d6f7`).
+- **Application Foundation & Shared Components** (`76981cd`): Built `ApplicationShell`, `PageHeader`, `StatusBadge`, `LoadingState`/`EmptyState`/`ErrorState`, centralized `apiFetch` client (`NEXT_PUBLIC_API_BASE_URL`), `SQLViewer`, `ResultsTable`, `VisualizationPanel`, and `StatisticalAnalysisPanel`.
+- **Overview, Data Sources & Documents** (`ebc4fec`): Built `/` overview dashboard, `/data-sources` (encrypted PostgreSQL connections, schema/column/FK browser, safe 25-row table preview, CSV upload & `datapilot_data` ingestion), and `/documents` (PDF/TXT upload, version/chunk inspection, grounded RAG Q&A).
+- **Investigation Workspace & Verification UX** (`aa11c15`): Built `/investigations` launcher/list and `/investigations/[id]` centerpiece workspace with 7 tabs (`Findings`, `SQL`, `Data`, `Visualizations`, `Analysis`, `Evidence`, `Verification`), step-based `InvestigationTimeline` with resume support, `VerificationPanel`, and the `"Why do you believe this?"` traceability drawer (`WhyBelieveDrawer`).
+- **History, Analysis & Tests** (`faf7196`): Built `/history` (provenance inspection & safe reruns), `/analysis` (9 approved statistical/ML tools), and Vitest + React Testing Library coverage (`6/6` passing, `tsc --noEmit`, `next build`, and live Next.js + FastAPI `200` proxy smoke verification).
+
+---
+
 ## [Phase 14 Completed — Evidence and Verification Engine] — 2026-12-30
 
 ### Added

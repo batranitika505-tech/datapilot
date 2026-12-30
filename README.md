@@ -323,6 +323,17 @@ SET datapilot.managed_schema_ingestion_role = 'custom_ingestion_login';
 
 - `POST /api/investigations/{investigation_id}/verify`, `GET /api/investigations/{investigation_id}/verification`, `GET /api/findings/{finding_id}`, `GET /api/findings/{finding_id}/evidence`, `GET /api/findings/{finding_id}/verification` — Decomposes findings into atomic claims and verifies them deterministically against SQL executions, numeric values, Phase 9 visualizations, scoped `DocumentChunk` citations, and Phase 13 `AnalysisRun` outputs, with optional advisory `LLMProvider.verify_claim_semantics` (deterministic failures always govern final status) and persistent `Finding`/`EvidenceRecord`/`FindingEvidence`/`VerificationRun` records (`bdc913b09f65`). See [docs/PHASE14_EVIDENCE_VERIFICATION_DESIGN.md](docs/PHASE14_EVIDENCE_VERIFICATION_DESIGN.md).
 
+### Web Frontend (Phase 15)
+
+- Located in `frontend/` (Next.js 15, React 19, TypeScript, Tailwind CSS, Recharts).
+- Run locally alongside the FastAPI backend (`uvicorn app.main:app --host 127.0.0.1 --port 8000`):
+  ```bash
+  cd frontend
+  npm install
+  npm run dev
+  ```
+- Open `http://127.0.0.1:3000` for Overview (`/`), Investigations (`/investigations`, `/investigations/[id]`), Data Sources (`/data-sources`), Documents (`/documents`), Query History (`/history`), and Statistical Analysis (`/analysis`). See [docs/PHASE15_FRONTEND_DESIGN.md](docs/PHASE15_FRONTEND_DESIGN.md).
+
 ### Outstanding Limitations and Deferred Guarantees
 
 | Item | Correct Status | Details |

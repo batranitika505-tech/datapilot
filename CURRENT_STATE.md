@@ -2,15 +2,15 @@
 
 **Last Updated:** 2026-12-30
 **Current Branch:** `main`
-**Latest Verified Commit:** `77f8bbc` (Phase 14 audit fixes and regression tests)
+**Latest Verified Commit:** `987d6f7` (Phase 15 Next.js frontend & live FastAPI proxy verification)
 **Uncommitted Changes:** None (clean tracked working tree; nothing pushed to GitHub)
-**Current Phase / Milestone:** Phase 14 — Evidence and Verification Engine (Implemented & Tested; Live OpenAI Pending Billing)
+**Current Phase / Milestone:** Phase 15 — Complete Frontend (Implemented & Tested; Live OpenAI Pending Billing)
 
 ---
 
 ## 1. Project Overview
 
-DataPilot AI is an evidence-driven AI data investigation platform built as a synchronous FastAPI monolith backed by PostgreSQL 18.4, `pgvector` v0.8.1, SQLAlchemy 2.0, Alembic, `scipy==1.18.1`, and `scikit-learn==1.10.0`. Phases 1–14 are implemented and verified (mocked OpenAI + real PostgreSQL/`pgvector`), covering CSV ingestion/profiling, external PostgreSQL connections, schema discovery, CSV-to-PostgreSQL ingestion, restricted read-only SQL execution, semantic context retrieval, NL-to-SQL, query history/reruns, automatic visualizations, document RAG, combined SQL+document investigation, controlled multi-step orchestration, approved Python statistical/ML analysis, and deterministic + advisory evidence verification. Phases 15–16 remain future work.
+DataPilot AI is an evidence-driven AI data investigation platform built as a synchronous FastAPI monolith (PostgreSQL 18.4, `pgvector` v0.8.1, SQLAlchemy 2.0, Alembic, `scipy==1.18.1`, `scikit-learn==1.10.0`) paired with a Next.js 15 / React 19 / TypeScript / Tailwind CSS / Recharts frontend in `frontend/`. Phases 1–15 are implemented and verified (mocked OpenAI + real PostgreSQL/`pgvector` + Vitest + live Next.js/FastAPI proxy). Phase 16 (Authentication & RBAC) remains future work.
 
 ---
 
