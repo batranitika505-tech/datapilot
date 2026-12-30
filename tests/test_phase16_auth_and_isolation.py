@@ -996,3 +996,171 @@ class TestPhase16AuthAndIsolation(unittest.TestCase, DatasetAPITestBase):
         ver_body = ver_resp.json()
         self.assertNotEqual(ver_body["overall_status"], "verified")
         self.assertEqual(ver_body["evidence_records"], [])
+
+    def test_remaining_api_ownership_paths_rag_combined_orchestrate_and_table_detail(self):
+        from app.api.documents import get_doc_embedding_provider, get_doc_llm_provider
+        from app.api.investigations import (
+            get_combined_embedding_provider,
+            get_combined_llm_provider,
+            get_orchestration_embedding_provider,
+            get_orchestration_llm_provider,
+        )
+        from app.evaluation.retrieval_benchmark import DeterministicSemanticHashEmbedder
+        from app.models.schema_metadata import DiscoveredSchema, DiscoveredTable
+        from cryptography.fernet import Fernet
+
+        user_a_id, _client_a, _csrf_a = self._create_user_and_login(
+            email="rem_a@datapilot.local", role="analyst"
+        )
+        user_b_id, client_b, csrf_b = self._create_user_and_login(
+            email="rem_b@datapilot.local", role="analyst"
+        )
+
+        conn_a_id = uuid.uuid4()
+        conn_b_id = uuid.uuid4()
+        doc_a_id = uuid.uuid4()
+        doc_b_id = uuid.uuid4()
+        doc_legacy_id = uuid.uuid4()
+        embedder = DeterministicSemanticHashEmbedder()
+        vec = embedder.embed_texts(["User A private revenue notes"]) .vectors[0]
+        vec_b = embedder.embed_texts(["User B owned document"]) .vectors[0]
+
+        with self.TestingSessionLocal() as db, patch.object(
+            settings, "DATAPILOT_ENCRYPTION_KEY", Fernet.generate_key().decode()
+        ):
+            db.add_all([
+                DatabaseConnection(
+                    id=conn_a_id,
+                    owner_id=user_a_id,
+                    name="Rem Conn A",
+                    db_type="postgresql",
+                    host="localhost",
+                    port=5432,
+                    database_name="datapilot_test",
+                    username="postgres",
+                    encrypted_password=encrypt_secret("pw"),
+                ),
+                DatabaseConnection(
+                    id=conn_b_id,
+                    owner_id=user_b_id,
+                    name="Rem Conn B",
+                    db_type="postgresql",
+                    host="localhost",
+                    port=5432,
+                    database_name="datapilot_test",
+                    username="postgres",
+                    encrypted_password=encrypt_secret("pw"),
+                ),
+            ])
+            db.flush()
+            sch_a = DiscoveredSchema(connection_id=conn_a_id, schema_name="public")
+            db.add(sch_a)
+            db.flush()
+            db.add(DiscoveredTable(connection_id=conn_a_id, schema_id=sch_a.id, schema_name="public", table_name="secret_sales", table_type="BASE TABLE"))
+
+            for did, oid, fname, content, emb in (
+                (doc_a_id, user_a_id, "user_a_secret.txt", "User A private revenue notes", vec),
+                (doc_b_id, user_b_id, "user_b_owned.txt", "User B owned document", vec_b),
+                (doc_legacy_id, None, "legacy_doc.txt", "Legacy unclaimed document", vec),
+            ):
+                db.add(
+                    Document(
+                        id=did,
+                        owner_id=oid,
+                        original_filename=fname,
+                        storage_key=f"{did}.txt",
+                        mime_type="text/plain",
+                        file_extension=".txt",
+                        file_size_bytes=len(content),
+                        checksum_sha256=uuid.uuid4().hex * 2,
+                        version=1,
+                        title=fname,
+                        status="ready",
+                        extraction_status="completed",
+                        embedding_status="completed",
+                    )
+                )
+                db.flush()
+                db.add(
+                    DocumentChunk(
+                        document_id=did,
+                        document_version=1,
+                        chunk_index=0,
+                        char_start=0,
+                        char_end=len(content),
+                        content=content,
+                        embedding_model=embedder.model_name,
+                        embedding_dimensions=1536,
+                        embedding=emb,
+                    )
+                )
+            db.commit()
+
+        from unittest.mock import MagicMock
+        fake_llm = MagicMock()
+        fastapi_app.dependency_overrides[get_doc_embedding_provider] = lambda: embedder
+        fastapi_app.dependency_overrides[get_doc_llm_provider] = lambda: fake_llm
+        fastapi_app.dependency_overrides[get_combined_embedding_provider] = lambda: embedder
+        fastapi_app.dependency_overrides[get_combined_llm_provider] = lambda: fake_llm
+        fastapi_app.dependency_overrides[get_orchestration_embedding_provider] = lambda: embedder
+        fastapi_app.dependency_overrides[get_orchestration_llm_provider] = lambda: fake_llm
+
+        try:
+            # 1. GET /api/connections/{id}/tables/{table} cross-user rejected (404)
+            self.assertEqual(
+                client_b.get(f"/api/connections/{conn_a_id}/tables/public.secret_sales").status_code,
+                404,
+            )
+
+            # 2. POST /api/rag/ask: foreign, legacy, unknown, empty, and mixed IDs never leak User A/legacy chunks
+            for bad_ids in ([str(doc_a_id)], [str(doc_legacy_id)], [str(uuid.uuid4())], []):
+                r = client_b.post(
+                    "/api/rag/ask",
+                    json={"question": "User A private revenue notes", "document_ids": bad_ids},
+                    headers={"X-CSRF-Token": csrf_b},
+                )
+                self.assertEqual(r.status_code, 200, r.text)
+                self.assertTrue(r.json()["insufficient_evidence"])
+                self.assertEqual(r.json()["citations"], [])
+
+            # Mixed owned (doc_b) + foreign (doc_a) never cites doc_a
+            from app.llm.base import LLMResult, LLMUsage, RAGAnswerOutput
+            fake_llm.answer_from_documents.return_value = LLMResult(
+                parsed=RAGAnswerOutput(answer="User B doc only.", insufficient_evidence=False, cited_chunk_ids=[]),
+                usage=LLMUsage(provider="stub", model="stub"),
+            )
+            r_mix = client_b.post(
+                "/api/rag/ask",
+                json={"question": "User B owned document", "document_ids": [str(doc_b_id), str(doc_a_id)]},
+                headers={"X-CSRF-Token": csrf_b},
+            )
+            self.assertEqual(r_mix.status_code, 200)
+            self.assertTrue(all(c["document_id"] != str(doc_a_id) for c in r_mix.json()["citations"]))
+
+            # 3. POST /api/investigations/combined: foreign/unknown connection_id -> 404
+            for cid in (conn_a_id, uuid.uuid4()):
+                r_comb = client_b.post(
+                    "/api/investigations/combined",
+                    json={"connection_id": str(cid), "question": "Check sales"},
+                    headers={"X-CSRF-Token": csrf_b},
+                )
+                self.assertEqual(r_comb.status_code, 404)
+
+            # 4. POST /api/investigations/orchestrate: foreign/unknown connection_id -> 404
+            for cid in (conn_a_id, uuid.uuid4()):
+                r_orch = client_b.post(
+                    "/api/investigations/orchestrate",
+                    json={"connection_id": str(cid), "question": "Check sales"},
+                    headers={"X-CSRF-Token": csrf_b},
+                )
+                self.assertEqual(r_orch.status_code, 404)
+        finally:
+            for dep in (
+                get_doc_embedding_provider,
+                get_doc_llm_provider,
+                get_combined_embedding_provider,
+                get_combined_llm_provider,
+                get_orchestration_embedding_provider,
+                get_orchestration_llm_provider,
+            ):
+                fastapi_app.dependency_overrides.pop(dep, None)
