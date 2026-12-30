@@ -59,6 +59,9 @@ class Settings(BaseSettings):
     DOCUMENT_EMBEDDING_BATCH_SIZE: int = Field(default=64, ge=1, le=512)
     RAG_DEFAULT_TOP_K: int = Field(default=5, ge=1, le=20)
     RAG_MAX_CONTEXT_CHARS: int = Field(default=12000, ge=1000, le=50000)
+    RAG_MIN_RELEVANCE_SCORE: float = Field(default=0.18, ge=0.0, le=1.0)
+    RAG_HYBRID_ENABLED: bool = True
+    RAG_RERANK_ENABLED: bool = True
 
     # Phase 13 Python statistical analysis & ML resource limits
     ANALYSIS_MAX_INPUT_ROWS: int = Field(default=10000, ge=10, le=100000)
