@@ -9,7 +9,8 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.llm import LLMProvider, LLMProviderError
+from app.config import settings
+from app.llm import LLMProvider, LLMProviderError, OpenAIProvider
 from app.models.analysis_run import AnalysisRun
 from app.models.combined_investigation import CombinedInvestigation
 from app.models.document import Document
@@ -169,6 +170,9 @@ def _derive_default_findings(db: Session, inv: Investigation) -> list[FindingInp
         .scalars()
         .all()
     )
+    completed_qes = [q for q in qes if q.status == "completed"]
+    selected_qes = completed_qes or qes
+
     ars = list(
         db.execute(
             select(AnalysisRun)
@@ -178,6 +182,8 @@ def _derive_default_findings(db: Session, inv: Investigation) -> list[FindingInp
         .scalars()
         .all()
     )
+    completed_ars = [a for a in ars if a.status == "completed"]
+    selected_ars = completed_ars or ars
     rep = inv.report_payload_json or {}
     cids = []
     for raw_c in rep.get("cited_chunk_ids", []):
@@ -191,9 +197,9 @@ def _derive_default_findings(db: Session, inv: Investigation) -> list[FindingInp
         FindingInputItem(
             finding_text=summary_text,
             finding_type="observation",
-            query_execution_ids=[q.id for q in qes],
+            query_execution_ids=[q.id for q in selected_qes],
             document_chunk_ids=cids,
-            analysis_run_ids=[a.id for a in ars],
+            analysis_run_ids=[a.id for a in selected_ars],
         )
     ]
 
@@ -434,9 +440,17 @@ def verify_investigation_findings(
 
         # 8. Optional Bounded LLM Semantic Verification (cannot override deterministic failures)
         semantic_result_dict: dict[str, Any] | None = None
+        active_llm = llm_provider
+        if active_llm is None and request.include_semantic_verification and settings.OPENAI_API_KEY:
+            try:
+                active_llm = OpenAIProvider()
+            except LLMProviderError as exc:
+                semantic_result_dict = {"status": "unavailable", "reason": str(exc)}
+                finding_lims.append("Semantic verification unavailable; deterministic checks preserved.")
+
         if (
             request.include_semantic_verification
-            and llm_provider is not None
+            and active_llm is not None
             and linked_evidence
             and not any_contradicted
         ):
@@ -451,7 +465,7 @@ def verify_investigation_findings(
                 for ev, _ in linked_evidence
             ]
             try:
-                sem_res = llm_provider.verify_claim_semantics(
+                sem_res = active_llm.verify_claim_semantics(
                     claim_text=f_item.finding_text,
                     evidence_json=json.dumps(ev_payload, default=str, ensure_ascii=False),
                 )
@@ -496,8 +510,8 @@ def verify_investigation_findings(
             or any_unsupported
             or any_unverifiable
         ):
-            # If every claim was causal/unsupported, mark unsupported; if observation supported + causal unsupported, partially_supported
-            has_supported_obs = any(dc.status == "supported" for dc in decomposed_claims)
+            # If every claim was causal/unsupported, mark unsupported; if observation supported/partially_supported, partially_supported
+            has_supported_obs = any(dc.status in ("supported", "partially_supported") for dc in decomposed_claims)
             final_status = "partially_supported" if has_supported_obs else "unsupported"
         else:
             final_status = "supported"

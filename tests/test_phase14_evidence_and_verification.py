@@ -379,8 +379,18 @@ class TestPhase14EvidenceVerificationIntegration(unittest.TestCase, DatasetAPITe
         body = r1.json()
         self.assertEqual(len(body["findings"]), 5)
 
-        f0, f1, f2, f3, f4 = body["findings"]
-        vr0, vr1, vr2, vr3, vr4 = body["verification_runs"]
+        f_map = {f["finding_text"]: f for f in body["findings"]}
+        vr_map = {vr["finding_id"]: vr for vr in body["verification_runs"]}
+        f0 = f_map["Q2 revenue was 118000."]
+        f1 = f_map["Revenue increased by 18% because of the marketing campaign."]
+        f2 = f_map["Pearson correlation was -0.82."]
+        f3 = f_map["Unauthorized cross-investigation and cross-doc claim."]
+        f4 = f_map["Failed SQL and fabricated chart claim."]
+        vr0 = vr_map[f0["id"]]
+        vr1 = vr_map[f1["id"]]
+        vr2 = vr_map[f2["id"]]
+        vr3 = vr_map[f3["id"]]
+        vr4 = vr_map[f4["id"]]
 
         # Finding 0: Supported observation + fake semantic ID excluded + conflicting doc percentage noted
         self.assertIn(f0["verification_status"], ("supported", "partially_supported"))
@@ -434,6 +444,126 @@ class TestPhase14EvidenceVerificationIntegration(unittest.TestCase, DatasetAPITe
                 select(func.count(EvidenceRecord.id)).where(EvidenceRecord.investigation_id == self.inv_id)
             ).scalar_one()
         self.assertEqual(ev_count_after, ev_count_before)
+
+    def test_audit_regressions_stale_sources_provenance_and_error_fallbacks(self):
+        # 1. Fabricated percentage-change baseline/current values against real SQL numbers -> contradicted
+        r_pct_fake = verify_numeric_claim(
+            claimed_value=18.0,
+            evidence_numbers=[500.0, 600.0],
+            previous_value=100.0,
+            current_value=118.0,
+            is_percentage_change=True,
+        )
+        self.assertEqual(r_pct_fake.status, "contradicted")
+        self.assertIn("numeric_mismatch", r_pct_fake.issue_codes)
+
+        # 2. Statistical AnalysisRun valid match, method mismatch, sample size mismatch, and LLM fallback
+        fastapi_app.dependency_overrides[get_verification_llm_provider] = lambda: _StubSemanticVerifierLLM(fail=True)
+        r_stat = self.client.post(
+            f"/api/investigations/{self.inv_id}/verify",
+            json={
+                "findings": [
+                    {
+                        "finding_text": "Pearson correlation was -0.31.",
+                        "finding_type": "statistical",
+                        "analysis_run_ids": [str(self.ar_ok_id)],
+                        "claimed_method": "pearson",
+                        "claimed_sample_size": 120,
+                        "claimed_numeric_value": -0.31,
+                    },
+                    {
+                        "finding_text": "Spearman correlation was -0.31.",
+                        "finding_type": "statistical",
+                        "analysis_run_ids": [str(self.ar_ok_id)],
+                        "claimed_method": "spearman",
+                    },
+                    {
+                        "finding_text": "Pearson correlation had sample size 999.",
+                        "finding_type": "statistical",
+                        "analysis_run_ids": [str(self.ar_ok_id)],
+                        "claimed_sample_size": 999,
+                    },
+                ]
+            },
+        )
+        self.assertEqual(r_stat.status_code, 200, r_stat.text)
+        f_by_text = {f["finding_text"]: f for f in r_stat.json()["findings"]}
+        vr_by_fid = {vr["finding_id"]: vr for vr in r_stat.json()["verification_runs"]}
+        sf0 = f_by_text["Pearson correlation was -0.31."]
+        sf1 = f_by_text["Spearman correlation was -0.31."]
+        sf2 = f_by_text["Pearson correlation had sample size 999."]
+        svr0 = vr_by_fid[sf0["id"]]
+        svr1 = vr_by_fid[sf1["id"]]
+        svr2 = vr_by_fid[sf2["id"]]
+        self.assertEqual(sf0["verification_status"], "supported")
+        self.assertEqual(svr0["semantic_checks"]["status"], "unavailable")
+        self.assertEqual(sf1["verification_status"], "contradicted")
+        self.assertIn("method_mismatch", svr1["issue_codes"])
+        self.assertEqual(sf2["verification_status"], "contradicted")
+        self.assertIn("sample_size_mismatch", svr2["issue_codes"])
+
+        # 3. Stale SQL schema fingerprint + stale document version detection
+        with self.TestingSessionLocal() as db:
+            qe = db.get(QueryExecution, self.qe_ok_id)
+            qe.schema_fingerprint = "old_stale_fingerprint"
+            db.commit()
+
+            from starlette.datastructures import UploadFile as StarletteUploadFile
+            upload_and_ingest_document(
+                db,
+                upload_file=StarletteUploadFile(
+                    filename="report_a.txt",
+                    file=BytesIO(b"Q2 revenue increased by 18% in updated v2 notes."),
+                ),
+                embedding_provider=_P14Embedder(),
+                storage_dir=self.doc_dir,
+            )
+
+        fastapi_app.dependency_overrides.pop(get_verification_llm_provider, None)
+        r_stale = self.client.post(
+            f"/api/investigations/{self.inv_id}/verify",
+            json={
+                "findings": [
+                    {
+                        "finding_text": "Q2 revenue was 118000.",
+                        "finding_type": "numerical",
+                        "query_execution_ids": [str(self.qe_ok_id)],
+                        "document_chunk_ids": [str(self.chunk_a_id)],
+                        "claimed_numeric_value": 118000.0,
+                    }
+                ]
+            },
+        )
+        self.assertEqual(r_stale.status_code, 200, r_stale.text)
+        stale_f = {f["finding_text"]: f for f in r_stale.json()["findings"]}["Q2 revenue was 118000."]
+        stale_vr = {vr["finding_id"]: vr for vr in r_stale.json()["verification_runs"]}[stale_f["id"]]
+        self.assertEqual(stale_f["verification_status"], "partially_supported")
+        self.assertIn("stale_source", stale_vr["issue_codes"])
+
+        # 4. Default derivation skips failed QE when completed QE exists
+        r_default = self.client.post(f"/api/investigations/{self.inv_id}/verify", json={})
+        self.assertEqual(r_default.status_code, 200, r_default.text)
+        default_f = r_default.json()["findings"][-1]
+        default_vr = {vr["finding_id"]: vr for vr in r_default.json()["verification_runs"]}[default_f["id"]]
+        self.assertNotIn("sql_execution_failed", default_vr["issue_codes"])
+
+        # 5. Historical provenance preservation (ON DELETE SET NULL on source QueryExecution)
+        with self.TestingSessionLocal() as db:
+            db.execute(text("DELETE FROM query_executions WHERE id = :qid"), {"qid": self.qe_ok_id})
+            db.commit()
+            surviving_ev = db.execute(
+                select(EvidenceRecord).where(
+                    EvidenceRecord.investigation_id == self.inv_id,
+                    EvidenceRecord.source_reference == f"query_execution:{self.qe_ok_id}",
+                )
+            ).scalar_one()
+            self.assertIsNone(surviving_ev.query_execution_id)
+            self.assertIsNotNone(surviving_ev.content_snapshot_json)
+
+        # 6. 404 on missing finding/investigation
+        missing_id = uuid.uuid4()
+        self.assertEqual(self.client.get(f"/api/findings/{missing_id}").status_code, 404)
+        self.assertEqual(self.client.get(f"/api/investigations/{missing_id}/verification").status_code, 404)
 
 
 if __name__ == "__main__":

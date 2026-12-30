@@ -135,6 +135,20 @@ def verify_numeric_claim(
                 issue_codes=[ISSUE_INSUFFICIENT_EVIDENCE],
                 detail="Percentage change is undefined when baseline value is zero.",
             )
+        if evidence_numbers:
+            prev_in_ev = any(math.isclose(previous_value, ev, rel_tol=rel_tol, abs_tol=abs_tol) for ev in evidence_numbers)
+            curr_in_ev = any(math.isclose(current_value, ev, rel_tol=rel_tol, abs_tol=abs_tol) for ev in evidence_numbers)
+            if not (prev_in_ev and curr_in_ev):
+                return DeterministicCheckResult(
+                    check_type="numeric_claim",
+                    status="contradicted",
+                    issue_codes=[ISSUE_NUMERIC_MISMATCH],
+                    detail=(
+                        f"Percentage change inputs ({previous_value} -> {current_value}) "
+                        "do not match values observed in linked SQL evidence."
+                    ),
+                    metadata={"observed_values": evidence_numbers[:10], "rel_tol": rel_tol},
+                )
         computed_pct = ((current_value - previous_value) / abs(previous_value)) * 100.0
         matched = math.isclose(claimed_value, computed_pct, rel_tol=rel_tol, abs_tol=0.05)
         return DeterministicCheckResult(
