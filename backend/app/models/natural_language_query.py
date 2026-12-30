@@ -17,6 +17,13 @@ class NaturalLanguageQuery(Base):
         default=uuid.uuid4,
     )
 
+    owner_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
     connection_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("database_connections.id", ondelete="SET NULL"),

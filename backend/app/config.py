@@ -69,6 +69,16 @@ class Settings(BaseSettings):
     ANALYSIS_MAX_FEATURES: int = Field(default=20, ge=1, le=50)
     ANALYSIS_MAX_RESULT_BYTES: int = Field(default=262144, ge=4096, le=2097152)
 
+    # Phase 16 Authentication, Session & Operational Security settings
+    AUTH_SESSION_TTL_HOURS: int = Field(default=24, ge=1, le=720)
+    AUTH_COOKIE_NAME: str = "datapilot_session"
+    AUTH_CSRF_COOKIE_NAME: str = "datapilot_csrf"
+    AUTH_COOKIE_SECURE: bool = False
+    AUTH_ALLOW_PUBLIC_REGISTRATION: bool = True
+    AUTH_RATE_LIMIT_MAX_ATTEMPTS: int = Field(default=20, ge=1, le=1000)
+    AUTH_RATE_LIMIT_WINDOW_SECONDS: int = Field(default=60, ge=5, le=3600)
+    AUTH_RESET_TOKEN_TTL_MINUTES: int = Field(default=15, ge=5, le=120)
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
