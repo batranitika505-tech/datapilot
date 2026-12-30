@@ -247,11 +247,13 @@ def reset_password_with_token(
 
     now = datetime.now(timezone.utc)
     prt = db.execute(
-        select(PasswordResetToken).where(
+        select(PasswordResetToken)
+        .where(
             PasswordResetToken.token_hash == hash_token(raw_token),
             PasswordResetToken.used_at.is_(None),
             PasswordResetToken.expires_at > now,
         )
+        .with_for_update()
     ).scalar_one_or_none()
     if prt is None:
         record_audit_event(
