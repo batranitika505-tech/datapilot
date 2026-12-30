@@ -288,6 +288,21 @@ class TestPhase4MigrationDowngradeSafety(unittest.TestCase):
         self._run_alembic("upgrade", "head")
         self._run_alembic("check")
 
+    def test_phase14_evidence_verification_migration_upgrade_downgrade(self):
+        self._run_alembic("upgrade", "head")
+        insp = inspect(self.scratch_engine)
+        for tbl in ("findings", "evidence_records", "finding_evidence", "verification_runs"):
+            self.assertIn(tbl, insp.get_table_names())
+
+        # Downgrade Phase 14 -> 4e2cc39ce92c (preserves Phase 13 analysis_runs)
+        self._run_alembic("downgrade", "4e2cc39ce92c")
+        insp_down = inspect(self.scratch_engine)
+        self.assertNotIn("findings", insp_down.get_table_names())
+        self.assertIn("analysis_runs", insp_down.get_table_names())
+
+        self._run_alembic("upgrade", "head")
+        self._run_alembic("check")
+
 
 if __name__ == "__main__":
     unittest.main()
