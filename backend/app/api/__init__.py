@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 
 from app.api.analysis import router as analysis_router
+from app.api.auth import router as auth_router
 from app.api.connections import router as connections_router
 from app.api.context import router as context_router
 from app.api.datasets import router as datasets_router
@@ -15,6 +16,7 @@ from app.api.system import router as system_router
 
 api_router = APIRouter()
 api_router.include_router(system_router)
+api_router.include_router(auth_router)
 api_router.include_router(datasets_router)
 api_router.include_router(connections_router)
 api_router.include_router(queries_router)
@@ -29,6 +31,7 @@ api_router.include_router(findings_router)
 
 __all__ = [
     "api_router",
+    "auth_router",
     "analysis_router",
     "findings_router",
     "system_router",
