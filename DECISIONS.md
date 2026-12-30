@@ -218,3 +218,14 @@ This is an append-only log of key architectural and security decisions. Existing
   2. Consume bounded `QueryExecution` results or validated `rows`/`columns` payloads (`analysis_data.py`), enforcing `ANALYSIS_MAX_*` limits and `NaN`/`Inf` sanitization.
   3. Persist methods, parameters, random seeds, sample sizes, missing-value policies, bounded outputs, and limitations in `public.analysis_runs` (`4e2cc39ce92c`) with `ON DELETE SET NULL` FKs.
 - **Status:** Accepted
+
+---
+
+## ADR-020: Deterministic-First Evidence Verification with Advisory Semantic Checks (Phase 14)
+- **Date:** 2026-12-30
+- **Context:** Phase 14 requires persistent findings, evidence linkage, and claim verification across SQL results, visualizations, document chunks, and Phase 13 statistical analyses without allowing LLM semantic judgments to override deterministic truth.
+- **Decision:**
+  1. Persist `Finding`, `EvidenceRecord`, `FindingEvidence`, and `VerificationRun` (`bdc913b09f65`) scoped to `investigation_id`, with `ON DELETE CASCADE` to investigations and `ON DELETE SET NULL` on optional source FKs (`query_executions`, `analysis_runs`, `documents`, `document_chunks`).
+  2. Enforce deterministic verification first (`verify_sql_execution`, `verify_numeric_claim`, `verify_visualization_evidence`, `verify_document_citation`, `verify_statistical_evidence`) so failed SQL, zero-row unsupported claims, numerical/statistical/visualization mismatches, invalid/out-of-scope chunk citations, and unsupported causal claims always govern the final verification status.
+  3. Keep `LLMProvider.verify_claim_semantics()` strictly advisory and optional; if disabled or if `LLMProviderError` occurs, deterministic verification completes with `llm_used=False`.
+- **Status:** Accepted

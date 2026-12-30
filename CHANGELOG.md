@@ -4,6 +4,16 @@ All notable verified changes to the project are documented in this file.
 
 ---
 
+## [Phase 14 Completed — Evidence and Verification Engine] — 2026-12-30
+
+### Added
+- **Design & Audit** (`docs/PHASE14_INITIAL_AUDIT.md`, `docs/PHASE14_EVIDENCE_VERIFICATION_DESIGN.md`, `ADR-020`, `aab96d0`): Defined deterministic-first evidence verification where advisory LLM checks can never override deterministic failures.
+- **Persistent Verification Models & Migration** (`backend/app/models/evidence_verification.py`, `backend/app/models/__init__.py`, Alembic `bdc913b09f65`, `8bcdf64`): Added `Finding`, `EvidenceRecord`, `FindingEvidence`, and `VerificationRun` with `ON DELETE CASCADE` / `ON DELETE SET NULL` foreign keys.
+- **Deterministic Verification, Claim Decomposition & Advisory LLM Check** (`backend/app/services/evidence_verification.py`, `claim_verification.py`, `backend/app/schemas/verification.py`, `backend/app/llm/openai_provider.py`, `backend/app/llm/prompts/claim_verification.py`, `e56e955`): Implemented SQL, numeric tolerance, visualization alignment, document chunk citation/scope, and Phase 13 `AnalysisRun` statistical/causality verification, plus atomic claim decomposition and optional `verify_claim_semantics`.
+- **Verification APIs & Tests** (`backend/app/api/findings.py`, `backend/app/api/investigations.py`, `tests/test_phase14_evidence_and_verification.py`, `tests/test_migrations.py`, `37bc2df`): Added `POST /api/investigations/{id}/verify`, `GET /api/investigations/{id}/verification`, and `GET /api/findings/{id}[/evidence|/verification]`, plus unit, integration, scope-isolation, and migration tests.
+
+---
+
 ## [Phase 13 Completed — Python Statistical Analysis & Machine Learning] — 2026-12-30
 
 ### Added

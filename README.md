@@ -319,6 +319,10 @@ SET datapilot.managed_schema_ingestion_role = 'custom_ingestion_login';
 
 - `POST /api/analysis/run`, `GET /api/analysis/{analysis_id}` — Executes 9 approved deterministic Python/SciPy/scikit-learn tools (`descriptive_statistics`, `missing_value_analysis`, `correlation_analysis`, `group_comparison`, `distribution_analysis`, `outlier_detection`, `trend_analysis`, `linear_regression`, `anomaly_detection`) against bounded `QueryExecution` results or validated payloads (no `eval()`/`exec()`), persists `AnalysisRun` provenance (`4e2cc39ce92c`), integrates with Phase 12 `statistical_analysis` orchestration, and explicitly defers time-series forecasting. See [docs/PHASE13_STATISTICAL_ANALYSIS_DESIGN.md](docs/PHASE13_STATISTICAL_ANALYSIS_DESIGN.md).
 
+### Evidence & Verification Engine (Phase 14)
+
+- `POST /api/investigations/{investigation_id}/verify`, `GET /api/investigations/{investigation_id}/verification`, `GET /api/findings/{finding_id}`, `GET /api/findings/{finding_id}/evidence`, `GET /api/findings/{finding_id}/verification` — Decomposes findings into atomic claims and verifies them deterministically against SQL executions, numeric values, Phase 9 visualizations, scoped `DocumentChunk` citations, and Phase 13 `AnalysisRun` outputs, with optional advisory `LLMProvider.verify_claim_semantics` (deterministic failures always govern final status) and persistent `Finding`/`EvidenceRecord`/`FindingEvidence`/`VerificationRun` records (`bdc913b09f65`). See [docs/PHASE14_EVIDENCE_VERIFICATION_DESIGN.md](docs/PHASE14_EVIDENCE_VERIFICATION_DESIGN.md).
+
 ### Outstanding Limitations and Deferred Guarantees
 
 | Item | Correct Status | Details |

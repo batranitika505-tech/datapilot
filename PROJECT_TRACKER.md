@@ -2,9 +2,9 @@
 
 **Project Name:** DataPilot AI
 **Product Purpose:** Evidence-driven AI data investigation platform (`Question → Plan → Query and retrieve → Analyze → Verify → Explain`)
-**Current Phase:** Phase 13 — Python Statistical Analysis and Machine Learning (Implemented & Tested; Live OpenAI Pending Billing)
-**Current Milestone:** Phases 1–13 Implemented & Tested; Phase 14+ Not Started
-**Overall Progress:** Phases 1–13 Implemented & Verified (Mocked OpenAI + PostgreSQL/pgvector); Live OpenAI Pending Billing
+**Current Phase:** Phase 14 — Evidence and Verification Engine (Implemented & Tested; Live OpenAI Pending Billing)
+**Current Milestone:** Phases 1–14 Implemented & Tested; Phase 15+ Not Started
+**Overall Progress:** Phases 1–14 Implemented & Verified (Mocked OpenAI + PostgreSQL/pgvector); Live OpenAI Pending Billing
 **Last Updated:** 2026-12-30
 
 ---
@@ -26,7 +26,8 @@
 | Phase 11 | Combined Database + Document Investigation | Implemented & Audited (Live OpenAI Pending Billing) | Coordinates Phase 7 NL-to-SQL and Phase 10 `pgvector` retrieval, deterministic temporal/group/contradiction comparison, grounded synthesis with strict SQL-ID/chunk-ID validation, `CombinedInvestigation` persistence (`41c1dca2815f`), and 20-scenario NovaLab benchmark. |
 | Phase 12 | Investigation Planner & Controlled Orchestration | Implemented & Audited (Live OpenAI Pending Billing) | Strict `InvestigationRoute` routing, validated DAG planner (`StepType` enum, max 8 steps), checkpointed executor (`investigation_steps`, `investigation_step_attempts`, `00f240f5a3da`), partial document fallback, deterministic `SELECT FOR UPDATE` concurrent-resume (`717f066`), and source-drift detection. |
 | Phase 13 | Python Statistical Analysis & Machine Learning | Implemented & Tested (Live OpenAI Pending Billing) | Approved 9-tool registry (`descriptive_statistics`, `missing_value_analysis`, `correlation_analysis`, `group_comparison`, `distribution_analysis`, `outlier_detection`, `trend_analysis`, `linear_regression`, `anomaly_detection`), `AnalysisRun` persistence (`4e2cc39ce92c`), `/api/analysis/*`, Phase 12 `statistical_analysis` integration, and deferred forecasting. |
-| Future | Phase 14+ (Verification Engine, Frontend, Auth) | Not Started | Planned future phases; not yet implemented. |
+| Phase 14 | Evidence and Verification Engine | Implemented & Tested (Live OpenAI Pending Billing) | Persistent `Finding`, `EvidenceRecord`, `FindingEvidence`, and `VerificationRun` (`bdc913b09f65`), deterministic SQL/numeric/chart/document/statistical verification, atomic claim decomposition, advisory `verify_claim_semantics`, and `/api/investigations/{id}/verify` + `/api/findings/{id}/*` APIs. |
+| Future | Phase 15+ (Frontend, Auth/RBAC) | Not Started | Planned future phases; not yet implemented. |
 
 ---
 
@@ -214,8 +215,19 @@
 
 ---
 
+## Phase 14 — Evidence and Verification Engine (Implemented & Tested; Live OpenAI Pending Billing)
+
+- **Status:** Tested (Mocked OpenAI + real PostgreSQL 18.4/`pgvector` v0.8.1)
+- **Milestones:**
+  - [x] 14.1 — Initial audit & design (`docs/PHASE14_INITIAL_AUDIT.md`, `docs/PHASE14_EVIDENCE_VERIFICATION_DESIGN.md`, `ADR-020`) — `aab96d0`
+  - [x] 14.2 — Persistent models & Alembic migration (`Finding`, `EvidenceRecord`, `FindingEvidence`, `VerificationRun`, `bdc913b09f65`) — `8bcdf64`
+  - [x] 14.3 — Deterministic verification, atomic claim decomposition, advisory `verify_claim_semantics`, and verification APIs (`/api/investigations/{id}/verify`, `/api/findings/{id}/*`) — `e56e955`
+  - [x] 14.4 — Verification, security/scope, migration, and full regression tests (`test_phase14_evidence_and_verification.py`, `test_migrations.py`) — `37bc2df`
+
+---
+
 ## Progress Summary
 
-- **Completed & Tested:** Phases 1–13 (mocked OpenAI + real PostgreSQL/`pgvector` suite: 213 passed, 0 failed, 2 skipped)
+- **Completed & Tested:** Phases 1–14 (mocked OpenAI + real PostgreSQL/`pgvector` suite: 218 run, 216 passed, 0 failed, 2 skipped)
 - **Deferred:** Multi-user isolation / RBAC (Phase 16)
 - **Pending External Dependency:** Live OpenAI API verification (awaiting OpenAI Platform billing credits)

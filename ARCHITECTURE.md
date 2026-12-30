@@ -1,6 +1,6 @@
 # DataPilot AI — Architecture
 
-This document distinguishes **Implemented Architecture** (Phases 1–9) from **Planned / Deferred Architecture** (Phase 10 and beyond).
+This document distinguishes **Implemented Architecture** (Phases 1–14) from **Planned / Deferred Architecture** (Phases 15–16).
 
 ---
 
@@ -129,10 +129,8 @@ flowchart TB
 
 ## 4. Planned / Deferred Architecture (Future Phases)
 
-- User authentication, authorization, and multi-tenant RBAC (Phase 16 — `investigations`, `query_executions`, and `natural_language_queries` will enforce principal ownership here)
-- Python-based statistical/analytical execution layer
-- Combined SQL + RAG multi-step investigation orchestration
-- Next.js / React / Tailwind / Recharts frontend
+- Next.js / React / Tailwind / Recharts frontend (Phase 15)
+- User authentication, authorization, and multi-tenant RBAC (Phase 16 — `investigations`, `query_executions`, `natural_language_queries`, and `findings` will enforce principal ownership here)
 
 ---
 

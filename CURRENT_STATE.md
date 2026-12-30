@@ -2,15 +2,15 @@
 
 **Last Updated:** 2026-12-30
 **Current Branch:** `main`
-**Latest Verified Commit:** `fa9d24c` (Phase 13 statistical analysis & ML implementation)
+**Latest Verified Commit:** `37bc2df` (Phase 14 verification, security, and migration tests)
 **Uncommitted Changes:** None (clean tracked working tree; nothing pushed to GitHub)
-**Current Phase / Milestone:** Phase 13 — Python Statistical Analysis and Machine Learning (Implemented & Tested; Live OpenAI Pending Billing)
+**Current Phase / Milestone:** Phase 14 — Evidence and Verification Engine (Implemented & Tested; Live OpenAI Pending Billing)
 
 ---
 
 ## 1. Project Overview
 
-DataPilot AI is an evidence-driven AI data investigation platform built as a synchronous FastAPI monolith backed by PostgreSQL 18.4, `pgvector` v0.8.1, SQLAlchemy 2.0, Alembic, `scipy==1.18.1`, and `scikit-learn==1.10.0`. Phases 1–13 are implemented and verified (mocked OpenAI + real PostgreSQL/`pgvector`), covering CSV ingestion/profiling, external PostgreSQL connections, schema discovery, CSV-to-PostgreSQL ingestion, restricted read-only SQL execution, semantic context retrieval, NL-to-SQL, query history/reruns, automatic visualizations, document RAG, combined SQL+document investigation, controlled multi-step orchestration, and approved Python statistical/ML analysis. Phases 14–16 remain future work.
+DataPilot AI is an evidence-driven AI data investigation platform built as a synchronous FastAPI monolith backed by PostgreSQL 18.4, `pgvector` v0.8.1, SQLAlchemy 2.0, Alembic, `scipy==1.18.1`, and `scikit-learn==1.10.0`. Phases 1–14 are implemented and verified (mocked OpenAI + real PostgreSQL/`pgvector`), covering CSV ingestion/profiling, external PostgreSQL connections, schema discovery, CSV-to-PostgreSQL ingestion, restricted read-only SQL execution, semantic context retrieval, NL-to-SQL, query history/reruns, automatic visualizations, document RAG, combined SQL+document investigation, controlled multi-step orchestration, approved Python statistical/ML analysis, and deterministic + advisory evidence verification. Phases 15–16 remain future work.
 
 ---
 
@@ -109,7 +109,7 @@ backend/app/
   TEST_DATABASE_URL="postgresql+psycopg://postgres:<password>@localhost:5432/datapilot_test" \
   PYTHONPATH=backend .venv/bin/python -m unittest discover -s tests -v
   ```
-- **Latest Verified Result:** **215 tests run — 213 passed, 0 failed, 2 skipped** (mocked OpenAI + real PostgreSQL 18.4 / `pgvector` v0.8.1 + `scipy`/`scikit-learn` integration tests: verified; billing exhaustion: correctly handled; live OpenAI smoke, E2E NL-SQL, and live embedding/RAG/combined/orchestration calls: pending successful API billing).
+- **Latest Verified Result:** **218 tests run — 216 passed, 0 failed, 2 skipped** (mocked OpenAI + real PostgreSQL 18.4 / `pgvector` v0.8.1 + `scipy`/`scikit-learn` + Phase 14 evidence verification tests: verified; billing exhaustion: correctly handled; live OpenAI smoke, E2E NL-SQL, and live embedding/RAG/combined/orchestration calls: pending successful API billing).
 
 ---
 
