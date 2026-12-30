@@ -1,16 +1,16 @@
 # DataPilot AI — Current State
 
-**Last Updated:** 2026-12-30
+**Last Updated:** 2026-12-31
 **Current Branch:** `main`
-**Latest Verified Commit:** `96b7ca4` (Phase 15 audit corrections: D-01..D-05, ESLint, expanded Vitest suite, and API timeout)
-**Uncommitted Changes:** None (clean tracked working tree; nothing pushed to GitHub)
-**Current Phase / Milestone:** Phase 15 — Complete Frontend (Implemented & Tested; Live OpenAI Pending Billing)
+**Latest Verified Commit:** `ba35f25` (Phase 16 security audit fix: atomic reset-token locking)
+**Uncommitted Changes:** Documentation updates in progress (nothing pushed to GitHub)
+**Current Phase / Milestone:** Phase 16 — Authentication, Authorization, User Ownership & Operational Security (Completed & Audited; Live OpenAI Pending Billing)
 
 ---
 
 ## 1. Project Overview
 
-DataPilot AI is an evidence-driven AI data investigation platform built as a synchronous FastAPI monolith (PostgreSQL 18.4, `pgvector` v0.8.1, SQLAlchemy 2.0, Alembic, `scipy==1.18.1`, `scikit-learn==1.10.0`) paired with a Next.js 15 / React 19 / TypeScript / Tailwind CSS / Recharts frontend in `frontend/`. Phases 1–15 are implemented and verified (mocked OpenAI + real PostgreSQL/`pgvector` + Vitest + live Next.js/FastAPI proxy). Phase 16 (Authentication & RBAC) remains future work.
+DataPilot AI is an evidence-driven AI data investigation platform built as a synchronous FastAPI monolith (PostgreSQL 18.4, `pgvector` v0.8.1, SQLAlchemy 2.0, Alembic, `scipy==1.18.1`, `scikit-learn==1.10.0`) paired with a Next.js 15 / React 19 / TypeScript / Tailwind CSS / Recharts frontend in `frontend/`. Phases 1–16 are implemented and verified (Scrypt + HttpOnly cookie/CSRF + Bearer auth, RBAC, `owner_id` multi-user isolation, mocked OpenAI + real PostgreSQL/`pgvector` + Vitest + Next.js production build).
 
 ---
 
@@ -45,7 +45,7 @@ backend/app/
 ## 3. Existing Application Database Design & Migrations
 
 - **Database Engine:** PostgreSQL 18.4 via `postgresql+psycopg` (`SQLAlchemy==2.1.8`) with `pgvector` v0.8.1 (`pgvector==0.5.1`).
-- **Alembic Head:** `bdc913b09f65` (`create evidence verification tables`, revising `4e2cc39ce92c` -> `00f240f5a3da` -> `41c1dca2815f` -> `0a273f03d535` -> `fbf7cd1dd885` -> `19d5e7bdd298` -> `b2a5a8399cea` -> `aa03e3bf9a4c` -> `dd874c78b736` -> `ded6ebb3354e` -> `44aa0e9b2789` -> `74a2d4b2a52c` -> `f424885817e6`).
+- **Alembic Head:** `3574526b3a92` (`add auth tables and user ownership columns`, revising `bdc913b09f65` -> `4e2cc39ce92c` -> `00f240f5a3da` -> `41c1dca2815f` -> `0a273f03d535` -> `fbf7cd1dd885` -> `19d5e7bdd298` -> `b2a5a8399cea` -> `aa03e3bf9a4c` -> `dd874c78b736` -> `ded6ebb3354e` -> `44aa0e9b2789` -> `74a2d4b2a52c` -> `f424885817e6`).
 - **Managed Data Schema:** `datapilot_data` (stores imported CSV PostgreSQL tables).
 - **Tables (`public` schema):**
   - `public.datasets`
@@ -109,7 +109,7 @@ backend/app/
   TEST_DATABASE_URL="postgresql+psycopg://postgres:<password>@localhost:5432/datapilot_test" \
   PYTHONPATH=backend .venv/bin/python -m unittest discover -s tests -v
   ```
-- **Latest Verified Result:** **Backend: 220 tests run — 218 passed, 0 failed, 2 skipped** (opt-in `RUN_LIVE_OPENAI_TESTS=1`); **Frontend: 14/14 Vitest passed**, `npm run lint` (`0` warnings/errors), `tsc --noEmit` (`0` errors), `next build` (`0` errors), and live Next.js + FastAPI proxy `200` verification. Actual live OpenAI execution remains unverified due to API billing exhaustion; headless Playwright responsive viewport testing was not run (Playwright not installed).
+- **Latest Verified Result:** **Backend: 225 tests run — 223 passed, 0 failed, 2 skipped** (opt-in `RUN_LIVE_OPENAI_TESTS=1`); **Frontend: 21/21 Vitest passed**, `npm run lint` (`0` warnings/errors), `tsc --noEmit` (`0` errors), and `next build` (`0` errors, 13 routes). Actual live OpenAI execution remains unverified due to API billing exhaustion; headless Playwright responsive viewport testing was not run (Playwright not installed).
 
 ---
 
@@ -117,7 +117,9 @@ backend/app/
 
 | Item | Correct Status |
 | :--- | :--- |
-| Multi-user isolation | Deferred to Phase 16 (single-user/local-development boundary; no fake ownership fields) |
+| Multi-user isolation | Implemented in Phase 16 (`owner_id` enforced across all 11 top-level resource tables; legacy `owner_id IS NULL` records hidden until claimed by `admin`) |
+| Email self-service password reset | Deferred (no email provider configured; admin-assisted single-use hashed reset tokens implemented) |
+| Distributed rate limiting | Process-local `InMemoryRateLimiter` (Redis-backed distributed rate limiting deferred) |
 | Historical schema reconstruction | Fingerprint available; full reconstruction unavailable unless snapshots are implemented |
 | Interrupted-running investigation recovery | `status == "running"` returns `409 Conflict` without lease/heartbeat expiration |
 | Automatic Phase 12-to-14 verification | Available via dedicated API; automatic orchestration integration remaining | Phase 14 `verify_investigation_findings` is available through `/api/investigations/{id}/verify` and `/api/findings/*`; Phase 12 `investigation_executor.py` `EVIDENCE_VALIDATION` still performs lightweight evidence-ID-set validation |

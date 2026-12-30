@@ -2,10 +2,10 @@
 
 **Project Name:** DataPilot AI
 **Product Purpose:** Evidence-driven AI data investigation platform (`Question → Plan → Query and retrieve → Analyze → Verify → Explain`)
-**Current Phase:** Phase 15 — Complete Frontend (Implemented & Tested; Live OpenAI Pending Billing)
-**Current Milestone:** Phases 1–15 Implemented & Tested; Phase 16 (Auth/RBAC) Deferred
-**Overall Progress:** Phases 1–15 Implemented & Verified (Next.js + Vitest + Mocked OpenAI + PostgreSQL/pgvector); Live OpenAI Pending Billing
-**Last Updated:** 2026-12-30
+**Current Phase:** Phase 16 — Authentication, Authorization, User Ownership & Operational Security (Implemented & Audited; Live OpenAI Pending Billing)
+**Current Milestone:** Phases 1–16 Implemented & Verified; Live OpenAI Pending Billing
+**Overall Progress:** Phases 1–16 Implemented & Verified (FastAPI Auth/RBAC/IDOR Isolation + Next.js + Vitest + Mocked OpenAI + PostgreSQL/pgvector); Live OpenAI Pending Billing
+**Last Updated:** 2026-12-31
 
 ---
 
@@ -28,7 +28,7 @@
 | Phase 13 | Python Statistical Analysis & Machine Learning | Implemented & Tested (Live OpenAI Pending Billing) | Approved 9-tool registry (`descriptive_statistics`, `missing_value_analysis`, `correlation_analysis`, `group_comparison`, `distribution_analysis`, `outlier_detection`, `trend_analysis`, `linear_regression`, `anomaly_detection`), `AnalysisRun` persistence (`4e2cc39ce92c`), `/api/analysis/*`, Phase 12 `statistical_analysis` integration, and deferred forecasting. |
 | Phase 14 | Evidence and Verification Engine | Implemented & Tested (Live OpenAI Pending Billing) | Persistent `Finding`, `EvidenceRecord`, `FindingEvidence`, and `VerificationRun` (`bdc913b09f65`), deterministic SQL/numeric/chart/document/statistical verification, atomic claim decomposition, advisory `verify_claim_semantics`, and `/api/investigations/{id}/verify` + `/api/findings/{id}/*` APIs. |
 | Phase 15 | Complete Frontend | Implemented & Tested (Live OpenAI Pending Billing) | Next.js 15 + React 19 + TypeScript + Tailwind CSS + Recharts application in `frontend/` covering Overview (`/`), Investigations (`/investigations`, `/investigations/[id]` with 7 tabs & "Why do you believe this?" drawer), Data Sources (`/data-sources`), Documents (`/documents`), Query History (`/history`), and Analysis (`/analysis`). |
-| Future | Phase 16 (Auth/RBAC) | Not Started | Multi-user authentication and RBAC; deferred. |
+| Phase 16 | Authentication, Authorization, User Ownership & Operational Security | Completed & Audited | Scrypt password hashing, HttpOnly session cookies + CSRF double-submit + Bearer auth, RBAC (`admin`, `analyst`, `viewer`), `owner_id` multi-user isolation across all 11 top-level resource tables (`3574526b3a92`), rate limiting, audit logging, `bootstrap_admin.py`, frontend login/register/reset/admin UI, and 2-user IDOR/RBAC/migration test suite. |
 
 ---
 

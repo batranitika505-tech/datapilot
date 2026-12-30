@@ -240,3 +240,11 @@ This is an append-only log of key architectural and security decisions. Existing
   2. Proxy `/api/datasets/`, `/api/:path*`, and `/health/:path*` to `BACKEND_URL` (default `http://127.0.0.1:8000`) via `next.config.ts` `rewrites` when `NEXT_PUBLIC_API_BASE_URL` is unset, avoiding unnecessary backend CORS changes while preserving direct-origin configurability.
   3. Enforce strict UI honesty: never persist DB passwords in browser storage, never render document passages as raw HTML, and distinguish investigation completion from explicit Phase 14 verification (`Awaiting Verification`).
 - **Status:** Accepted
+
+
+---
+
+## ADR-022: Phase 16 Authentication, RBAC, User Ownership, and Operational Security
+- **Context:** Phases 1–15 operated under a single-user local boundary without authentication or multi-user data isolation.
+- **Decision:** Implement Scrypt (`N=2^15, r=8, p=1`) password hashing, opaque SHA-256-hashed sessions stored in `user_sessions` (HttpOnly `datapilot_session` cookie + `X-CSRF-Token` double-submit for browsers, plus `Authorization: Bearer` for API clients), RBAC (`admin`, `analyst`, `viewer`), and nullable `owner_id` (`ON DELETE SET NULL`) across all 11 top-level resource tables (`database_connections`, `datasets`, `documents`, `query_executions`, `natural_language_queries`, `investigations`, `combined_investigations`, `analysis_runs`, `findings`, `evidence_records`, `verification_runs`). Cross-user or unclaimed legacy (`owner_id IS NULL`) resource access returns `404` to avoid enumeration; admins can explicitly claim legacy records via `POST /api/auth/admin/claim-legacy`. Because no email provider is configured, password resets use admin-issued single-use hashed tokens (`with_for_update()`).
+- **Status:** Accepted

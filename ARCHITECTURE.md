@@ -1,6 +1,6 @@
 # DataPilot AI — Architecture
 
-This document distinguishes **Implemented Architecture** (Phases 1–15) from **Planned / Deferred Architecture** (Phase 16).
+This document describes the **Implemented Architecture** across Phases 1–16 (FastAPI backend, PostgreSQL + `pgvector`, Next.js frontend, and Phase 16 authentication/RBAC/user isolation).
 
 ---
 

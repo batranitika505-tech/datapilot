@@ -4,6 +4,18 @@ All notable verified changes to the project are documented in this file.
 
 ---
 
+## [Phase 16 Completed — Authentication, Authorization, User Ownership, and Operational Security] — 2026-12-31
+
+### Added
+- **Design & Architecture** (`docs/PHASE16_AUTHENTICATION_AUTHORIZATION_DESIGN.md`, `ADR-022`, `b3b76d6`): Defined Scrypt password hashing, HttpOnly cookie + CSRF double-submit + Bearer token session authentication, RBAC (`admin`, `analyst`, `viewer`), and `owner_id` isolation across all 11 top-level resource tables.
+- **Auth Models, Ownership Columns & Migration** (`backend/app/models/auth.py`, `backend/app/config.py`, Alembic `3574526b3a92`, `8cbafb2`): Added `users`, `user_sessions`, `password_reset_tokens`, and `security_audit_logs` plus nullable indexed `owner_id` (`ON DELETE SET NULL`) on all 11 top-level resource tables and owner-scoped uniqueness (`uq_database_connections_owner_name`, `uq_documents_owner_filename_version`).
+- **Auth Services, Dependencies, Rate Limiter & Admin CLI** (`backend/app/services/security.py`, `backend/app/services/auth.py`, `backend/app/api/deps.py`, `backend/app/api/auth.py`, `scripts/bootstrap_admin.py`, `487ccd6`, `ba35f25`): Implemented `/api/auth/*` endpoints, `InMemoryRateLimiter`, `SecurityAuditLog` recording, admin legacy-claim (`POST /api/auth/admin/claim-legacy`), single-use `with_for_update()` password reset tokens, and `bootstrap_admin.py`.
+- **Backend RBAC & Ownership Enforcement** (`5fc5c98`): Enforced `get_current_user` / `require_analyst_or_admin` / `require_admin` and `owner_id` filtering across all routers and services, returning `404` on cross-user or unclaimed legacy access; fixed `uq_documents_owner_filename_version` concurrent retry detection.
+- **Frontend Auth & Protected Routes** (`bfe8584`): Added `AuthProvider`, `/login`, `/register`, `/reset-password`, `/admin` security console, `ApplicationShell` user/role/sign-out integration, `credentials: "include"` + automatic `X-CSRF-Token` + `401` redirect handling in `client.ts`, and `DocumentChunkListResponse` unwrapping in `documents.ts`.
+- **Security & Regression Testing** (`tests/test_phase16_auth_and_isolation.py`, `tests/test_migrations.py`, `frontend/src/test/auth.test.tsx`, `584fa50`): Verified 2-user IDOR isolation across all 11 resource types and child endpoints, RBAC, CSRF, rate limiting, disabled users, reset-token single-use, and migration upgrade/downgrade (`225` backend tests run: `223` passed, `0` failed, `2` skipped; `21/21` frontend Vitest passed).
+
+---
+
 ## [Phase 15 Completed — Complete Frontend] — 2026-12-30
 
 ### Added

@@ -354,6 +354,20 @@ SET datapilot.managed_schema_ingestion_role = 'custom_ingestion_login';
 
 ---
 
+## Authentication, RBAC & Operational Security (Phase 16)
+
+All non-system API endpoints require authentication via either an `HttpOnly` session cookie (`datapilot_session` + `X-CSRF-Token` double-submit on mutating requests) or `Authorization: Bearer <token>`. Roles are `admin`, `analyst`, and `viewer` (`viewer` is read-only; `admin` manages users, roles, password reset tokens, legacy record claiming, and audit logs).
+
+- **Bootstrap the initial admin user:**
+  ```bash
+  PYTHONPATH=backend .venv/bin/python scripts/bootstrap_admin.py \
+    --email admin@example.com --display-name "Admin"
+  ```
+- **Claim legacy pre-Phase 16 (`owner_id IS NULL`) records:** Sign in as `admin` and invoke `POST /api/auth/admin/claim-legacy` (or click **Claim Legacy Unowned Records** in `/admin`).
+- **Backup & Recovery:** Back up the PostgreSQL database (`pg_dump`), `DATAPILOT_ENCRYPTION_KEY`, and uploaded file directories (`data/uploads/`, `data/documents/`) together. Restoring without `DATAPILOT_ENCRYPTION_KEY` will prevent decrypting stored external database credentials.
+
+---
+
 ## Testing & Test Safety
 
 Execute tests from the repository root with the virtual environment activated (`source .venv/bin/activate`) and `PYTHONPATH=backend`. Integration tests require `TEST_DATABASE_URL` ending in `_test` and automatically abort if it matches the development database.
