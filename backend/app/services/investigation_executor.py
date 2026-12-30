@@ -171,6 +171,7 @@ def _execute_single_step(
                     max_rows=max_rows,
                 ),
                 provider=llm_provider,
+                owner_id=inv.owner_id,
             )
         except (NLSQLConfigurationError, NLSQLValidationError) as exc:
             raise StepExecutionError(exc.category, exc.message, retryable=False) from exc
@@ -207,6 +208,7 @@ def _execute_single_step(
                 document_ids=doc_ids,
                 document_version=doc_version,
                 top_k=top_k,
+                owner_id=inv.owner_id,
             )
         except EmbeddingProviderError as exc:
             raise StepExecutionError(
@@ -323,6 +325,7 @@ def _execute_single_step(
                 investigation_id=inv.id,
                 parameters=params,
             ),
+            owner_id=inv.owner_id,
         )
         if analysis_res.status != "completed":
             raise StepExecutionError(
@@ -624,9 +627,23 @@ def orchestrate_investigation(
     request: OrchestrateInvestigationRequest,
     llm_provider: LLMProvider | None = None,
     embedding_provider: EmbeddingProvider | None = None,
+    owner_id: uuid.UUID | None = None,
 ) -> OrchestratedInvestigationResponse:
     if request.connection_id is not None:
-        get_connection(db, request.connection_id)
+        get_connection(db, request.connection_id, owner_id=owner_id)
+    if owner_id is not None and request.document_ids:
+        owned_docs = set(
+            db.execute(
+                select(Document.id).where(
+                    Document.id.in_(request.document_ids),
+                    Document.owner_id == owner_id,
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if len(owned_docs) != len(set(request.document_ids)):
+            raise InvestigationNotFoundError("not_found", "Document not found.")
 
     decision = route_investigation_question(
         question=request.question,
@@ -646,6 +663,7 @@ def orchestrate_investigation(
     }
 
     inv = Investigation(
+        owner_id=owner_id,
         title=(request.title.strip() if request.title and request.title.strip() else request.question[:120]),
         original_question=request.question,
         connection_id=request.connection_id,
@@ -731,9 +749,11 @@ def _compute_source_drift_warnings(db: Session, inv: Investigation) -> list[str]
 def get_investigation_plan(
     db: Session,
     investigation_id: uuid.UUID,
+    *,
+    owner_id: uuid.UUID | None = None,
 ) -> InvestigationPlanResponse:
     inv = db.get(Investigation, investigation_id)
-    if inv is None:
+    if inv is None or (owner_id is not None and inv.owner_id != owner_id):
         raise InvestigationNotFoundError("not_found", "Investigation not found.")
     steps = list(
         db.execute(
@@ -781,13 +801,14 @@ def resume_investigation(
     *,
     llm_provider: LLMProvider | None = None,
     embedding_provider: EmbeddingProvider | None = None,
+    owner_id: uuid.UUID | None = None,
 ) -> OrchestratedInvestigationResponse:
     inv = db.execute(
         select(Investigation)
         .where(Investigation.id == investigation_id)
         .with_for_update()
     ).scalar_one_or_none()
-    if inv is None:
+    if inv is None or (owner_id is not None and inv.owner_id != owner_id):
         raise InvestigationNotFoundError("not_found", "Investigation not found.")
 
     drift_warnings = _compute_source_drift_warnings(db, inv)

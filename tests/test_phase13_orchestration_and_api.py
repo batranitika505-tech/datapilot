@@ -122,6 +122,7 @@ class TestPhase13OrchestrationAndAPI(unittest.TestCase, DatasetAPITestBase):
                 DatabaseConnection(
                     id=cls.conn_id,
                     name=f"NovaLab P13 {cls.schema}",
+                    owner_id=cls.test_user_id,
                     host=u.host or "localhost",
                     port=u.port or 5432,
                     database_name=u.database or "datapilot_test",
@@ -171,6 +172,7 @@ class TestPhase13OrchestrationAndAPI(unittest.TestCase, DatasetAPITestBase):
                 ),
                 embedding_provider=_NovaLabP13Embedder(),
                 storage_dir=self.doc_dir,
+                owner_id=self.test_user_id,
             )
             self.doc_id = doc.id
 

@@ -183,6 +183,7 @@ class TestPhase12OrchestrationAndRecovery(unittest.TestCase, DatasetAPITestBase)
                 DatabaseConnection(
                     id=cls.conn_id,
                     name=f"NovaLab P12 {cls.schema}",
+                    owner_id=cls.test_user_id,
                     host=u.host or "localhost",
                     port=u.port or 5432,
                     database_name=u.database or "datapilot_test",
@@ -230,6 +231,7 @@ class TestPhase12OrchestrationAndRecovery(unittest.TestCase, DatasetAPITestBase)
                 ),
                 embedding_provider=_NovaLabP12Embedder(),
                 storage_dir=self.doc_dir,
+                owner_id=self.test_user_id,
             )
             self.doc_id = doc.id
 
@@ -334,6 +336,7 @@ class TestPhase12OrchestrationAndRecovery(unittest.TestCase, DatasetAPITestBase)
                 ),
                 embedding_provider=_NovaLabP12Embedder(),
                 storage_dir=self.doc_dir,
+                owner_id=self.test_user_id,
             )
 
         reuse_embedder = _NovaLabP12Embedder()
@@ -587,6 +590,7 @@ class TestPhase12OrchestrationAndRecovery(unittest.TestCase, DatasetAPITestBase)
                 ),
                 embedding_provider=_NovaLabP12Embedder(),
                 storage_dir=self.doc_dir,
+                owner_id=self.test_user_id,
             )
             other_chunk_id = str(
                 db.execute(

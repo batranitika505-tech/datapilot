@@ -271,6 +271,7 @@ class TestPhase11CombinedInvestigation(unittest.TestCase, DatasetAPITestBase):
                 DatabaseConnection(
                     id=cls.conn_id,
                     name=f"NovaLab P11 {cls.schema}",
+                    owner_id=cls.test_user_id,
                     host=u.host or "localhost",
                     port=u.port or 5432,
                     database_name=u.database or "datapilot_test",
@@ -314,6 +315,7 @@ class TestPhase11CombinedInvestigation(unittest.TestCase, DatasetAPITestBase):
                 ),
                 embedding_provider=_NovaLabEmbedder(),
                 storage_dir=self.doc_dir,
+                owner_id=self.test_user_id,
             )
             self.doc_v2 = upload_and_ingest_document(
                 db,
@@ -323,6 +325,7 @@ class TestPhase11CombinedInvestigation(unittest.TestCase, DatasetAPITestBase):
                 ),
                 embedding_provider=_NovaLabEmbedder(),
                 storage_dir=self.doc_dir,
+                owner_id=self.test_user_id,
             )
             self.doc_v1_id = self.doc_v1.id
             self.doc_v2_id = self.doc_v2.id

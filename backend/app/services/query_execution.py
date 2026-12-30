@@ -427,8 +427,10 @@ def _persist_query_execution(
     schema_snapshot_note: str | None = None,
     dataset_provenance_json: list[dict[str, Any]] | None = None,
     result_size_bytes: int | None = None,
+    owner_id: uuid.UUID | None = None,
 ) -> QueryExecution:
     record = QueryExecution(
+        owner_id=owner_id,
         connection_id=connection_id,
         target_type=target_type,
         sql_text=sql_text,
@@ -481,6 +483,7 @@ def execute_query(
     query_source: str = "manual",
     original_question: str | None = None,
     generated_sql: str | None = None,
+    owner_id: uuid.UUID | None = None,
 ) -> QueryExecution:
     """
     Validate and execute a read-only SQL query against either the managed datapilot_data
@@ -494,10 +497,11 @@ def execute_query(
     # 1. Resolve target connection & investigation first
     conn_model: DatabaseConnection | None = None
     if connection_id is not None:
-        conn_model = get_connection(db, connection_id)
+        conn_model = get_connection(db, connection_id, owner_id=owner_id)
 
     if investigation_id is not None:
-        if db.get(Investigation, investigation_id) is None:
+        inv = db.get(Investigation, investigation_id)
+        if inv is None or (owner_id is not None and inv.owner_id != owner_id):
             raise QueryConfigurationError("invalid_investigation", "Investigation not found.")
 
     conn_snapshot = _build_connection_snapshot(conn_model, target_type)
@@ -523,6 +527,7 @@ def execute_query(
         "connection_snapshot_json": conn_snapshot,
         "schema_fingerprint": schema_fp,
         "schema_snapshot_note": schema_note,
+        "owner_id": owner_id,
         "dataset_provenance_json": dataset_prov or None,
     }
 
@@ -730,14 +735,16 @@ def execute_query(
         raise QueryExecutionError(category, safe_msg, execution_id=record.id) from exc
 
 
-def get_query_execution(db: Session, query_id: uuid.UUID) -> QueryExecution:
+def get_query_execution(
+    db: Session, query_id: uuid.UUID, *, owner_id: uuid.UUID | None = None
+) -> QueryExecution:
     """Retrieve a single query execution record by ID."""
     try:
         record = db.get(QueryExecution, query_id)
     except SQLAlchemyError as exc:
         raise QueryExecutionError("database_error", "Failed to retrieve query execution.") from exc
 
-    if record is None:
+    if record is None or (owner_id is not None and record.owner_id != owner_id):
         raise QueryNotFoundError("Query execution not found.")
     return record
 
@@ -754,10 +761,13 @@ def list_query_history(
     end_date: datetime | None = None,
     limit: int = 20,
     offset: int = 0,
+    owner_id: uuid.UUID | None = None,
 ) -> tuple[list[QueryExecution], int]:
     """List lightweight query execution history with filtering, ordering, and pagination."""
     try:
         base_filter = []
+        if owner_id is not None:
+            base_filter.append(QueryExecution.owner_id == owner_id)
         if connection_id is not None:
             base_filter.append(QueryExecution.connection_id == connection_id)
         if investigation_id is not None:
@@ -908,6 +918,7 @@ def rerun_query_execution(
     *,
     parameters: list[Any] | None = None,
     investigation_id: uuid.UUID | None = None,
+    owner_id: uuid.UUID | None = None,
 ) -> QueryExecution:
     """
     Safely rerun an eligible historical QueryExecution:
@@ -917,7 +928,7 @@ def rerun_query_execution(
     - Executes through Phase 5 restricted execution, creating a new linked QueryExecution
     - Never modifies the original QueryExecution record
     """
-    original = get_query_execution(db, query_id)
+    original = get_query_execution(db, query_id, owner_id=owner_id)
     eligibility = evaluate_rerun_eligibility(db, original)
     if not eligibility.connection_available:
         raise QueryConfigurationError(
@@ -969,4 +980,5 @@ def rerun_query_execution(
         query_source="rerun",
         original_question=original.original_question,
         generated_sql=original.generated_sql,
+        owner_id=owner_id if owner_id is not None else original.owner_id,
     )

@@ -158,6 +158,7 @@ class TestPhase14EvidenceVerificationIntegration(unittest.TestCase, DatasetAPITe
                 DatabaseConnection(
                     id=cls.conn_id,
                     name=f"NovaLab P14 {cls.schema}",
+                    owner_id=cls.test_user_id,
                     host=u.host or "localhost",
                     port=u.port or 5432,
                     database_name=u.database or "datapilot_test",
@@ -214,6 +215,7 @@ class TestPhase14EvidenceVerificationIntegration(unittest.TestCase, DatasetAPITe
                 ),
                 embedding_provider=_P14Embedder(),
                 storage_dir=self.doc_dir,
+                owner_id=self.test_user_id,
             )
             self.doc_b = upload_and_ingest_document(
                 db,
@@ -223,6 +225,7 @@ class TestPhase14EvidenceVerificationIntegration(unittest.TestCase, DatasetAPITe
                 ),
                 embedding_provider=_P14Embedder(),
                 storage_dir=self.doc_dir,
+                owner_id=self.test_user_id,
             )
             self.chunk_a_id = db.execute(
                 select(DocumentChunk.id).where(DocumentChunk.document_id == self.doc_a.id)
@@ -231,13 +234,14 @@ class TestPhase14EvidenceVerificationIntegration(unittest.TestCase, DatasetAPITe
                 select(DocumentChunk.id).where(DocumentChunk.document_id == self.doc_b.id)
             ).scalar_one()
 
-            self.inv = Investigation(title="P14 Test Inv", connection_id=self.conn_id, status="active")
-            self.other_inv = Investigation(title="Other Inv", connection_id=self.conn_id, status="active")
+            self.inv = Investigation(title="P14 Test Inv", connection_id=self.conn_id, owner_id=self.test_user_id, status="active")
+            self.other_inv = Investigation(title="Other Inv", connection_id=self.conn_id, owner_id=self.test_user_id, status="active")
             db.add_all([self.inv, self.other_inv])
             db.flush()
 
             now_utc = datetime.now(timezone.utc)
             self.qe_ok = QueryExecution(
+                owner_id=self.test_user_id,
                 connection_id=self.conn_id,
                 investigation_id=self.inv.id,
                 target_type="external",
@@ -249,6 +253,7 @@ class TestPhase14EvidenceVerificationIntegration(unittest.TestCase, DatasetAPITe
                 row_count=2,
             )
             self.qe_zero = QueryExecution(
+                owner_id=self.test_user_id,
                 connection_id=self.conn_id,
                 investigation_id=self.inv.id,
                 target_type="external",
@@ -260,6 +265,7 @@ class TestPhase14EvidenceVerificationIntegration(unittest.TestCase, DatasetAPITe
                 row_count=0,
             )
             self.qe_fail = QueryExecution(
+                owner_id=self.test_user_id,
                 connection_id=self.conn_id,
                 investigation_id=self.inv.id,
                 target_type="external",
@@ -270,6 +276,7 @@ class TestPhase14EvidenceVerificationIntegration(unittest.TestCase, DatasetAPITe
                 error_message="missing table",
             )
             self.qe_other = QueryExecution(
+                owner_id=self.test_user_id,
                 connection_id=self.conn_id,
                 investigation_id=self.other_inv.id,
                 target_type="external",
@@ -284,6 +291,7 @@ class TestPhase14EvidenceVerificationIntegration(unittest.TestCase, DatasetAPITe
             db.flush()
 
             self.ar_ok = AnalysisRun(
+                owner_id=self.test_user_id,
                 investigation_id=self.inv.id,
                 query_execution_id=self.qe_ok.id,
                 connection_id=self.conn_id,
@@ -517,6 +525,7 @@ class TestPhase14EvidenceVerificationIntegration(unittest.TestCase, DatasetAPITe
                 ),
                 embedding_provider=_P14Embedder(),
                 storage_dir=self.doc_dir,
+                owner_id=self.test_user_id,
             )
 
         fastapi_app.dependency_overrides.pop(get_verification_llm_provider, None)

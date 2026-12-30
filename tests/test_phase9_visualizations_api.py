@@ -139,6 +139,7 @@ class TestPhase9VisualizationsAPI(unittest.TestCase, DatasetAPITestBase):
 
             conn_obj = DatabaseConnection(
                 name=f"p9-conn-{uuid.uuid4().hex[:8]}",
+                owner_id=self.test_user_id,
                 db_type="postgresql",
                 host=self.test_url.host or "localhost",
                 port=self.test_url.port or 5432,

@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.models.analysis_run import AnalysisRun
 from app.models.investigation import Investigation
+from app.models.query_execution import QueryExecution
 from app.schemas.analysis import AnalysisRunRequest, AnalysisRunResponse, AnalysisToolName
 from app.services.advanced_analysis import run_anomaly_detection, run_linear_regression
 from app.services.analysis_data import load_analysis_dataframe
@@ -69,19 +70,27 @@ def execute_analysis_run(
     db: Session,
     *,
     request: AnalysisRunRequest,
+    owner_id: uuid.UUID | None = None,
 ) -> AnalysisRunResponse:
     """
     Validate an approved analysis tool, prepare bounded data, execute deterministic
     statistical/ML computation, enforce output limits, and persist provenance.
     """
     if request.investigation_id is not None:
-        if db.get(Investigation, request.investigation_id) is None:
+        inv = db.get(Investigation, request.investigation_id)
+        if inv is None or (owner_id is not None and inv.owner_id != owner_id):
             raise AnalysisNotFoundError("investigation_not_found", "Referenced investigation was not found.")
+
+    if request.query_execution_id is not None:
+        qe = db.get(QueryExecution, request.query_execution_id)
+        if qe is None or (owner_id is not None and qe.owner_id != owner_id):
+            raise AnalysisNotFoundError("query_not_found", "Referenced query execution was not found.")
 
     try:
         spec = get_approved_tool(request.tool_name)
     except UnsupportedAnalysisToolError as exc:
         rec = AnalysisRun(
+            owner_id=owner_id,
             investigation_id=request.investigation_id,
             query_execution_id=request.query_execution_id,
             tool_name=request.tool_name,
@@ -194,6 +203,7 @@ def execute_analysis_run(
         )
 
     try:
+        rec.owner_id = owner_id
         db.add(rec)
         db.commit()
         db.refresh(rec)
@@ -203,8 +213,10 @@ def execute_analysis_run(
         raise AnalysisServiceError("database_error", "Failed to persist analysis run.") from exc
 
 
-def get_analysis_run(db: Session, analysis_id: uuid.UUID) -> AnalysisRunResponse:
+def get_analysis_run(
+    db: Session, analysis_id: uuid.UUID, *, owner_id: uuid.UUID | None = None
+) -> AnalysisRunResponse:
     rec = db.get(AnalysisRun, analysis_id)
-    if rec is None:
+    if rec is None or (owner_id is not None and rec.owner_id != owner_id):
         raise AnalysisNotFoundError("not_found", "Analysis run not found.")
     return _to_response(rec)

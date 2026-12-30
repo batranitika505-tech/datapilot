@@ -194,6 +194,7 @@ class TestConnectionServiceIntegration(unittest.TestCase, DatasetAPITestBase):
                 database_name=self.test_url.database,
                 username=self.test_url.username or "postgres",
                 password=raw_pw,
+                owner_id=self.test_user_id,
             )
 
             self.assertIsNotNone(conn.id)
@@ -219,6 +220,7 @@ class TestConnectionServiceIntegration(unittest.TestCase, DatasetAPITestBase):
                     database_name=self.test_url.database,
                     username=self.test_url.username or "postgres",
                     password=raw_pw,
+                    owner_id=self.test_user_id,
                 )
 
     def test_connectivity_success_and_failure_categories(self):

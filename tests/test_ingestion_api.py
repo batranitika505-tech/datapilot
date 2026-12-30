@@ -244,6 +244,7 @@ class TestCSVIngestionAndLineageAPI(unittest.TestCase, DatasetAPITestBase):
             session.add(
                 Dataset(
                     id=ds_id,
+                    owner_id=self.test_user_id,
                     filename="bad_quote.csv",
                     storage_path=f"data/uploads/{ds_id}.csv",
                     total_rows=1,

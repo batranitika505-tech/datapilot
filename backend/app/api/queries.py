@@ -4,7 +4,9 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
+from app.api.deps import get_current_user, require_analyst_or_admin
 from app.database import get_db
+from app.models.auth import User
 from app.schemas.query import (
     QueryExecuteRequest,
     QueryExecutionResponse,
@@ -34,6 +36,7 @@ router = APIRouter(
 def execute_sql_query(
     payload: QueryExecuteRequest,
     db: Session = Depends(get_db),
+    current_user: User = Depends(require_analyst_or_admin),
 ):
     try:
         record = query_service.execute_query(
@@ -42,6 +45,7 @@ def execute_sql_query(
             connection_id=payload.connection_id,
             parameters=payload.parameters,
             investigation_id=payload.investigation_id,
+            owner_id=current_user.id,
         )
         return query_service.build_reopen_response(db, record)
     except ConnectionNotFoundError as exc:
@@ -75,6 +79,7 @@ def get_query_history(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     try:
         items, total = query_service.list_query_history(
@@ -88,6 +93,7 @@ def get_query_history(
             end_date=end_date,
             limit=limit,
             offset=offset,
+            owner_id=current_user.id,
         )
         return QueryHistoryResponse(
             items=[QueryHistoryItem.model_validate(item) for item in items],
@@ -103,9 +109,10 @@ def get_query_history(
 def get_query_execution(
     query_id: uuid.UUID,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     try:
-        record = query_service.get_query_execution(db, query_id)
+        record = query_service.get_query_execution(db, query_id, owner_id=current_user.id)
         return query_service.build_reopen_response(db, record)
     except QueryNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
@@ -118,6 +125,7 @@ def rerun_query_execution(
     query_id: uuid.UUID,
     payload: QueryRerunRequest | None = None,
     db: Session = Depends(get_db),
+    current_user: User = Depends(require_analyst_or_admin),
 ):
     req = payload or QueryRerunRequest()
     try:
@@ -126,6 +134,7 @@ def rerun_query_execution(
             query_id,
             parameters=req.parameters,
             investigation_id=req.investigation_id,
+            owner_id=current_user.id,
         )
         return query_service.build_reopen_response(db, record)
     except QueryNotFoundError as exc:

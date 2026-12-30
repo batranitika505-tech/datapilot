@@ -61,6 +61,7 @@ def run_combined_investigation(
     request: CombinedInvestigationRequest,
     llm_provider: LLMProvider | None = None,
     embedding_provider: EmbeddingProvider | None = None,
+    owner_id: uuid.UUID | None = None,
 ) -> CombinedInvestigationResponse:
     """
     Coordinate Phase 7 NL-to-SQL, Phase 10 pgvector document retrieval,
@@ -73,15 +74,16 @@ def run_combined_investigation(
         )
 
     if request.connection_id is not None:
-        get_connection(db, request.connection_id)
+        get_connection(db, request.connection_id, owner_id=owner_id)
 
     investigation_id = request.investigation_id
     if investigation_id is not None:
         inv = db.get(Investigation, investigation_id)
-        if inv is None:
+        if inv is None or (owner_id is not None and inv.owner_id != owner_id):
             raise InvestigationNotFoundError("Investigation not found.")
     else:
         inv = Investigation(
+            owner_id=owner_id,
             title=(request.title.strip() if request.title and request.title.strip() else request.question[:120]),
             original_question=request.question,
             connection_id=request.connection_id,
@@ -109,7 +111,9 @@ def run_combined_investigation(
             max_rows=request.max_rows,
         )
         try:
-            nl_res = ask_natural_language_question(db, request=nl_req, provider=llm_provider)
+            nl_res = ask_natural_language_question(
+                db, request=nl_req, provider=llm_provider, owner_id=owner_id
+            )
             schema_fp: str | None = None
             if nl_res.query_execution_id is not None:
                 qe_row = db.get(QueryExecution, nl_res.query_execution_id)
@@ -204,6 +208,7 @@ def run_combined_investigation(
                 document_ids=request.document_ids,
                 document_version=request.document_version,
                 top_k=request.top_k,
+                owner_id=owner_id,
             )
             if retrieved_chunks:
                 doc_status = "completed"
@@ -395,6 +400,7 @@ def run_combined_investigation(
 
     record = CombinedInvestigation(
         id=combined_id,
+        owner_id=owner_id,
         investigation_id=investigation_id,
         connection_id=request.connection_id,
         query_execution_id=sql_ev.query_execution_id,
@@ -424,8 +430,10 @@ def run_combined_investigation(
 def get_combined_investigation(
     db: Session,
     combined_id: uuid.UUID,
+    *,
+    owner_id: uuid.UUID | None = None,
 ) -> CombinedInvestigationResponse:
     record = db.get(CombinedInvestigation, combined_id)
-    if record is None:
+    if record is None or (owner_id is not None and record.owner_id != owner_id):
         raise CombinedInvestigationNotFoundError("not_found", "Combined investigation not found.")
     return CombinedInvestigationResponse.model_validate(record.response_payload_json)

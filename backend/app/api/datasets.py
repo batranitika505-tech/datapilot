@@ -5,8 +5,10 @@ import uuid
 from fastapi import APIRouter, Body, Depends, File, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
+from app.api.deps import get_current_user, require_analyst_or_admin
 from app.config import settings
 from app.database import get_db
+from app.models.auth import User
 from app.schemas import (
     DatasetDetail,
     DatasetImportResponse,
@@ -108,7 +110,10 @@ async def _stream_upload_to_temp_file(
 
 
 @router.post("/inspect")
-async def inspect_csv(file: UploadFile = File(...)):
+async def inspect_csv(
+    file: UploadFile = File(...),
+    _current_user: User = Depends(require_analyst_or_admin),
+):
     # 1. Validate filename
     if not file.filename or not file.filename.lower().endswith(".csv"):
         raise HTTPException(
@@ -147,7 +152,8 @@ async def inspect_csv(file: UploadFile = File(...)):
 @router.post("/upload", response_model=DatasetDetail, status_code=201)
 async def upload_csv(
     file: UploadFile = File(...),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_analyst_or_admin),
 ):
     # 1. Validate filename extension and length
     if not file.filename or not file.filename.lower().endswith(".csv"):
@@ -174,6 +180,7 @@ async def upload_csv(
                 filename=file.filename,
                 upload_dir=UPLOAD_DIR,
                 project_root=PROJECT_ROOT,
+                owner_id=current_user.id,
             )
         except DatasetValidationError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
@@ -187,9 +194,12 @@ async def upload_csv(
 
 
 @router.get("/", response_model=list[DatasetSummary])
-def list_datasets(db: Session = Depends(get_db)):
+def list_datasets(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     try:
-        return dataset_service.list_datasets(db)
+        return dataset_service.list_datasets(db, owner_id=current_user.id)
     except DatasetDatabaseError as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
@@ -197,10 +207,11 @@ def list_datasets(db: Session = Depends(get_db)):
 @router.get("/{dataset_id}", response_model=DatasetDetail)
 def get_dataset(
     dataset_id: uuid.UUID,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     try:
-        dataset = dataset_service.get_dataset(db, dataset_id)
+        dataset = dataset_service.get_dataset(db, dataset_id, owner_id=current_user.id)
     except DatasetDatabaseError as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
@@ -217,7 +228,10 @@ def preview_dataset_import(
     dataset_id: uuid.UUID,
     payload: ImportPreviewRequest = Body(default_factory=ImportPreviewRequest),
     db: Session = Depends(get_db),
+    current_user: User = Depends(require_analyst_or_admin),
 ):
+    if dataset_service.get_dataset(db, dataset_id, owner_id=current_user.id) is None:
+        raise HTTPException(status_code=404, detail="Dataset not found")
     try:
         return ingestion_service.preview_dataset_import(
             db,
@@ -237,7 +251,10 @@ def execute_dataset_import(
     dataset_id: uuid.UUID,
     payload: ImportExecuteRequest = Body(default_factory=ImportExecuteRequest),
     db: Session = Depends(get_db),
+    current_user: User = Depends(require_analyst_or_admin),
 ):
+    if dataset_service.get_dataset(db, dataset_id, owner_id=current_user.id) is None:
+        raise HTTPException(status_code=404, detail="Dataset not found")
     try:
         return ingestion_service.execute_dataset_import(
             db,
@@ -260,7 +277,10 @@ def execute_dataset_import(
 def list_dataset_imports(
     dataset_id: uuid.UUID,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
+    if dataset_service.get_dataset(db, dataset_id, owner_id=current_user.id) is None:
+        raise HTTPException(status_code=404, detail="Dataset not found")
     try:
         return ingestion_service.list_dataset_imports(db, dataset_id)
     except IngestionDatasetNotFoundError as exc:
@@ -274,7 +294,10 @@ def get_dataset_import(
     dataset_id: uuid.UUID,
     import_id: uuid.UUID,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
+    if dataset_service.get_dataset(db, dataset_id, owner_id=current_user.id) is None:
+        raise HTTPException(status_code=404, detail="Dataset not found")
     try:
         return ingestion_service.get_dataset_import(db, dataset_id, import_id)
     except IngestionDatasetNotFoundError as exc:

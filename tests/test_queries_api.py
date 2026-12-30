@@ -696,6 +696,7 @@ class TestQueriesAPIAndPostgreSQLSecurity(unittest.TestCase, DatasetAPITestBase)
         conn_old = DatabaseConnection(
             id=conn_id,
             name="race-conn",
+            owner_id=self.test_user_id,
             db_type="postgresql",
             host=self.test_url.host or "localhost",
             port=self.test_url.port or 5432,
@@ -708,6 +709,7 @@ class TestQueriesAPIAndPostgreSQLSecurity(unittest.TestCase, DatasetAPITestBase)
         conn_new = DatabaseConnection(
             id=conn_id,
             name="race-conn",
+            owner_id=self.test_user_id,
             db_type="postgresql",
             host=self.test_url.host or "localhost",
             port=self.test_url.port or 5432,
@@ -807,6 +809,7 @@ class TestQueriesAPIAndPostgreSQLSecurity(unittest.TestCase, DatasetAPITestBase)
         conn = DatabaseConnection(
             id=conn_id,
             name="dispose-race-conn",
+            owner_id=self.test_user_id,
             db_type="postgresql",
             host=self.test_url.host or "localhost",
             port=self.test_url.port or 5432,
@@ -880,6 +883,7 @@ class TestQueriesAPIAndPostgreSQLSecurity(unittest.TestCase, DatasetAPITestBase)
         conn_old = DatabaseConnection(
             id=conn_id,
             name="waiter-race-conn",
+            owner_id=self.test_user_id,
             db_type="postgresql",
             host=self.test_url.host or "localhost",
             port=self.test_url.port or 5432,
@@ -892,6 +896,7 @@ class TestQueriesAPIAndPostgreSQLSecurity(unittest.TestCase, DatasetAPITestBase)
         conn_new = DatabaseConnection(
             id=conn_id,
             name="waiter-race-conn",
+            owner_id=self.test_user_id,
             db_type="postgresql",
             host=self.test_url.host or "localhost",
             port=self.test_url.port or 5432,

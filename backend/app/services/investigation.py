@@ -58,11 +58,14 @@ def _history_load_only():
 def create_investigation(
     db: Session,
     payload: InvestigationCreate,
+    *,
+    owner_id: uuid.UUID | None = None,
 ) -> InvestigationResponse:
     if payload.connection_id is not None:
-        get_connection(db, payload.connection_id)
+        get_connection(db, payload.connection_id, owner_id=owner_id)
 
     record = Investigation(
+        owner_id=owner_id,
         title=payload.title,
         original_question=payload.original_question,
         connection_id=payload.connection_id,
@@ -94,9 +97,12 @@ def list_investigations(
     status: str | None = None,
     limit: int = 20,
     offset: int = 0,
+    owner_id: uuid.UUID | None = None,
 ) -> tuple[list[InvestigationResponse], int]:
     try:
         filters = []
+        if owner_id is not None:
+            filters.append(Investigation.owner_id == owner_id)
         if connection_id is not None:
             filters.append(Investigation.connection_id == connection_id)
         if status is not None:
@@ -148,13 +154,15 @@ def list_investigations(
 def get_investigation_detail(
     db: Session,
     investigation_id: uuid.UUID,
+    *,
+    owner_id: uuid.UUID | None = None,
 ) -> InvestigationDetailResponse:
     try:
         inv = db.get(Investigation, investigation_id)
     except SQLAlchemyError as exc:
         raise InvestigationServiceError("database_error", "Failed to retrieve investigation.") from exc
 
-    if inv is None:
+    if inv is None or (owner_id is not None and inv.owner_id != owner_id):
         raise InvestigationNotFoundError("not_found", "Investigation not found.")
 
     queries = list(
@@ -186,13 +194,14 @@ def list_investigation_queries(
     *,
     limit: int = 20,
     offset: int = 0,
+    owner_id: uuid.UUID | None = None,
 ) -> tuple[list[QueryExecution], int]:
     try:
         inv = db.get(Investigation, investigation_id)
     except SQLAlchemyError as exc:
         raise InvestigationServiceError("database_error", "Failed to retrieve investigation.") from exc
 
-    if inv is None:
+    if inv is None or (owner_id is not None and inv.owner_id != owner_id):
         raise InvestigationNotFoundError("not_found", "Investigation not found.")
 
     total = int(

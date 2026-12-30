@@ -125,6 +125,7 @@ def _get_or_create_evidence_record(
     is_stale: bool = False,
     metadata_json: dict[str, Any] | None = None,
     content_snapshot_json: dict[str, Any] | None = None,
+    owner_id: uuid.UUID | None = None,
 ) -> EvidenceRecord:
     stmt = select(EvidenceRecord).where(
         EvidenceRecord.investigation_id == investigation_id,
@@ -142,6 +143,7 @@ def _get_or_create_evidence_record(
         return existing
 
     rec = EvidenceRecord(
+        owner_id=owner_id,
         investigation_id=investigation_id,
         evidence_type=evidence_type,
         query_execution_id=query_execution_id,
@@ -210,10 +212,25 @@ def verify_investigation_findings(
     investigation_id: uuid.UUID,
     request: VerifyInvestigationRequest,
     llm_provider: LLMProvider | None = None,
+    owner_id: uuid.UUID | None = None,
 ) -> InvestigationVerificationResponse:
     inv = db.get(Investigation, investigation_id)
-    if inv is None:
+    if inv is None or (owner_id is not None and inv.owner_id != owner_id):
         raise InvestigationNotFoundError("not_found", "Investigation not found.")
+
+    effective_permitted_docs = request.permitted_document_ids
+    if owner_id is not None and effective_permitted_docs is not None:
+        owned_docs = set(
+            db.execute(
+                select(Document.id).where(
+                    Document.id.in_(effective_permitted_docs),
+                    Document.owner_id == owner_id,
+                )
+            )
+            .scalars()
+            .all()
+        )
+        effective_permitted_docs = [d for d in effective_permitted_docs if d in owned_docs]
 
     items = request.findings or _derive_default_findings(db, inv)
     created_findings: list[Finding] = []
@@ -222,6 +239,7 @@ def verify_investigation_findings(
 
     for f_item in items:
         finding = Finding(
+            owner_id=owner_id,
             investigation_id=inv.id,
             finding_text=f_item.finding_text,
             finding_type=f_item.finding_type,
@@ -244,7 +262,7 @@ def verify_investigation_findings(
             chk, qe, is_stale = verify_sql_execution(db, query_execution_id=qe_id, investigation_id=inv.id)
             det_checks.append(chk)
             issue_codes.extend(chk.issue_codes)
-            if qe is not None and chk.status in ("supported", "partially_supported"):
+            if qe is not None and (owner_id is None or qe.owner_id == owner_id) and chk.status in ("supported", "partially_supported"):
                 has_observational_only = True
                 sql_numbers.extend(_extract_numbers_from_rows(qe.rows or []))
                 ev = _get_or_create_evidence_record(
@@ -258,6 +276,7 @@ def verify_investigation_findings(
                     is_stale=is_stale,
                     metadata_json={"row_count": qe.row_count, "truncated": qe.truncated},
                     content_snapshot_json={"columns": qe.columns, "rows_preview": (qe.rows or [])[:10]},
+                    owner_id=owner_id,
                 )
                 linked_evidence.append((ev, "partially_supports" if is_stale else "supports"))
 
@@ -266,12 +285,20 @@ def verify_investigation_findings(
             chk, chunk, doc, is_stale = verify_document_citation(
                 db,
                 chunk_id=cid,
-                permitted_document_ids=request.permitted_document_ids,
+                permitted_document_ids=effective_permitted_docs,
                 claimed_page=f_item.claimed_page_number,
             )
+            if owner_id is not None and doc is not None and doc.owner_id != owner_id:
+                chk = DeterministicCheckResult(
+                    check_type="document_citation",
+                    status="unsupported",
+                    issue_codes=[ISSUE_CITATION_MISMATCH],
+                    detail="Cited chunk belongs to another user's document.",
+                    source_id=cid,
+                )
             det_checks.append(chk)
             issue_codes.extend(chk.issue_codes)
-            if chunk is not None and doc is not None and chk.status in ("supported", "partially_supported"):
+            if chunk is not None and doc is not None and (owner_id is None or doc.owner_id == owner_id) and chk.status in ("supported", "partially_supported"):
                 has_observational_only = True
                 doc_texts.append(chunk.content)
                 ev = _get_or_create_evidence_record(
@@ -285,6 +312,7 @@ def verify_investigation_findings(
                     is_stale=is_stale,
                     metadata_json={"page_start": chunk.page_start, "page_end": chunk.page_end},
                     content_snapshot_json={"passage": chunk.content[:1000]},
+                    owner_id=owner_id,
                 )
                 linked_evidence.append((ev, "partially_supports" if is_stale else "supports"))
 
@@ -300,7 +328,7 @@ def verify_investigation_findings(
             )
             det_checks.append(chk)
             issue_codes.extend(chk.issue_codes)
-            if ar is not None and chk.status == "supported":
+            if ar is not None and (owner_id is None or ar.owner_id == owner_id) and chk.status == "supported":
                 has_observational_only = True
                 ev = _get_or_create_evidence_record(
                     db,
@@ -311,6 +339,7 @@ def verify_investigation_findings(
                     source_timestamp=ar.created_at,
                     metadata_json={"sample_size": ar.sample_size, "method": ar.method},
                     content_snapshot_json=ar.result_json,
+                    owner_id=owner_id,
                 )
                 linked_evidence.append((ev, "supports"))
 
@@ -529,6 +558,7 @@ def verify_investigation_findings(
             explanation_parts.append("No evidence was linked to this finding.")
 
         vrun = VerificationRun(
+            owner_id=owner_id,
             investigation_id=inv.id,
             finding_id=finding.id,
             verification_status=final_status,
@@ -550,7 +580,7 @@ def verify_investigation_findings(
     for vr in created_runs:
         db.refresh(vr)
 
-    return get_investigation_verification(db, investigation_id=inv.id)
+    return get_investigation_verification(db, investigation_id=inv.id, owner_id=owner_id)
 
 
 def _to_run_response(vr: VerificationRun) -> VerificationRunResponse:
@@ -573,9 +603,10 @@ def get_investigation_verification(
     db: Session,
     *,
     investigation_id: uuid.UUID,
+    owner_id: uuid.UUID | None = None,
 ) -> InvestigationVerificationResponse:
     inv = db.get(Investigation, investigation_id)
-    if inv is None:
+    if inv is None or (owner_id is not None and inv.owner_id != owner_id):
         raise InvestigationNotFoundError("not_found", "Investigation not found.")
 
     findings = list(
@@ -634,16 +665,20 @@ def get_investigation_verification(
     )
 
 
-def get_finding_detail(db: Session, finding_id: uuid.UUID) -> FindingResponse:
+def get_finding_detail(
+    db: Session, finding_id: uuid.UUID, *, owner_id: uuid.UUID | None = None
+) -> FindingResponse:
     f = db.get(Finding, finding_id)
-    if f is None:
+    if f is None or (owner_id is not None and f.owner_id != owner_id):
         raise FindingNotFoundError("not_found", "Finding not found.")
     return FindingResponse.model_validate(f)
 
 
-def get_finding_evidence(db: Session, finding_id: uuid.UUID) -> list[FindingEvidenceLinkResponse]:
+def get_finding_evidence(
+    db: Session, finding_id: uuid.UUID, *, owner_id: uuid.UUID | None = None
+) -> list[FindingEvidenceLinkResponse]:
     f = db.get(Finding, finding_id)
-    if f is None:
+    if f is None or (owner_id is not None and f.owner_id != owner_id):
         raise FindingNotFoundError("not_found", "Finding not found.")
     links = list(
         db.execute(
@@ -664,9 +699,11 @@ def get_finding_evidence(db: Session, finding_id: uuid.UUID) -> list[FindingEvid
     ]
 
 
-def get_finding_verification(db: Session, finding_id: uuid.UUID) -> list[VerificationRunResponse]:
+def get_finding_verification(
+    db: Session, finding_id: uuid.UUID, *, owner_id: uuid.UUID | None = None
+) -> list[VerificationRunResponse]:
     f = db.get(Finding, finding_id)
-    if f is None:
+    if f is None or (owner_id is not None and f.owner_id != owner_id):
         raise FindingNotFoundError("not_found", "Finding not found.")
     runs = list(
         db.execute(

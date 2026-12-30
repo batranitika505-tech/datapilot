@@ -1,10 +1,13 @@
 import uuid
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from sqlalchemy.orm import Session
 
+from app.api.deps import get_client_ip, get_current_user, require_analyst_or_admin
 from app.database import get_db
 from app.llm import LLMProvider
+from app.models.auth import User
+from app.services.security import record_audit_event
 from app.schemas.document import (
     DocumentChunkListResponse,
     DocumentChunkResponse,
@@ -43,6 +46,7 @@ def upload_document(
     title: str | None = Form(default=None),
     db: Session = Depends(get_db),
     embedding_provider: EmbeddingProvider | None = Depends(get_doc_embedding_provider),
+    current_user: User = Depends(require_analyst_or_admin),
 ):
     try:
         return doc_service.upload_and_ingest_document(
@@ -50,6 +54,7 @@ def upload_document(
             upload_file=file,
             title=title,
             embedding_provider=embedding_provider,
+            owner_id=current_user.id,
         )
     except DocumentValidationError as exc:
         status_code = 413 if exc.category == "file_too_large" else 400
@@ -66,8 +71,11 @@ def list_documents(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
-    items, total = doc_service.list_documents(db, status=status, limit=limit, offset=offset)
+    items, total = doc_service.list_documents(
+        db, status=status, limit=limit, offset=offset, owner_id=current_user.id
+    )
     return DocumentListResponse(
         items=[DocumentResponse.model_validate(d) for d in items],
         total=total,
@@ -80,9 +88,10 @@ def list_documents(
 def get_document(
     document_id: uuid.UUID,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     try:
-        return doc_service.get_document(db, document_id)
+        return doc_service.get_document(db, document_id, owner_id=current_user.id)
     except DocumentNotFoundError as exc:
         raise HTTPException(status_code=404, detail=exc.message)
 
@@ -91,9 +100,10 @@ def get_document(
 def get_document_versions(
     document_id: uuid.UUID,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     try:
-        versions = doc_service.list_document_versions(db, document_id)
+        versions = doc_service.list_document_versions(db, document_id, owner_id=current_user.id)
         return [DocumentResponse.model_validate(v) for v in versions]
     except DocumentNotFoundError as exc:
         raise HTTPException(status_code=404, detail=exc.message)
@@ -105,10 +115,11 @@ def get_document_chunks(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     try:
         doc, items, total = doc_service.list_document_chunks(
-            db, document_id, limit=limit, offset=offset
+            db, document_id, limit=limit, offset=offset, owner_id=current_user.id
         )
         return DocumentChunkListResponse(
             document_id=doc.id,
@@ -125,10 +136,21 @@ def get_document_chunks(
 @router.delete("/{document_id}", status_code=204)
 def delete_document(
     document_id: uuid.UUID,
+    request: Request,
     db: Session = Depends(get_db),
+    current_user: User = Depends(require_analyst_or_admin),
 ):
     try:
-        doc_service.delete_document(db, document_id)
+        doc_service.delete_document(db, document_id, owner_id=current_user.id)
+        record_audit_event(
+            db,
+            event_type="resource_deleted",
+            actor_user_id=current_user.id,
+            resource_type="document",
+            resource_id=str(document_id),
+            success=True,
+            ip_address=get_client_ip(request),
+        )
     except DocumentNotFoundError as exc:
         raise HTTPException(status_code=404, detail=exc.message)
     except DocumentServiceError as exc:
@@ -142,9 +164,10 @@ def ask_single_document(
     db: Session = Depends(get_db),
     embedding_provider: EmbeddingProvider | None = Depends(get_doc_embedding_provider),
     llm_provider: LLMProvider | None = Depends(get_doc_llm_provider),
+    current_user: User = Depends(require_analyst_or_admin),
 ):
     try:
-        doc_service.get_document(db, document_id)
+        doc_service.get_document(db, document_id, owner_id=current_user.id)
     except DocumentNotFoundError as exc:
         raise HTTPException(status_code=404, detail=exc.message)
 
@@ -154,4 +177,5 @@ def ask_single_document(
         request=scoped_req,
         embedding_provider=embedding_provider,
         llm_provider=llm_provider,
+        owner_id=current_user.id,
     )

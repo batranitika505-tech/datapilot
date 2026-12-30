@@ -174,7 +174,7 @@ class TestCSVUploadAPI(unittest.TestCase, DatasetAPITestBase):
         from app.services import dataset as dataset_service
         real_create = dataset_service.create_dataset_from_file
 
-        def spy_create_from_file(*, db, temp_file_path, filename, upload_dir=None, project_root=None):
+        def spy_create_from_file(*, db, temp_file_path, filename, upload_dir=None, project_root=None, owner_id=None):
             observed["temp_exists_before_service"] = temp_file_path.exists()
             observed["temp_size"] = temp_file_path.stat().st_size
             observed["temp_dir"] = temp_file_path.parent
@@ -485,19 +485,25 @@ class TestDatasetDatabaseFailureAPI(unittest.TestCase, DatasetAPITestBase):
                 self.assertEqual(self.count_datasets_in_db(), 0)
 
     def test_list_datasets_database_failure_returns_500(self):
-        with patch.object(Session, "execute", side_effect=SQLAlchemyError("Simulated list query failure")):
-            response = self.client.get("/api/datasets/")
-            self.assertEqual(response.status_code, 500)
-            self.assertEqual(response.headers["content-type"], "application/json")
-            self.assertEqual(response.json()["detail"], "Failed to retrieve datasets")
+        from types import SimpleNamespace
+        fake_user = SimpleNamespace(id=self.test_user_id, role="analyst", is_active=True)
+        with patch("app.api.deps.get_active_session_and_user", return_value=(SimpleNamespace(id=uuid.uuid4()), fake_user)):
+            with patch.object(Session, "execute", side_effect=SQLAlchemyError("Simulated list query failure")):
+                response = self.client.get("/api/datasets/")
+                self.assertEqual(response.status_code, 500)
+                self.assertEqual(response.headers["content-type"], "application/json")
+                self.assertEqual(response.json()["detail"], "Failed to retrieve datasets")
 
     def test_get_dataset_database_failure_returns_500(self):
+        from types import SimpleNamespace
         valid_id = uuid.uuid4()
-        with patch.object(Session, "get", side_effect=SQLAlchemyError("Simulated get query failure")):
-            response = self.client.get(f"/api/datasets/{valid_id}")
-            self.assertEqual(response.status_code, 500)
-            self.assertEqual(response.headers["content-type"], "application/json")
-            self.assertEqual(response.json()["detail"], "Failed to retrieve dataset")
+        fake_user = SimpleNamespace(id=self.test_user_id, role="analyst", is_active=True)
+        with patch("app.api.deps.get_active_session_and_user", return_value=(SimpleNamespace(id=uuid.uuid4()), fake_user)):
+            with patch.object(Session, "get", side_effect=SQLAlchemyError("Simulated get query failure")):
+                response = self.client.get(f"/api/datasets/{valid_id}")
+                self.assertEqual(response.status_code, 500)
+                self.assertEqual(response.headers["content-type"], "application/json")
+                self.assertEqual(response.json()["detail"], "Failed to retrieve dataset")
 
     def test_unexpected_exception_returns_json_500(self):
         from fastapi.testclient import TestClient
@@ -505,7 +511,7 @@ class TestDatasetDatabaseFailureAPI(unittest.TestCase, DatasetAPITestBase):
 
         client = TestClient(fastapi_app, raise_server_exceptions=False)
         with patch("app.services.dataset.list_datasets", side_effect=RuntimeError("Unexpected unhandled internal error")):
-            response = client.get("/api/datasets/")
+            response = client.get("/api/datasets/", headers={"Authorization": f"Bearer {self.test_session_token}"})
             self.assertEqual(response.status_code, 500)
             self.assertEqual(response.headers["content-type"], "application/json")
             self.assertEqual(response.json(), {"detail": "Internal server error"})

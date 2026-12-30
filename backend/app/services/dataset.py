@@ -110,6 +110,7 @@ def create_dataset_from_file(
     filename: str,
     upload_dir: Path | None = None,
     project_root: Path | None = None,
+    owner_id: uuid.UUID | None = None,
 ) -> Dataset:
     """
     Validate, profile, atomically promote a streamed temporary CSV file to final storage,
@@ -152,6 +153,7 @@ def create_dataset_from_file(
         try:
             dataset = Dataset(
                 id=dataset_id,
+                owner_id=owner_id,
                 filename=filename,
                 storage_path=str(relative_storage_path),
                 total_rows=len(df),
@@ -192,6 +194,7 @@ def create_dataset(
     filename: str,
     upload_dir: Path | None = None,
     project_root: Path | None = None,
+    owner_id: uuid.UUID | None = None,
 ) -> Dataset:
     """
     Process, store, and persist a new dataset.
@@ -242,6 +245,7 @@ def create_dataset(
     try:
         dataset = Dataset(
             id=dataset_id,
+            owner_id=owner_id,
             filename=filename,
             storage_path=str(relative_storage_path),
             total_rows=len(df),
@@ -269,9 +273,11 @@ def create_dataset(
         raise DatasetDatabaseError("Failed to save dataset metadata") from exc
 
 
-def list_datasets(db: Session) -> Sequence[Dataset]:
-    """Retrieve all datasets ordered by created_at descending."""
+def list_datasets(db: Session, *, owner_id: uuid.UUID | None = None) -> Sequence[Dataset]:
+    """Retrieve datasets ordered by created_at descending."""
     statement = select(Dataset).order_by(Dataset.created_at.desc())
+    if owner_id is not None:
+        statement = statement.where(Dataset.owner_id == owner_id)
     try:
         result = db.execute(statement)
         return result.scalars().all()
@@ -279,9 +285,14 @@ def list_datasets(db: Session) -> Sequence[Dataset]:
         raise DatasetDatabaseError("Failed to retrieve datasets") from exc
 
 
-def get_dataset(db: Session, dataset_id: uuid.UUID) -> Dataset | None:
-    """Retrieve a dataset by its UUID, or None if not found."""
+def get_dataset(
+    db: Session, dataset_id: uuid.UUID, *, owner_id: uuid.UUID | None = None
+) -> Dataset | None:
+    """Retrieve a dataset by its UUID, or None if not found or not owned."""
     try:
-        return db.get(Dataset, dataset_id)
+        ds = db.get(Dataset, dataset_id)
+        if ds is None or (owner_id is not None and ds.owner_id != owner_id):
+            return None
+        return ds
     except SQLAlchemyError as exc:
         raise DatasetDatabaseError("Failed to retrieve dataset") from exc

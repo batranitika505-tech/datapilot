@@ -3,8 +3,10 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
+from app.api.deps import get_current_user, require_analyst_or_admin
 from app.database import get_db
 from app.llm import LLMProvider
+from app.models.auth import User
 from app.schemas.combined_investigation import (
     CombinedInvestigationRequest,
     CombinedInvestigationResponse,
@@ -65,6 +67,7 @@ def run_combined_investigation(
     db: Session = Depends(get_db),
     llm_provider: LLMProvider | None = Depends(get_combined_llm_provider),
     embedding_provider: EmbeddingProvider | None = Depends(get_combined_embedding_provider),
+    current_user: User = Depends(require_analyst_or_admin),
 ):
     try:
         return combined_service.run_combined_investigation(
@@ -72,6 +75,7 @@ def run_combined_investigation(
             request=payload,
             llm_provider=llm_provider,
             embedding_provider=embedding_provider,
+            owner_id=current_user.id,
         )
     except CombinedInvestigationValidationError as exc:
         raise HTTPException(status_code=400, detail=exc.message)
@@ -85,9 +89,12 @@ def run_combined_investigation(
 def get_combined_investigation(
     combined_id: uuid.UUID,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     try:
-        return combined_service.get_combined_investigation(db, combined_id)
+        return combined_service.get_combined_investigation(
+            db, combined_id, owner_id=current_user.id
+        )
     except CombinedInvestigationNotFoundError as exc:
         raise HTTPException(status_code=404, detail=exc.message)
     except CombinedInvestigationError as exc:
@@ -110,6 +117,7 @@ def orchestrate_investigation(
     db: Session = Depends(get_db),
     llm_provider: LLMProvider | None = Depends(get_orchestration_llm_provider),
     embedding_provider: EmbeddingProvider | None = Depends(get_orchestration_embedding_provider),
+    current_user: User = Depends(require_analyst_or_admin),
 ):
     try:
         return executor_service.orchestrate_investigation(
@@ -117,8 +125,9 @@ def orchestrate_investigation(
             request=payload,
             llm_provider=llm_provider,
             embedding_provider=embedding_provider,
+            owner_id=current_user.id,
         )
-    except ConnectionNotFoundError as exc:
+    except (ConnectionNotFoundError, InvestigationNotFoundError) as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except PlanValidationError as exc:
         raise HTTPException(status_code=400, detail=exc.message)
@@ -128,9 +137,12 @@ def orchestrate_investigation(
 def get_investigation_plan(
     investigation_id: uuid.UUID,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     try:
-        return executor_service.get_investigation_plan(db, investigation_id)
+        return executor_service.get_investigation_plan(
+            db, investigation_id, owner_id=current_user.id
+        )
     except InvestigationNotFoundError as exc:
         raise HTTPException(status_code=404, detail=exc.message)
 
@@ -141,6 +153,7 @@ def resume_investigation(
     db: Session = Depends(get_db),
     llm_provider: LLMProvider | None = Depends(get_orchestration_llm_provider),
     embedding_provider: EmbeddingProvider | None = Depends(get_orchestration_embedding_provider),
+    current_user: User = Depends(require_analyst_or_admin),
 ):
     try:
         return executor_service.resume_investigation(
@@ -148,6 +161,7 @@ def resume_investigation(
             investigation_id,
             llm_provider=llm_provider,
             embedding_provider=embedding_provider,
+            owner_id=current_user.id,
         )
     except InvestigationNotFoundError as exc:
         raise HTTPException(status_code=404, detail=exc.message)
@@ -166,6 +180,7 @@ def verify_investigation(
     payload: VerifyInvestigationRequest = VerifyInvestigationRequest(),
     db: Session = Depends(get_db),
     llm_provider: LLMProvider | None = Depends(get_verification_llm_provider),
+    current_user: User = Depends(require_analyst_or_admin),
 ):
     try:
         return verification_service.verify_investigation_findings(
@@ -173,6 +188,7 @@ def verify_investigation(
             investigation_id=investigation_id,
             request=payload,
             llm_provider=llm_provider,
+            owner_id=current_user.id,
         )
     except InvestigationNotFoundError as exc:
         raise HTTPException(status_code=404, detail=exc.message)
@@ -182,11 +198,13 @@ def verify_investigation(
 def get_investigation_verification(
     investigation_id: uuid.UUID,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     try:
         return verification_service.get_investigation_verification(
             db,
             investigation_id=investigation_id,
+            owner_id=current_user.id,
         )
     except InvestigationNotFoundError as exc:
         raise HTTPException(status_code=404, detail=exc.message)
@@ -196,9 +214,12 @@ def get_investigation_verification(
 def create_investigation(
     payload: InvestigationCreate,
     db: Session = Depends(get_db),
+    current_user: User = Depends(require_analyst_or_admin),
 ):
     try:
-        return investigation_service.create_investigation(db, payload)
+        return investigation_service.create_investigation(
+            db, payload, owner_id=current_user.id
+        )
     except ConnectionNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except InvestigationServiceError as exc:
@@ -212,6 +233,7 @@ def list_investigations(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     try:
         items, total = investigation_service.list_investigations(
@@ -220,6 +242,7 @@ def list_investigations(
             status=status,
             limit=limit,
             offset=offset,
+            owner_id=current_user.id,
         )
         return InvestigationListResponse(
             items=items,
@@ -235,9 +258,12 @@ def list_investigations(
 def get_investigation(
     investigation_id: uuid.UUID,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     try:
-        return investigation_service.get_investigation_detail(db, investigation_id)
+        return investigation_service.get_investigation_detail(
+            db, investigation_id, owner_id=current_user.id
+        )
     except InvestigationNotFoundError as exc:
         raise HTTPException(status_code=404, detail=exc.message)
     except InvestigationServiceError as exc:
@@ -250,6 +276,7 @@ def get_investigation_queries(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     try:
         items, total = investigation_service.list_investigation_queries(
@@ -257,6 +284,7 @@ def get_investigation_queries(
             investigation_id,
             limit=limit,
             offset=offset,
+            owner_id=current_user.id,
         )
         return QueryHistoryResponse(
             items=[QueryHistoryItem.model_validate(item) for item in items],

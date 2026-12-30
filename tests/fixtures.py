@@ -12,7 +12,8 @@ from sqlalchemy.orm import sessionmaker
 from app.database import DATABASE_URL, Base, get_db
 from app.main import app as fastapi_app
 import app.api.datasets
-from app.models import Dataset
+from app.models import Dataset, User, UserSession
+from app.services.security import hash_password, hash_token
 
 
 def _normalize_host(host: str | None) -> str:
@@ -122,10 +123,15 @@ class DatasetAPITestBase:
     engine = None
     TestingSessionLocal = None
     client = None
+    test_user_id = None
+    test_session_token = None
     _saved_dependency_overrides = None
 
     @classmethod
     def init_test_database(cls):
+        from datetime import datetime, timedelta, timezone
+        import secrets
+
         test_db_url = get_test_database_url()
         cls.engine = create_engine(test_db_url, pool_pre_ping=True)
         Base.metadata.create_all(bind=cls.engine)
@@ -134,6 +140,28 @@ class DatasetAPITestBase:
             autoflush=False,
             autocommit=False
         )
+
+        with cls.TestingSessionLocal() as db:
+            uid = uuid.uuid4()
+            raw_token = secrets.token_urlsafe(32)
+            user = User(
+                id=uid,
+                email=f"test_{uid.hex[:8]}@datapilot.local",
+                password_hash=hash_password("TestPass1234!"),
+                display_name="Test Analyst",
+                role="analyst",
+                is_active=True,
+            )
+            sess = UserSession(
+                user_id=uid,
+                token_hash=hash_token(raw_token),
+                csrf_token=secrets.token_urlsafe(24),
+                expires_at=datetime.now(timezone.utc) + timedelta(hours=24),
+            )
+            db.add_all([user, sess])
+            db.commit()
+            cls.test_user_id = uid
+            cls.test_session_token = raw_token
 
         def override_get_db():
             db = cls.TestingSessionLocal()
@@ -146,6 +174,7 @@ class DatasetAPITestBase:
         cls._saved_dependency_overrides = dict(fastapi_app.dependency_overrides)
         fastapi_app.dependency_overrides[get_db] = override_get_db
         cls.client = TestClient(fastapi_app, raise_server_exceptions=False)
+        cls.client.headers["Authorization"] = f"Bearer {cls.test_session_token}"
 
     @classmethod
     def teardown_test_database(cls):
@@ -157,6 +186,14 @@ class DatasetAPITestBase:
             for key, val in cls._saved_dependency_overrides.items():
                 fastapi_app.dependency_overrides[key] = val
             cls._saved_dependency_overrides = None
+
+        if cls.test_user_id is not None and cls.engine is not None:
+            with cls.TestingSessionLocal() as db:
+                db.execute(text("DELETE FROM user_sessions WHERE user_id = :uid"), {"uid": cls.test_user_id})
+                db.execute(text("DELETE FROM users WHERE id = :uid"), {"uid": cls.test_user_id})
+                db.commit()
+            cls.test_user_id = None
+            cls.test_session_token = None
 
         if cls.engine is not None:
             cls.engine.dispose()
@@ -257,6 +294,7 @@ class DatasetAPITestBase:
 
         dataset = Dataset(
             id=dataset_id,
+            owner_id=getattr(self, "test_user_id", None),
             filename=filename,
             storage_path=storage_path,
             total_rows=total_rows,

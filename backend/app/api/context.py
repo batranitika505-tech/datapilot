@@ -3,7 +3,10 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
+from app.api.deps import get_current_user, require_analyst_or_admin
 from app.database import get_db
+from app.models.auth import User
+from app.services import connection as connection_service
 from app.schemas.context import (
     ColumnContextItem,
     ContextRetrieveRequest,
@@ -33,8 +36,10 @@ def get_connection_context(
     max_tables: int | None = Query(default=None, ge=1, le=50),
     max_columns: int | None = Query(default=None, ge=1, le=500),
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     try:
+        connection_service.get_connection(db, connection_id, owner_id=current_user.id)
         return context_service.get_schema_context_overview(
             db,
             connection_id,
@@ -55,8 +60,10 @@ def list_context_tables(
     max_tables: int | None = Query(default=None, ge=1, le=50),
     max_columns: int | None = Query(default=None, ge=1, le=500),
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     try:
+        connection_service.get_connection(db, connection_id, owner_id=current_user.id)
         overview = context_service.get_schema_context_overview(
             db,
             connection_id,
@@ -76,8 +83,10 @@ def get_context_table_detail(
     schema_name: str,
     table_name: str,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     try:
+        connection_service.get_connection(db, connection_id, owner_id=current_user.id)
         return context_service.get_table_context(db, connection_id, schema_name, table_name)
     except (ConnectionNotFoundError, TableNotFoundError) as exc:
         raise HTTPException(status_code=404, detail=str(exc))
@@ -90,8 +99,10 @@ def get_context_table_columns(
     table_name: str,
     column_names: list[str] | None = Query(default=None),
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     try:
+        connection_service.get_connection(db, connection_id, owner_id=current_user.id)
         tbl = context_service.get_table_context(
             db,
             connection_id,
@@ -111,8 +122,10 @@ def list_context_relationships(
     table_name: str | None = Query(default=None),
     max_relationships: int | None = Query(default=None, ge=1, le=100),
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     try:
+        connection_service.get_connection(db, connection_id, owner_id=current_user.id)
         return context_service.get_relationships_context(
             db,
             connection_id,
@@ -132,8 +145,10 @@ def discover_join_path(
     max_depth: int | None = Query(default=None, ge=1, le=6),
     max_paths: int = Query(default=10, ge=1, le=25),
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     try:
+        connection_service.get_connection(db, connection_id, owner_id=current_user.id)
         return join_path_service.discover_join_paths(
             db,
             connection_id,
@@ -151,8 +166,10 @@ def retrieve_question_context(
     connection_id: uuid.UUID,
     payload: ContextRetrieveRequest,
     db: Session = Depends(get_db),
+    current_user: User = Depends(require_analyst_or_admin),
 ):
     try:
+        connection_service.get_connection(db, connection_id, owner_id=current_user.id)
         return retrieval_service.retrieve_context_for_question(db, connection_id, payload)
     except ConnectionNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))

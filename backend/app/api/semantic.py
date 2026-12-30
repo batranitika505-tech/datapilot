@@ -1,9 +1,12 @@
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
+from app.api.deps import get_current_session_and_user
 from app.database import get_db
+from app.models.auth import User
+from app.services import connection as connection_service
 from app.schemas.semantic import (
     BusinessRuleCreate,
     BusinessRuleResponse,
@@ -30,9 +33,29 @@ from app.services.semantic_metadata import (
     SemanticValidationError,
 )
 
+def _require_semantic_access(
+    connection_id: uuid.UUID,
+    request: Request,
+    db: Session = Depends(get_db),
+    resolved=Depends(get_current_session_and_user),
+) -> User:
+    user, _ = resolved
+    if request.method.upper() != "GET" and user.role not in ("admin", "analyst"):
+        raise HTTPException(
+            status_code=403,
+            detail="Insufficient permissions. Viewer accounts are read-only.",
+        )
+    try:
+        connection_service.get_connection(db, connection_id, owner_id=user.id)
+    except ConnectionNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    return user
+
+
 router = APIRouter(
     prefix="/api/connections/{connection_id}/semantic",
     tags=["Semantic Metadata"],
+    dependencies=[Depends(_require_semantic_access)],
 )
 
 

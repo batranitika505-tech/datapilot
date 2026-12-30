@@ -1,6 +1,8 @@
 import json
 import uuid
 
+import uuid
+
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -52,6 +54,7 @@ def ask_documents(
     request: RAGAskRequest,
     embedding_provider: EmbeddingProvider | None = None,
     llm_provider: LLMProvider | None = None,
+    owner_id: uuid.UUID | None = None,
 ) -> RAGAskResponse:
     """
     Retrieve relevant document chunks via pgvector, construct a bounded untrusted-data
@@ -66,6 +69,7 @@ def ask_documents(
             document_ids=request.document_ids,
             document_version=request.document_version,
             top_k=request.top_k,
+            owner_id=owner_id,
         )
     except EmbeddingProviderError as exc:
         return RAGAskResponse(

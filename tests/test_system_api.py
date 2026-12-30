@@ -49,12 +49,12 @@ class TestSystemAPI(unittest.TestCase):
         mock_db.execute.return_value.scalars.return_value.all.return_value = []
         new_app.dependency_overrides[get_db] = lambda: mock_db
 
-        # Verify client on factory app can access all endpoints without touching development database
+        # Verify client on factory app can access system endpoints and protected endpoints enforce auth
         client = TestClient(new_app, raise_server_exceptions=False)
         self.assertEqual(client.get("/").status_code, 200)
         with patch("app.api.system.engine.connect", return_value=MagicMock()):
             self.assertEqual(client.get("/health/db").status_code, 200)
-        self.assertEqual(client.get("/api/datasets/").status_code, 200)
+        self.assertEqual(client.get("/api/datasets/").status_code, 401)
 
     def test_backward_compatible_datasets_shim(self):
         # 1. Router identity

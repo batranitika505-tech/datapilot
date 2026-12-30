@@ -43,6 +43,7 @@ def create_connection(
     execution_password: str | None = None,
     ssl_mode: str | None = None,
     db_type: str = "postgresql",
+    owner_id: uuid.UUID | None = None,
 ) -> DatabaseConnection:
     """Register a new external PostgreSQL connection with encrypted password."""
     try:
@@ -59,6 +60,7 @@ def create_connection(
         )
 
     conn = DatabaseConnection(
+        owner_id=owner_id,
         name=name,
         db_type=db_type,
         host=host,
@@ -85,23 +87,29 @@ def create_connection(
         raise ConnectionPersistenceError("Failed to save database connection.") from exc
 
 
-def list_connections(db: Session) -> Sequence[DatabaseConnection]:
-    """List all registered database connections ordered by created_at descending."""
+def list_connections(
+    db: Session, *, owner_id: uuid.UUID | None = None
+) -> Sequence[DatabaseConnection]:
+    """List registered database connections ordered by created_at descending."""
     statement = select(DatabaseConnection).order_by(DatabaseConnection.created_at.desc())
+    if owner_id is not None:
+        statement = statement.where(DatabaseConnection.owner_id == owner_id)
     try:
         return db.execute(statement).scalars().all()
     except SQLAlchemyError as exc:
         raise ConnectionPersistenceError("Failed to retrieve database connections.") from exc
 
 
-def get_connection(db: Session, connection_id: uuid.UUID) -> DatabaseConnection:
+def get_connection(
+    db: Session, connection_id: uuid.UUID, *, owner_id: uuid.UUID | None = None
+) -> DatabaseConnection:
     """Retrieve a registered database connection by ID, raising ConnectionNotFoundError if absent."""
     try:
         conn = db.get(DatabaseConnection, connection_id)
     except SQLAlchemyError as exc:
         raise ConnectionPersistenceError("Failed to retrieve database connection.") from exc
 
-    if conn is None:
+    if conn is None or (owner_id is not None and conn.owner_id != owner_id):
         raise ConnectionNotFoundError("Database connection not found.")
     return conn
 
@@ -120,12 +128,13 @@ def update_connection(
     execution_password: str | None = None,
     ssl_mode: str | None = None,
     clear_ssl_mode: bool = False,
+    owner_id: uuid.UUID | None = None,
 ) -> DatabaseConnection:
     """
     Update connection settings or rotate credentials.
     Invalidates any cached external engine whenever parameters or credentials change.
     """
-    conn = get_connection(db, connection_id)
+    conn = get_connection(db, connection_id, owner_id=owner_id)
 
     endpoint_changed = False
     target_changed = False
@@ -201,9 +210,11 @@ def update_connection(
     return conn
 
 
-def delete_connection(db: Session, connection_id: uuid.UUID) -> None:
+def delete_connection(
+    db: Session, connection_id: uuid.UUID, *, owner_id: uuid.UUID | None = None
+) -> None:
     """Delete a registered connection, its encrypted secret, and any cached engine."""
-    conn = get_connection(db, connection_id)
+    conn = get_connection(db, connection_id, owner_id=owner_id)
     try:
         db.delete(conn)
         db.commit()
@@ -220,11 +231,13 @@ def test_connection(
     db: Session,
     connection_id: uuid.UUID,
     connect_timeout: int | None = None,
+    *,
+    owner_id: uuid.UUID | None = None,
 ) -> ConnectionTestResult:
     """
     Test connectivity for a registered connection and persist test status/timestamp.
     """
-    conn = get_connection(db, connection_id)
+    conn = get_connection(db, connection_id, owner_id=owner_id)
     result = connection_manager.test_connection(conn, connect_timeout=connect_timeout)
 
     conn.status = result.status

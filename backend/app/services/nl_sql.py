@@ -265,6 +265,7 @@ def _persist_nl_query(
     usage: _UsageAccumulator,
     error_category: str | None = None,
     error_message: str | None = None,
+    owner_id: Any | None = None,
 ) -> NaturalLanguageQuery:
     interp_dict: dict[str, Any] | None = None
     if interpretation is not None:
@@ -273,6 +274,7 @@ def _persist_nl_query(
             interp_dict["resolved_date_range"] = asdict(resolved_dates)
 
     record = NaturalLanguageQuery(
+        owner_id=owner_id,
         connection_id=connection_id,
         question=question,
         normalized_question=interpretation.intent if interpretation else None,
@@ -309,6 +311,7 @@ def ask_natural_language_question(
     request: NLSQLAskRequest,
     provider: LLMProvider | None = None,
     now_fn: Callable[[], datetime] | None = None,
+    owner_id: Any | None = None,
 ) -> NLSQLAskResponse:
     if len(request.question) > settings.NL_SQL_MAX_QUESTION_LENGTH:
         raise NLSQLValidationError(
@@ -317,10 +320,11 @@ def ask_natural_language_question(
         )
 
     # 1. Verify connection (404 if not) and optional investigation (400 if not)
-    conn_model = get_connection(db, request.connection_id)
+    conn_model = get_connection(db, request.connection_id, owner_id=owner_id)
     schema_fp = conn_model.schema_fingerprint
     if request.investigation_id is not None:
-        if db.get(Investigation, request.investigation_id) is None:
+        inv = db.get(Investigation, request.investigation_id)
+        if inv is None or (owner_id is not None and inv.owner_id != owner_id):
             raise NLSQLValidationError("invalid_investigation", "Investigation not found.")
 
     usage = _UsageAccumulator()
@@ -342,6 +346,7 @@ def ask_natural_language_question(
         record = _persist_nl_query(
             db,
             connection_id=request.connection_id,
+            owner_id=owner_id,
             question=request.question,
             status="unanswerable",
             context_summary=context_summary,
@@ -353,6 +358,7 @@ def ask_natural_language_question(
         return NLSQLAskResponse(
             nl_query_id=record.id,
             connection_id=request.connection_id,
+            owner_id=owner_id,
             question=request.question,
             status="unanswerable",
             context_summary=context_summary,
@@ -380,6 +386,7 @@ def ask_natural_language_question(
         record = _persist_nl_query(
             db,
             connection_id=request.connection_id,
+            owner_id=owner_id,
             question=request.question,
             status="failed",
             context_summary=context_summary,
@@ -390,6 +397,7 @@ def ask_natural_language_question(
         return NLSQLAskResponse(
             nl_query_id=record.id,
             connection_id=request.connection_id,
+            owner_id=owner_id,
             question=request.question,
             status="failed",
             context_summary=context_summary,
@@ -415,6 +423,7 @@ def ask_natural_language_question(
         record = _persist_nl_query(
             db,
             connection_id=request.connection_id,
+            owner_id=owner_id,
             question=request.question,
             status="clarification_required",
             interpretation=interpretation,
@@ -426,6 +435,7 @@ def ask_natural_language_question(
         return NLSQLAskResponse(
             nl_query_id=record.id,
             connection_id=request.connection_id,
+            owner_id=owner_id,
             question=request.question,
             status="clarification_required",
             interpretation=interp_summary,
@@ -443,6 +453,7 @@ def ask_natural_language_question(
         record = _persist_nl_query(
             db,
             connection_id=request.connection_id,
+            owner_id=owner_id,
             question=request.question,
             status="unanswerable",
             interpretation=interpretation,
@@ -454,6 +465,7 @@ def ask_natural_language_question(
         return NLSQLAskResponse(
             nl_query_id=record.id,
             connection_id=request.connection_id,
+            owner_id=owner_id,
             question=request.question,
             status="unanswerable",
             interpretation=interp_summary,
@@ -515,6 +527,7 @@ def ask_natural_language_question(
             record = _persist_nl_query(
                 db,
                 connection_id=request.connection_id,
+            owner_id=owner_id,
                 question=request.question,
                 status="clarification_required",
                 interpretation=interpretation,
@@ -527,6 +540,7 @@ def ask_natural_language_question(
             return NLSQLAskResponse(
                 nl_query_id=record.id,
                 connection_id=request.connection_id,
+            owner_id=owner_id,
                 question=request.question,
                 status="clarification_required",
                 interpretation=interp_summary,
@@ -545,6 +559,7 @@ def ask_natural_language_question(
             record = _persist_nl_query(
                 db,
                 connection_id=request.connection_id,
+            owner_id=owner_id,
                 question=request.question,
                 status="unanswerable",
                 interpretation=interpretation,
@@ -557,6 +572,7 @@ def ask_natural_language_question(
             return NLSQLAskResponse(
                 nl_query_id=record.id,
                 connection_id=request.connection_id,
+            owner_id=owner_id,
                 question=request.question,
                 status="unanswerable",
                 interpretation=interp_summary,
@@ -611,6 +627,7 @@ def ask_natural_language_question(
                 db,
                 sql_text=validated_gen.validated_sql.sql,
                 connection_id=request.connection_id,
+            owner_id=owner_id,
                 parameters=sql_out.parameters,
                 investigation_id=request.investigation_id,
                 query_source="nl_sql",
@@ -640,6 +657,7 @@ def ask_natural_language_question(
         record = _persist_nl_query(
             db,
             connection_id=request.connection_id,
+            owner_id=owner_id,
             question=request.question,
             status="failed",
             interpretation=interpretation,
@@ -659,6 +677,7 @@ def ask_natural_language_question(
         return NLSQLAskResponse(
             nl_query_id=record.id,
             connection_id=request.connection_id,
+            owner_id=owner_id,
             investigation_id=request.investigation_id,
             question=request.question,
             status="failed",

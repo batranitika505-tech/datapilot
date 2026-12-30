@@ -54,13 +54,14 @@ def get_embedding_provider() -> EmbeddingProvider:
 
 
 def _is_version_conflict_integrity_error(exc: IntegrityError) -> bool:
-    """Return True only when IntegrityError is caused by uq_documents_filename_version."""
+    """Return True only when IntegrityError is caused by uq_documents_owner_filename_version or uq_documents_filename_version."""
     orig = getattr(exc, "orig", None)
     diag = getattr(orig, "diag", None) if orig is not None else None
     constraint_name = getattr(diag, "constraint_name", None)
     if constraint_name is not None:
-        return constraint_name == "uq_documents_filename_version"
-    return "uq_documents_filename_version" in str(orig or exc)
+        return constraint_name in {"uq_documents_owner_filename_version", "uq_documents_filename_version"}
+    msg = str(orig or exc)
+    return "uq_documents_owner_filename_version" in msg or "uq_documents_filename_version" in msg
 
 
 def upload_and_ingest_document(
@@ -70,6 +71,7 @@ def upload_and_ingest_document(
     title: str | None = None,
     embedding_provider: EmbeddingProvider | None = None,
     storage_dir: Path | None = None,
+    owner_id: uuid.UUID | None = None,
 ) -> Document:
     """
     Stream upload to disk, create versioned Document record, extract text,
@@ -85,11 +87,13 @@ def upload_and_ingest_document(
     # Determine next version for original_filename with bounded retry on concurrent IntegrityError
     doc: Document | None = None
     for attempt in range(1, _VERSION_INSERT_MAX_ATTEMPTS + 1):
+        latest_stmt = select(Document).where(Document.original_filename == stored.original_filename)
+        if owner_id is not None:
+            latest_stmt = latest_stmt.where(Document.owner_id == owner_id)
+        else:
+            latest_stmt = latest_stmt.where(Document.owner_id.is_(None))
         latest_doc = db.execute(
-            select(Document)
-            .where(Document.original_filename == stored.original_filename)
-            .order_by(Document.version.desc())
-            .limit(1)
+            latest_stmt.order_by(Document.version.desc()).limit(1)
         ).scalar_one_or_none()
 
         next_version = (latest_doc.version + 1) if latest_doc is not None else 1
@@ -97,6 +101,7 @@ def upload_and_ingest_document(
 
         candidate = Document(
             id=stored.document_id,
+            owner_id=owner_id,
             original_filename=stored.original_filename,
             storage_key=stored.storage_key,
             mime_type=stored.mime_type,
@@ -254,8 +259,11 @@ def list_documents(
     status: str | None = None,
     limit: int = 20,
     offset: int = 0,
+    owner_id: uuid.UUID | None = None,
 ) -> tuple[list[Document], int]:
     filters = []
+    if owner_id is not None:
+        filters.append(Document.owner_id == owner_id)
     if status is not None:
         filters.append(Document.status == status)
     total = int(db.execute(select(func.count(Document.id)).where(*filters)).scalar_one())
@@ -273,21 +281,26 @@ def list_documents(
     return items, total
 
 
-def get_document(db: Session, document_id: uuid.UUID) -> Document:
+def get_document(
+    db: Session, document_id: uuid.UUID, *, owner_id: uuid.UUID | None = None
+) -> Document:
     doc = db.get(Document, document_id)
-    if doc is None:
+    if doc is None or (owner_id is not None and doc.owner_id != owner_id):
         raise DocumentNotFoundError("not_found", "Document not found.")
     return doc
 
 
-def list_document_versions(db: Session, document_id: uuid.UUID) -> list[Document]:
-    doc = get_document(db, document_id)
+def list_document_versions(
+    db: Session, document_id: uuid.UUID, *, owner_id: uuid.UUID | None = None
+) -> list[Document]:
+    doc = get_document(db, document_id, owner_id=owner_id)
+    stmt = select(Document).where(Document.original_filename == doc.original_filename)
+    if doc.owner_id is not None:
+        stmt = stmt.where(Document.owner_id == doc.owner_id)
+    else:
+        stmt = stmt.where(Document.owner_id.is_(None))
     return list(
-        db.execute(
-            select(Document)
-            .where(Document.original_filename == doc.original_filename)
-            .order_by(Document.version.desc())
-        )
+        db.execute(stmt.order_by(Document.version.desc()))
         .scalars()
         .all()
     )
@@ -299,8 +312,9 @@ def list_document_chunks(
     *,
     limit: int = 50,
     offset: int = 0,
+    owner_id: uuid.UUID | None = None,
 ) -> tuple[Document, list[DocumentChunk], int]:
-    doc = get_document(db, document_id)
+    doc = get_document(db, document_id, owner_id=owner_id)
     total = int(
         db.execute(
             select(func.count(DocumentChunk.id)).where(DocumentChunk.document_id == document_id)
@@ -325,8 +339,9 @@ def delete_document(
     document_id: uuid.UUID,
     *,
     storage_dir: Path | None = None,
+    owner_id: uuid.UUID | None = None,
 ) -> None:
-    doc = get_document(db, document_id)
+    doc = get_document(db, document_id, owner_id=owner_id)
     storage_key = doc.storage_key
     try:
         db.delete(doc)

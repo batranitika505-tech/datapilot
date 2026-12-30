@@ -332,6 +332,7 @@ class TestDocumentsAndRAGAPI(unittest.TestCase, DatasetAPITestBase):
                 upload_file=uf,
                 embedding_provider=_KeywordEmbedder(),
                 storage_dir=self.doc_dir,
+                owner_id=self.test_user_id,
             )
             self.assertEqual(res_doc.status, "ready")
             self.assertEqual(res_doc.version, 2)
@@ -381,6 +382,7 @@ class TestDocumentsAndRAGAPI(unittest.TestCase, DatasetAPITestBase):
                     upload_file=uf,
                     embedding_provider=_KeywordEmbedder(),
                     storage_dir=self.doc_dir,
+                    owner_id=self.test_user_id,
                 )
                 with lock:
                     results.append(doc)

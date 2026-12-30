@@ -37,6 +37,7 @@ def retrieve_relevant_chunks(
     document_ids: list[uuid.UUID] | None = None,
     document_version: int | None = None,
     top_k: int | None = None,
+    owner_id: uuid.UUID | None = None,
 ) -> tuple[list[RetrievedChunk], str]:
     """
     Embed the user question and execute a scoped PostgreSQL pgvector cosine similarity
@@ -81,6 +82,8 @@ def retrieve_relevant_chunks(
             DocumentChunk.embedding_dimensions == EMBEDDING_STORAGE_DIMENSIONS,
         )
     )
+    if owner_id is not None:
+        stmt = stmt.where(Document.owner_id == owner_id)
     if document_ids is not None:
         if not document_ids:
             return [], embedder.model_name
