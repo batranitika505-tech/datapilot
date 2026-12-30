@@ -2,8 +2,8 @@
 
 **Last Updated:** 2026-12-31
 **Current Branch:** `main`
-**Latest Verified Commit:** `ba35f25` (Phase 16 security audit fix: atomic reset-token locking)
-**Uncommitted Changes:** Documentation updates in progress (nothing pushed to GitHub)
+**Latest Verified Commit:** `9e0b554` (Phase 16 follow-up: admin lockout protection, manual backup/recovery & rate-limit docs)
+**Uncommitted Changes:** None (clean tracked working tree; `datapilot_phase12_clean.zip` untracked; nothing pushed to GitHub)
 **Current Phase / Milestone:** Phase 16 — Authentication, Authorization, User Ownership & Operational Security (Completed & Audited; Live OpenAI Pending Billing)
 
 ---
@@ -109,7 +109,7 @@ backend/app/
   TEST_DATABASE_URL="postgresql+psycopg://postgres:<password>@localhost:5432/datapilot_test" \
   PYTHONPATH=backend .venv/bin/python -m unittest discover -s tests -v
   ```
-- **Latest Verified Result:** **Backend: 225 tests run — 223 passed, 0 failed, 2 skipped** (opt-in `RUN_LIVE_OPENAI_TESTS=1`); **Frontend: 21/21 Vitest passed**, `npm run lint` (`0` warnings/errors), `tsc --noEmit` (`0` errors), and `next build` (`0` errors, 13 routes). Actual live OpenAI execution remains unverified due to API billing exhaustion; headless Playwright responsive viewport testing was not run (Playwright not installed).
+- **Latest Verified Result:** **Backend: 227 tests run — 225 passed, 0 failed, 2 skipped** (opt-in `RUN_LIVE_OPENAI_TESTS=1`); **Frontend: 21/21 Vitest passed**, `npm run lint` (`0` warnings/errors), `tsc --noEmit` (`0` errors), and `next build` (`0` errors, 13 routes). Actual live OpenAI execution remains unverified due to API billing exhaustion; headless Playwright responsive viewport testing was not run (Playwright not installed).
 
 ---
 

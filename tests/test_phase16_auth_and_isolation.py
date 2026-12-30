@@ -693,3 +693,306 @@ class TestPhase16AuthAndIsolation(unittest.TestCase, DatasetAPITestBase):
         )
         self.assertEqual(ok_resp.status_code, 200)
         self.assertEqual(ok_resp.json()["role"], "analyst")
+
+    def test_nested_resource_isolation_and_foreign_payloads(self):
+        from app.models.dataset_import import DatasetImport
+        from app.models.evidence_verification import FindingEvidence
+        from app.models.investigation_step import InvestigationStep, InvestigationStepAttempt
+
+        user_a_id, client_a, _csrf_a = self._create_user_and_login(
+            email="nested_a@datapilot.local", role="analyst"
+        )
+        user_b_id, client_b, csrf_b = self._create_user_and_login(
+            email="nested_b@datapilot.local", role="analyst"
+        )
+
+        conn_a_id = uuid.uuid4()
+        ds_a_id = uuid.uuid4()
+        doc_a_id = uuid.uuid4()
+        chunk_a_id = uuid.uuid4()
+        qe_a_id = uuid.uuid4()
+        qe_b_id = uuid.uuid4()
+        inv_a_id = uuid.uuid4()
+        inv_b_id = uuid.uuid4()
+        step_a_id = uuid.uuid4()
+        ar_a_id = uuid.uuid4()
+        finding_a_id = uuid.uuid4()
+        ev_a_id = uuid.uuid4()
+
+        with self.TestingSessionLocal() as db, patch.object(
+            settings, "DATAPILOT_ENCRYPTION_KEY", "a" * 43 + "="
+        ):
+            from cryptography.fernet import Fernet
+
+            settings.DATAPILOT_ENCRYPTION_KEY = Fernet.generate_key().decode()
+            now = datetime.now(timezone.utc)
+            db.add(
+                DatabaseConnection(
+                    id=conn_a_id,
+                    owner_id=user_a_id,
+                    name="Nested A DB",
+                    db_type="postgresql",
+                    host="localhost",
+                    port=5432,
+                    database_name="datapilot_test",
+                    username="postgres",
+                    encrypted_password=encrypt_secret("pw"),
+                )
+            )
+            db.add(
+                Dataset(
+                    id=ds_a_id,
+                    owner_id=user_a_id,
+                    filename="nested_a.csv",
+                    storage_path=f"data/uploads/{ds_a_id}.csv",
+                    total_rows=3,
+                    total_columns=1,
+                    columns=[{"name": "val", "data_type": "int64"}],
+                    profile={"total_rows": 3, "total_columns": 1, "columns": []},
+                )
+            )
+            db.add(
+                Document(
+                    id=doc_a_id,
+                    owner_id=user_a_id,
+                    original_filename="nested_a.txt",
+                    storage_key=f"{doc_a_id}.txt",
+                    mime_type="text/plain",
+                    file_extension=".txt",
+                    file_size_bytes=20,
+                    checksum_sha256="b" * 64,
+                    version=1,
+                    title="Nested A Doc",
+                    status="ready",
+                    extraction_status="completed",
+                    embedding_status="completed",
+                )
+            )
+            db.flush()
+            db.add(
+                DatasetImport(
+                    dataset_id=ds_a_id,
+                    original_filename="nested_a.csv",
+                    destination_database="datapilot_test",
+                    destination_schema="datapilot_data",
+                    destination_table="nested_a_v1",
+                    import_version=1,
+                    source_row_count=3,
+                    imported_row_count=3,
+                    status="completed",
+                    started_at=now,
+                )
+            )
+            db.add(
+                DocumentChunk(
+                    id=chunk_a_id,
+                    document_id=doc_a_id,
+                    document_version=1,
+                    chunk_index=0,
+                    char_start=0,
+                    char_end=20,
+                    content="Secret User A chunk.",
+                    embedding=[0.02] * 1536,
+                )
+            )
+            db.add(
+                Investigation(
+                    id=inv_a_id,
+                    owner_id=user_a_id,
+                    title="Nested A Inv",
+                    connection_id=conn_a_id,
+                    status="completed",
+                    route="sql_only",
+                    plan_json={"route": "sql_only", "steps": []},
+                )
+            )
+            db.add(
+                Investigation(
+                    id=inv_b_id,
+                    owner_id=user_b_id,
+                    title="Nested B Inv",
+                    status="active",
+                )
+            )
+            db.flush()
+            db.add(
+                InvestigationStep(
+                    id=step_a_id,
+                    investigation_id=inv_a_id,
+                    step_key="sql_1",
+                    sequence_order=1,
+                    step_type="sql_query",
+                    description="Run SQL",
+                    status="completed",
+                )
+            )
+            db.flush()
+            db.add(
+                InvestigationStepAttempt(
+                    step_id=step_a_id,
+                    attempt_number=1,
+                    status="completed",
+                )
+            )
+            db.add(
+                QueryExecution(
+                    id=qe_a_id,
+                    owner_id=user_a_id,
+                    connection_id=conn_a_id,
+                    investigation_id=inv_a_id,
+                    target_type="external",
+                    sql_text="SELECT 42 AS val",
+                    status="completed",
+                    started_at=now,
+                    columns=[{"name": "val", "data_type": "int"}],
+                    rows=[[42]],
+                    row_count=1,
+                )
+            )
+            db.add(
+                QueryExecution(
+                    id=qe_b_id,
+                    owner_id=user_b_id,
+                    investigation_id=inv_b_id,
+                    target_type="managed",
+                    sql_text="SELECT 1 AS val",
+                    status="completed",
+                    started_at=now,
+                    columns=[{"name": "val", "data_type": "int"}],
+                    rows=[[1]],
+                    row_count=1,
+                )
+            )
+            db.flush()
+            db.add(
+                AnalysisRun(
+                    id=ar_a_id,
+                    owner_id=user_a_id,
+                    investigation_id=inv_a_id,
+                    query_execution_id=qe_a_id,
+                    connection_id=conn_a_id,
+                    tool_name="descriptive_statistics",
+                    analysis_type="descriptive",
+                    method="summary",
+                    input_columns_json=["val"],
+                    parameters_json={},
+                    sample_size=1,
+                    missing_value_policy="drop",
+                    status="completed",
+                    result_json={"val": {"mean": 42.0}},
+                    limitations_json=[],
+                )
+            )
+            db.add(
+                Finding(
+                    id=finding_a_id,
+                    owner_id=user_a_id,
+                    investigation_id=inv_a_id,
+                    finding_text="Val is 42",
+                    finding_type="metric",
+                    original_content="Val is 42",
+                    verification_status="verified",
+                )
+            )
+            db.add(
+                EvidenceRecord(
+                    id=ev_a_id,
+                    owner_id=user_a_id,
+                    investigation_id=inv_a_id,
+                    evidence_type="sql_execution",
+                    query_execution_id=qe_a_id,
+                    source_reference=f"query_execution:{qe_a_id}",
+                )
+            )
+            db.flush()
+            db.add(
+                FindingEvidence(
+                    finding_id=finding_a_id,
+                    evidence_id=ev_a_id,
+                    relationship_type="supports",
+                    relevance_order=1,
+                )
+            )
+            db.add(
+                VerificationRun(
+                    owner_id=user_a_id,
+                    investigation_id=inv_a_id,
+                    finding_id=finding_a_id,
+                    verification_status="verified",
+                    explanation="Verified.",
+                )
+            )
+            db.commit()
+
+        # 1. User A can read nested resources; User B gets 404 on every direct nested endpoint
+        self.assertEqual(len(client_a.get(f"/api/documents/{doc_a_id}/chunks").json()["items"]), 1)
+        self.assertEqual(len(client_a.get(f"/api/datasets/{ds_a_id}/imports").json()), 1)
+        self.assertEqual(len(client_a.get(f"/api/investigations/{inv_a_id}/plan").json()["steps"]), 1)
+        self.assertEqual(len(client_a.get(f"/api/findings/{finding_a_id}/evidence").json()), 1)
+
+        for path in (
+            f"/api/documents/{doc_a_id}/chunks",
+            f"/api/datasets/{ds_a_id}/imports",
+            f"/api/investigations/{inv_a_id}/plan",
+            f"/api/investigations/{inv_a_id}/verification",
+            f"/api/findings/{finding_a_id}/evidence",
+            f"/api/findings/{finding_a_id}/verification",
+            f"/api/analysis/{ar_a_id}",
+        ):
+            self.assertEqual(client_b.get(path).status_code, 404, f"Expected 404 for {path}")
+
+        # 2. Foreign-user DocumentChunk / Document IDs in RAG ask
+        self.assertEqual(
+            client_b.post(
+                f"/api/documents/{doc_a_id}/ask",
+                json={"question": "What is in User A doc?"},
+                headers={"X-CSRF-Token": csrf_b},
+            ).status_code,
+            404,
+        )
+
+        # 3. Foreign-user QueryExecution / Investigation IDs in AnalysisRun request
+        foreign_qe_analysis = client_b.post(
+            "/api/analysis/run",
+            json={
+                "query_execution_id": str(qe_a_id),
+                "tool_name": "descriptive_statistics",
+                "columns": ["val"],
+            },
+            headers={"X-CSRF-Token": csrf_b},
+        )
+        self.assertEqual(foreign_qe_analysis.status_code, 404)
+
+        foreign_inv_analysis = client_b.post(
+            "/api/analysis/run",
+            json={
+                "query_execution_id": str(qe_b_id),
+                "investigation_id": str(inv_a_id),
+                "tool_name": "descriptive_statistics",
+                "columns": ["val"],
+            },
+            headers={"X-CSRF-Token": csrf_b},
+        )
+        self.assertEqual(foreign_inv_analysis.status_code, 404)
+
+        # 4. Foreign-user SQL, DocumentChunk, and AnalysisRun IDs in VerificationRun request on User B's own investigation
+        ver_resp = client_b.post(
+            f"/api/investigations/{inv_b_id}/verify",
+            json={
+                "findings": [
+                    {
+                        "finding_text": "Claimed 42 from User A",
+                        "query_execution_ids": [str(qe_a_id)],
+                        "document_chunk_ids": [str(chunk_a_id)],
+                        "analysis_run_ids": [str(ar_a_id)],
+                    }
+                ],
+                "permitted_document_ids": [str(doc_a_id)],
+                "include_semantic_verification": False,
+            },
+            headers={"X-CSRF-Token": csrf_b},
+        )
+        self.assertEqual(ver_resp.status_code, 200, ver_resp.text)
+        ver_body = ver_resp.json()
+        self.assertNotEqual(ver_body["overall_status"], "verified")
+        self.assertEqual(ver_body["evidence_records"], [])
