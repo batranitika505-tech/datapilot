@@ -23,6 +23,7 @@ export default function DocumentsPage() {
   const [chunks, setChunks] = useState<DocumentChunkItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
+  const [uploadTitle, setUploadTitle] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [ragQuestion, setRagQuestion] = useState("");
   const [ragLoading, setRagLoading] = useState(false);
@@ -51,7 +52,8 @@ export default function DocumentsPage() {
     setUploading(true);
     setError(null);
     try {
-      const doc = await uploadDocument(file);
+      const doc = await uploadDocument(file, uploadTitle.trim() || undefined);
+      setUploadTitle("");
       await loadDocs();
       await handleSelectDoc(doc);
     } catch (err) {
@@ -115,17 +117,27 @@ export default function DocumentsPage() {
         title="Documents & Grounded RAG"
         description="Upload PDF or TXT documents, inspect extracted page-aware chunks, and query indexed passages with citation traceability."
         actions={
-          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-[#0B1120] px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800">
-            <Upload className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
-            <span>{uploading ? "Uploading…" : "Upload PDF / TXT"}</span>
+          <div className="flex flex-wrap items-center gap-2">
             <input
-              type="file"
-              accept=".pdf,.txt,application/pdf,text/plain"
-              disabled={uploading}
-              onChange={handleUpload}
-              className="sr-only"
+              type="text"
+              aria-label="Optional document title"
+              value={uploadTitle}
+              onChange={(e) => setUploadTitle(e.target.value)}
+              placeholder="Optional document title"
+              className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-cyan-600 focus:outline-none"
             />
-          </label>
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-[#0B1120] px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800">
+              <Upload className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
+              <span>{uploading ? "Uploading…" : "Upload PDF / TXT"}</span>
+              <input
+                type="file"
+                accept=".pdf,.txt,application/pdf,text/plain"
+                disabled={uploading}
+                onChange={handleUpload}
+                className="sr-only"
+              />
+            </label>
+          </div>
         }
       />
 

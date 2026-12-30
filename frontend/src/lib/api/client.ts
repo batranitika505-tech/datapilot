@@ -40,25 +40,62 @@ function extractErrorMessage(payload: unknown, fallback: string): string {
   return fallback;
 }
 
-export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+export interface ApiFetchOptions {
+  timeoutMs?: number;
+}
+
+const DEFAULT_TIMEOUT_MS = 120_000;
+
+export async function apiFetch<T>(
+  path: string,
+  init?: RequestInit,
+  options?: ApiFetchOptions
+): Promise<T> {
   const url = `${getApiBaseUrl()}${path}`;
   const headers = new Headers(init?.headers);
   if (init?.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
 
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const controller = new AbortController();
+  const callerSignal = init?.signal;
+  const onCallerAbort = () => controller.abort(callerSignal?.reason);
+  if (callerSignal) {
+    if (callerSignal.aborted) {
+      controller.abort(callerSignal.reason);
+    } else {
+      callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+    }
+  }
+  const timer =
+    timeoutMs > 0 ? setTimeout(() => controller.abort("timeout"), timeoutMs) : null;
+
   let response: Response;
   try {
     response = await fetch(url, {
       ...init,
       headers,
+      signal: controller.signal,
       cache: "no-store",
     });
-  } catch {
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      if (callerSignal?.aborted) {
+        throw new ApiClientError(0, "Request was cancelled.");
+      }
+      throw new ApiClientError(
+        408,
+        "Request timed out. The backend may still be processing a long-running operation."
+      );
+    }
     throw new ApiClientError(
       0,
       "Unable to reach the DataPilot backend. Verify the FastAPI server is running."
     );
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+    if (callerSignal) callerSignal.removeEventListener("abort", onCallerAbort);
   }
 
   if (response.status === 204) {
