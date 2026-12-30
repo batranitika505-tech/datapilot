@@ -107,16 +107,22 @@ APPROVED_ANALYSIS_TOOLS: dict[str, AnalysisToolSpec] = {
         supported_data_types=("numeric",),
         limitations=("Anomalies are unusual observations under Isolation Forest parameters, not confirmed faults or fraud.",),
     ),
+    AnalysisToolName.FORECASTING.value: AnalysisToolSpec(
+        name=AnalysisToolName.FORECASTING,
+        analysis_type="forecasting",
+        description="Controlled local time-series forecasting (naive, moving_average, exponential_smoothing) with chronological train/test validation.",
+        accepted_parameters=("time_column", "target_column", "horizon", "method", "window", "alpha"),
+        required_inputs=("time_column", "numeric_target_column"),
+        supported_data_types=("temporal", "numeric"),
+        limitations=(
+            "Forecasts are statistical estimates based on historical observations and are not guaranteed future outcomes.",
+        ),
+    ),
 }
 
 
 def get_approved_tool(tool_name: str) -> AnalysisToolSpec:
     cleaned = tool_name.strip().lower()
-    if cleaned == "forecasting":
-        raise UnsupportedAnalysisToolError(
-            "deferred_capability",
-            "Time-series forecasting is deferred and not supported in Phase 13.",
-        )
     spec = APPROVED_ANALYSIS_TOOLS.get(cleaned)
     if spec is None:
         raise UnsupportedAnalysisToolError(

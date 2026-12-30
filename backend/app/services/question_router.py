@@ -54,10 +54,22 @@ def route_investigation_question(
         )
 
     if _FORECAST_PATTERNS.search(question):
+        if not statistical_tool_available:
+            return RouteDecision(
+                route=InvestigationRoute.STATISTICAL_ANALYSIS,
+                reason="Question requests time-series forecasting.",
+                capability_limitation="Statistical forecasting is not available in this environment.",
+            )
+        if not has_db:
+            return RouteDecision(
+                route=InvestigationRoute.UNANSWERABLE,
+                reason="Time-series forecasting requires a structured database connection.",
+            )
         return RouteDecision(
-            route=InvestigationRoute.UNANSWERABLE,
-            reason="Time-series forecasting is deferred and not supported in Phase 13.",
-            capability_limitation="Time-series forecasting is deferred and not supported in Phase 13.",
+            route=InvestigationRoute.STATISTICAL_ANALYSIS,
+            reason="Question requests controlled local time-series forecasting.",
+            requires_sql=True,
+            requires_documents=bool(has_docs and _DOC_KEYWORDS.search(question)),
         )
 
     if _STATISTICAL_PATTERNS.search(question):

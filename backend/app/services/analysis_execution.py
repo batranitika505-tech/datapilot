@@ -10,6 +10,7 @@ from app.models.investigation import Investigation
 from app.models.query_execution import QueryExecution
 from app.schemas.analysis import AnalysisRunRequest, AnalysisRunResponse, AnalysisToolName
 from app.services.advanced_analysis import run_anomaly_detection, run_linear_regression
+from app.services.forecasting_analysis import run_forecasting_analysis
 from app.services.analysis_data import load_analysis_dataframe
 from app.services.analysis_registry import UnsupportedAnalysisToolError, get_approved_tool
 from app.services.analysis_validation import (
@@ -162,6 +163,8 @@ def execute_analysis_run(
             method, cols, n, policy, result_dict, lims, random_seed = run_linear_regression(df, params)
         elif tname == AnalysisToolName.ANOMALY_DETECTION:
             method, cols, n, policy, result_dict, lims, random_seed = run_anomaly_detection(df, params)
+        elif tname == AnalysisToolName.FORECASTING:
+            method, cols, n, policy, result_dict, lims = run_forecasting_analysis(df, params)
         else:  # pragma: no cover
             raise UnsupportedAnalysisToolError("unknown_tool", f"Unsupported tool '{tname}'.")
 

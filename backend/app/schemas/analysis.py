@@ -16,6 +16,7 @@ class AnalysisToolName(str, Enum):
     TREND_ANALYSIS = "trend_analysis"
     LINEAR_REGRESSION = "linear_regression"
     ANOMALY_DETECTION = "anomaly_detection"
+    FORECASTING = "forecasting"
 
 
 class AnalysisRunRequest(BaseModel):

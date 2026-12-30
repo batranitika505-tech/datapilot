@@ -564,7 +564,8 @@ export type AnalysisToolName =
   | "outlier_detection"
   | "trend_analysis"
   | "linear_regression"
-  | "anomaly_detection";
+  | "anomaly_detection"
+  | "forecasting";
 
 export interface AnalysisRunRequest {
   tool_name: AnalysisToolName;

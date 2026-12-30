@@ -304,6 +304,14 @@ def _execute_single_step(
                 "group_column": cat_cols[0] if cat_cols else "",
                 "value_column": num_cols[0] if num_cols else "",
             }
+        elif "forecast" in ql or "predict future" in ql:
+            tool_name = AnalysisToolName.FORECASTING.value
+            params = {
+                "time_column": time_cols[0] if time_cols else (cat_cols[0] if cat_cols else ""),
+                "target_column": num_cols[0] if num_cols else "",
+                "horizon": 3,
+                "method": "exponential_smoothing",
+            }
         elif "trend" in ql:
             tool_name = AnalysisToolName.TREND_ANALYSIS.value
             params = {

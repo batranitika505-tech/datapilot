@@ -24,6 +24,7 @@ const APPROVED_TOOLS: Array<{ value: AnalysisToolName; label: string }> = [
   { value: "trend_analysis", label: "Linear Trend Analysis" },
   { value: "linear_regression", label: "OLS Linear Regression" },
   { value: "anomaly_detection", label: "Isolation Forest Anomaly Detection" },
+  { value: "forecasting", label: "Time-Series Forecasting (Naive / Moving Avg / Exponential Smoothing)" },
 ];
 
 export default function AnalysisPage() {
@@ -84,7 +85,7 @@ export default function AnalysisPage() {
     <div>
       <PageHeader
         title="Statistical & ML Analysis"
-        description="Execute approved deterministic Python, SciPy, and scikit-learn tools over bounded SQL query results (time-series forecasting is deferred)."
+        description="Execute approved deterministic Python, SciPy, scikit-learn, and local forecasting tools over bounded SQL query results."
       />
 
       {error ? (

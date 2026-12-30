@@ -171,14 +171,64 @@ class TestPhase13AdvancedMLAndSecurity(unittest.TestCase):
         self.assertEqual(seed, 42)
         self.assertIn(25, res["example_indices"])
 
-    def test_registry_bounds_and_deferred_forecasting(self):
-        with self.assertRaises(UnsupportedAnalysisToolError) as ctx_f:
-            get_approved_tool("forecasting")
-        self.assertEqual(ctx_f.exception.category, "deferred_capability")
+    def test_registry_bounds_and_forecasting_validation(self):
+        from app.services.forecasting_analysis import run_forecasting_analysis
+
+        spec = get_approved_tool("forecasting")
+        self.assertEqual(spec.analysis_type, "forecasting")
 
         with self.assertRaises(UnsupportedAnalysisToolError) as ctx_unk:
             get_approved_tool("exec_python_eval")
         self.assertEqual(ctx_unk.exception.category, "unknown_tool")
+
+        # Forecasting: constant series, linear trend, baseline comparison, and zero leakage
+        dates = [f"2025-01-0{i}" for i in range(1, 10)] + ["2025-01-10"]
+        const_df = pd.DataFrame({"dt": dates, "y": [50.0] * 10})
+        method, cols, n, _, res_const, lims = run_forecasting_analysis(
+            const_df, {"time_column": "dt", "target_column": "y", "horizon": 2, "method": "naive"}
+        )
+        self.assertEqual(method, "naive")
+        self.assertEqual(cols, ["dt", "y"])
+        self.assertEqual(n, 10)
+        self.assertEqual(res_const["validation_metrics"]["mae"], 0.0)
+        self.assertEqual(len(res_const["forecasts"]), 2)
+        self.assertEqual(res_const["forecasts"][0]["forecast"], 50.0)
+        self.assertTrue(any("not guaranteed future outcomes" in l for l in lims))
+
+        # Linear trend + exponential smoothing + moving average
+        trend_df = pd.DataFrame({"dt": dates, "y": [10.0 + i * 2.0 for i in range(10)]})
+        _, _, _, _, res_es, _ = run_forecasting_analysis(
+            trend_df, {"time_column": "dt", "target_column": "y", "horizon": 3, "method": "exponential_smoothing", "alpha": 0.5}
+        )
+        self.assertEqual(res_es["train_size"] + res_es["test_size"], 10)
+        self.assertIn("naive_baseline_metrics", res_es)
+        _, _, _, _, res_ma, _ = run_forecasting_analysis(
+            trend_df, {"time_column": "dt", "target_column": "y", "horizon": 2, "method": "moving_average", "window": 3}
+        )
+        self.assertEqual(len(res_ma["forecasts"]), 2)
+
+        # Duplicate timestamps rejected
+        dup_df = pd.DataFrame({"dt": ["2025-01-01", "2025-01-01", "2025-01-03", "2025-01-04", "2025-01-05", "2025-01-06"], "y": [1, 2, 3, 4, 5, 6]})
+        with self.assertRaises(AnalysisValidationError) as ctx_dup:
+            run_forecasting_analysis(dup_df, {"time_column": "dt", "target_column": "y"})
+        self.assertEqual(ctx_dup.exception.category, "duplicate_timestamps")
+
+        # Too few observations rejected
+        short_df = pd.DataFrame({"dt": ["2025-01-01", "2025-01-02", "2025-01-03"], "y": [1, 2, 3]})
+        with self.assertRaises(AnalysisValidationError) as ctx_short:
+            run_forecasting_analysis(short_df, {"time_column": "dt", "target_column": "y"})
+        self.assertEqual(ctx_short.exception.category, "insufficient_data")
+
+        # Invalid & excessive horizon rejected
+        with self.assertRaises(AnalysisValidationError) as ctx_hor:
+            run_forecasting_analysis(const_df, {"time_column": "dt", "target_column": "y", "horizon": 50})
+        self.assertEqual(ctx_hor.exception.category, "invalid_parameter")
+
+        # Infinite values rejected
+        inf_df = pd.DataFrame({"dt": dates, "y": [1.0] * 9 + [float("inf")]})
+        with self.assertRaises(AnalysisValidationError) as ctx_inf:
+            run_forecasting_analysis(inf_df, {"time_column": "dt", "target_column": "y"})
+        self.assertEqual(ctx_inf.exception.category, "non_finite_values")
 
         # Result size limit enforced
         with self.assertRaises(AnalysisValidationError) as ctx_big:

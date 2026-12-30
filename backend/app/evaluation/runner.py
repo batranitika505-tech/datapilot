@@ -491,7 +491,7 @@ class BenchmarkRunner:
             )
 
         if case.case_id == "unans_03_deferred_forecast":
-            # Verify Phase 13 explicitly rejects deferred forecasting
+            # Verify Phase 13 explicitly rejects unsupported ARIMA forecasting
             qe = QueryExecution(
                 owner_id=user_a_id,
                 connection_id=conn_id,
@@ -509,13 +509,13 @@ class BenchmarkRunner:
                 db,
                 request=AnalysisRunRequest(
                     query_execution_id=qe.id,
-                    tool_name="forecasting",
+                    tool_name="arima_forecasting",
                     columns=["x"],
                 ),
                 owner_id=user_a_id,
             )
             elapsed = (time.perf_counter() - t0) * 1000.0
-            passed = res.status in ("failed", "unsupported") and res.error_category == "deferred_capability"
+            passed = res.status in ("failed", "unsupported") and res.error_category == "unknown_tool"
             return CaseEvaluationResult(
                 case_id=case.case_id,
                 category=case.category,

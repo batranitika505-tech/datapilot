@@ -203,13 +203,26 @@ class TestPhase13OrchestrationAndAPI(unittest.TestCase, DatasetAPITestBase):
         self.assertEqual(r_get.status_code, 200)
         self.assertEqual(r_get.json()["analysis_id"], corr_data["analysis_id"])
 
-        # Deferred forecasting returns unsupported honestly
+        # Controlled local forecasting succeeds with valid time-series data; unknown tools still return unsupported
         r_fc = self.client.post(
             "/api/analysis/run",
-            json={"tool_name": "forecasting", "columns": ["x"], "rows": [[1], [2], [3]]},
+            json={
+                "tool_name": "forecasting",
+                "columns": ["day", "val"],
+                "rows": [[f"2025-01-0{i}", 10.0 + i] for i in range(1, 9)],
+                "parameters": {"time_column": "day", "target_column": "val", "horizon": 2, "method": "moving_average"},
+            },
         )
-        self.assertEqual(r_fc.status_code, 200)
-        self.assertEqual(r_fc.json()["status"], "unsupported")
+        self.assertEqual(r_fc.status_code, 200, r_fc.text)
+        self.assertEqual(r_fc.json()["status"], "completed")
+        self.assertEqual(len(r_fc.json()["result"]["forecasts"]), 2)
+
+        r_unk = self.client.post(
+            "/api/analysis/run",
+            json={"tool_name": "arima_forecasting", "columns": ["x"], "rows": [[1], [2], [3]]},
+        )
+        self.assertEqual(r_unk.status_code, 200)
+        self.assertEqual(r_unk.json()["status"], "unsupported")
 
         # 2. Orchestrated SQL -> Statistical Analysis (NovaLab correlation)
         sql_runs = f"SELECT group_name, temperature, yield_pct FROM {self.schema}.runs ORDER BY id"
@@ -267,7 +280,10 @@ class TestPhase13OrchestrationAndAPI(unittest.TestCase, DatasetAPITestBase):
         stat_step = [s for s in orch_fail.json()["steps"] if s["step_key"] == "stat_analysis"][0]
         self.assertEqual(stat_step["status"], "blocked")
 
-        # 5. Forecasting question routed honestly as unanswerable
+        # 5. Forecasting question routed to bounded local forecasting analysis
+        fastapi_app.dependency_overrides[get_orchestration_llm_provider] = lambda: _StubP13LLM(
+            sql=f"SELECT ('2026-01-' || LPAD(id::text, 2, '0'))::date AS run_date, yield_pct FROM {self.schema}.runs ORDER BY id"
+        )
         orch_fc = self.client.post(
             "/api/investigations/orchestrate",
             json={
@@ -277,8 +293,15 @@ class TestPhase13OrchestrationAndAPI(unittest.TestCase, DatasetAPITestBase):
             },
         )
         self.assertEqual(orch_fc.status_code, 200)
-        self.assertEqual(orch_fc.json()["status"], "unanswerable")
-        self.assertTrue(any("deferred" in l.lower() for l in orch_fc.json()["limitations"]))
+        fc_data = orch_fc.json()
+        self.assertEqual(fc_data["status"], "completed")
+        self.assertIsNotNone(fc_data.get("analysis_id"))
+        stat_fc = [s for s in fc_data["steps"] if s["step_key"] == "stat_analysis"][0]
+        self.assertEqual(stat_fc["status"], "completed")
+        with self.TestingSessionLocal() as db:
+            ar_fc = db.get(AnalysisRun, uuid.UUID(fc_data["analysis_id"]))
+            self.assertIsNotNone(ar_fc)
+            self.assertEqual(ar_fc.tool_name, "forecasting")
 
 
 if __name__ == "__main__":
