@@ -79,3 +79,16 @@ backend/app/evaluation/
 - **Crash recovery (`status="running"`):** Phase 12 interrupted-running investigations without lease/heartbeat recovery remain documented as a known limitation.
 - **Phase 12 → Phase 14 automatic hook:** Phase 14 verification is invoked via its dedicated API/service; `investigation_executor.py` `EVIDENCE_VALIDATION` remains lightweight.
 - **Forecasting:** Deferred from Phase 13; tested as an honest `unanswerable` / `deferred_capability` case.
+
+
+---
+
+## 6. Independent Audit Findings & Clarifications (v2)
+
+- **Benchmark Execution Classification:** In `mock` mode, PostgreSQL schema discovery, SQL AST validation (`pglast`), PostgreSQL query execution, `pgvector` cosine retrieval, Phase 9 chart selection, Phase 13 deferred capability rejection, Phase 14 deterministic verification, and Phase 16 `owner_id` isolation execute for real; only the LLM (`_EvalStubLLMProvider`) and embedding generation (`_EvalKeywordEmbedder`) are stubbed.
+- **SQL AST Structural Match vs. Semantic Correctness:** `ast_structural_match` verifies `pglast` parseability plus presence of required tables, columns, joins, aggregations, `GROUP BY`, and `ORDER BY`. It does **not** prove semantic SQL equivalence (e.g., wrong `WHERE` constants); semantic correctness is evaluated via independent PostgreSQL result comparison (`sql_exact_match` and `sql_tolerance_match`).
+- **Retrieval `Precision@3 = 0.3333` Root Cause:** In the 3-document evaluation corpus, each retrieval query has `1` relevant document (`total_relevant = 1`) and `top_k = 3` returns all `3` documents (`1/3 = 0.3333`, `Recall@3 = 1.0`, `MRR = 1.0`). This reflects `top_k = 3` against `1` relevant document per query rather than a retrieval ranking failure. `compute_retrieval_metrics()` uses `k` as the `Precision@K` denominator and marks queries with `total_relevant == 0` as `eligible=False`.
+- **Citation Validity (`4/6` in v1 -> `4/4` in v2):** `baseline_mock` (`eval_fd99b02ec972`) passed all `3` retrieved `document_evidence` items from `comb_01` into `assess_citations` instead of filtering to `comb.cited_chunk_ids`. `baseline_mock_v2` evaluates only `comb.cited_chunk_ids` (`4/4 = 100.0%`), while preserving `baseline_mock.{json,md}` untouched.
+- **Deterministic Faithfulness vs. Semantic Judge:** `deterministic_faithfulness_rate` checks non-empty answers, causal-claim safeguards, expected phrases, `allowed_numbers`, citation validity/scope, and verification contradiction flags. It is **not** a general semantic LLM judge.
+- **Mock Latency:** Measured `~24.1 ms` mean latency excludes live OpenAI network/inference time and is **not** representative of production or live LLM investigation latency.
+- **Concurrent Cleanup Isolation:** `BenchmarkRunner.run()` scopes `finding_evidence` and `document_chunks` deletions to `owner_id IN (:a, :b)`, validates `eval_bench_[0-9a-f]{10}` before `DROP SCHEMA IF EXISTS ... CASCADE`, removes temporary document directories, and disposes engines in `finally`.

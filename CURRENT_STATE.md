@@ -2,7 +2,7 @@
 
 **Last Updated:** 2026-12-31
 **Current Branch:** `main`
-**Latest Verified Commit:** `4c66c46` (Phase 17 evaluation metrics, integration, and reliability tests)
+**Latest Verified Commit:** `8e79441` (Phase 17 independent audit fixes, regression tests, and `baseline_mock_v2`)
 **Uncommitted Changes:** None (clean tracked working tree; `datapilot_phase16_clean.zip` untracked; nothing pushed to GitHub)
 **Current Phase / Milestone:** Phase 17 — Evaluation, Reliability, Benchmarking and Quality Assurance (Completed; Live OpenAI Pending Billing)
 
@@ -109,7 +109,7 @@ backend/app/
   TEST_DATABASE_URL="postgresql+psycopg://postgres:<password>@localhost:5432/datapilot_test" \
   PYTHONPATH=backend .venv/bin/python -m unittest discover -s tests -v
   ```
-- **Latest Verified Result:** **Backend: 236 tests run — 234 passed, 0 failed, 2 skipped** (opt-in `RUN_LIVE_OPENAI_TESTS=1`); **Phase 17 Benchmark (`mock` mode):** 30/30 cases passed (`100%` SQL execution/exact/tolerance/AST, `100%` chart correctness, `100%` faithfulness, `100%` security rejection); **Frontend: 21/21 Vitest passed**, `npm run lint` (`0` warnings/errors), `tsc --noEmit` (`0` errors), and `next build` (`0` errors, 13 routes). Actual live OpenAI execution remains unverified due to API billing exhaustion; headless Playwright responsive viewport testing was not run (Playwright not installed).
+- **Latest Verified Result:** **Backend: 240 tests run — 238 passed, 0 failed, 2 skipped** (opt-in `RUN_LIVE_OPENAI_TESTS=1`); **Phase 17 Benchmark (`mock` mode, `baseline_mock_v2`):** 30/30 cases passed (`100%` SQL execution/exact/tolerance/AST structural match, `0.3333` Precision@3 with 1 relevant doc per query at `k=3`, `4/4` citation validity, `6/6` deterministic faithfulness, `4/4` chart correctness, `3/3` security rejection); **Frontend: 21/21 Vitest passed**, `npm run lint` (`0` warnings/errors), `tsc --noEmit` (`0` errors), and `next build` (`0` errors, 13 routes). Actual live OpenAI execution remains unverified due to API billing exhaustion; headless Playwright responsive viewport testing was not run (Playwright not installed).
 
 ---
 
