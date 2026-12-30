@@ -237,6 +237,143 @@ class TestPhase17RetrievalImprovement(unittest.TestCase, DatasetAPITestBase):
             db.query(User).filter(User.id.in_([user_a, user_b])).delete(synchronize_session=False)
             db.commit()
 
+    def test_expanded_deterministic_retrieval_versions_conflicts_and_pool_boundaries(self):
+        tmp_dir = Path(tempfile.mkdtemp(prefix="p17_ret_expanded_"))
+        embedder = DeterministicSemanticHashEmbedder()
+        user_a = uuid.uuid4()
+        user_b = uuid.uuid4()
+
+        with patch.object(document_storage, "DOCUMENT_UPLOAD_DIR", tmp_dir), patch(
+            "app.services.document_ingestion.DOCUMENT_UPLOAD_DIR", tmp_dir
+        ), self.TestingSessionLocal() as db:
+            db.add_all([
+                User(
+                    id=user_a,
+                    email=f"exp_a_{user_a.hex[:6]}@datapilot.local",
+                    password_hash=hash_password("SecPass1234!"),
+                    display_name="Exp User A",
+                    role="analyst",
+                    is_active=True,
+                ),
+                User(
+                    id=user_b,
+                    email=f"exp_b_{user_b.hex[:6]}@datapilot.local",
+                    password_hash=hash_password("SecPass1234!"),
+                    display_name="Exp User B",
+                    role="analyst",
+                    is_active=True,
+                ),
+            ])
+            db.commit()
+
+            # Version conflict: v1 says 15C threshold, v2 updates to 22C threshold
+            v1_doc = document_ingestion.upload_and_ingest_document(
+                db,
+                upload_file=StarletteUploadFile(
+                    filename="thermal_sop.txt",
+                    file=BytesIO(b"SOP-44 thermal cutoff threshold is 15C for chamber alpha."),
+                ),
+                embedding_provider=embedder,
+                storage_dir=tmp_dir,
+                owner_id=user_a,
+            )
+            v2_doc = document_ingestion.upload_and_ingest_document(
+                db,
+                upload_file=StarletteUploadFile(
+                    filename="thermal_sop.txt",
+                    file=BytesIO(b"SOP-44 thermal cutoff threshold is updated to 22C for chamber alpha."),
+                ),
+                embedding_provider=embedder,
+                storage_dir=tmp_dir,
+                owner_id=user_a,
+            )
+            # Conflicting technical vs non-technical docs & candidate-pool distractors
+            tech_exact = document_ingestion.upload_and_ingest_document(
+                db,
+                upload_file=StarletteUploadFile(
+                    filename="err912_spec.txt",
+                    file=BytesIO(b"Technical fault ERR-912 indicates vacuum valve hysteresis on manifold C."),
+                ),
+                embedding_provider=embedder,
+                storage_dir=tmp_dir,
+                owner_id=user_a,
+            )
+            tech_near = document_ingestion.upload_and_ingest_document(
+                db,
+                upload_file=StarletteUploadFile(
+                    filename="err913_spec.txt",
+                    file=BytesIO(b"Technical fault ERR-913 indicates pressure gauge drift on manifold C."),
+                ),
+                embedding_provider=embedder,
+                storage_dir=tmp_dir,
+                owner_id=user_a,
+            )
+            nontech = document_ingestion.upload_and_ingest_document(
+                db,
+                upload_file=StarletteUploadFile(
+                    filename="overview_brochure.txt",
+                    file=BytesIO(b"Our laboratory manifolds deliver reliable quarterly throughput and quality."),
+                ),
+                embedding_provider=embedder,
+                storage_dir=tmp_dir,
+                owner_id=user_a,
+            )
+            other_owner_doc = document_ingestion.upload_and_ingest_document(
+                db,
+                upload_file=StarletteUploadFile(
+                    filename="err912_private.txt",
+                    file=BytesIO(b"Technical fault ERR-912 private remediation for user B only."),
+                ),
+                embedding_provider=embedder,
+                storage_dir=tmp_dir,
+                owner_id=user_b,
+            )
+
+            # 1. Versioned retrieval: explicit v2 returns updated 22C passage, never 15C
+            v2_hits, _ = retrieve_relevant_chunks(
+                db,
+                question="What is the SOP-44 thermal cutoff threshold?",
+                embedding_provider=embedder,
+                document_version=2,
+                owner_id=user_a,
+            )
+            self.assertEqual(len(v2_hits), 1)
+            self.assertEqual(v2_hits[0].document_id, v2_doc.id)
+            self.assertIn("22C", v2_hits[0].content)
+
+            # 2. Exact technical token disambiguation (ERR-912 ranked #1 over ERR-913 & non-tech)
+            err_hits, _ = retrieve_relevant_chunks(
+                db,
+                question="What causes technical fault ERR-912 on manifold C?",
+                embedding_provider=embedder,
+                top_k=2,
+                owner_id=user_a,
+            )
+            self.assertLessEqual(len(err_hits), 2)
+            self.assertGreaterEqual(len(err_hits), 1)
+            self.assertEqual(err_hits[0].document_id, tech_exact.id)
+            self.assertIn("ERR-912", err_hits[0].content)
+            # Owner isolation: user B's ERR-912 doc must never appear in user A's hits
+            self.assertTrue(all(h.document_id != other_owner_doc.id for h in err_hits))
+
+            # Cleanup
+            created_ids = [
+                v1_doc.id,
+                v2_doc.id,
+                tech_exact.id,
+                tech_near.id,
+                nontech.id,
+                other_owner_doc.id,
+            ]
+            db.query(DocumentChunk).filter(
+                DocumentChunk.document_id.in_(created_ids)
+            ).delete(synchronize_session=False)
+            db.query(Document).filter(Document.owner_id.in_([user_a, user_b])).delete(
+                synchronize_session=False
+            )
+            db.query(User).filter(User.id.in_([user_a, user_b])).delete(synchronize_session=False)
+            db.commit()
+
 
 if __name__ == "__main__":
     unittest.main()
