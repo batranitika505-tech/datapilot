@@ -321,3 +321,110 @@ def claim_legacy_resources(
     )
     db.commit()
     return counts
+
+
+def admin_update_user(
+    db: Session,
+    *,
+    target_user_id: uuid.UUID,
+    actor_admin: User,
+    role: str | None = None,
+    is_active: bool | None = None,
+    ip_address: str | None = None,
+) -> User:
+    """Update user role/status with transaction-safe last-admin and self-lockout protection."""
+    locked_users = list(
+        db.execute(
+            select(User)
+            .where((User.id == target_user_id) | ((User.role == "admin") & (User.is_active.is_(True))))
+            .order_by(User.id.asc())
+            .with_for_update()
+        )
+        .scalars()
+        .all()
+    )
+    target = next((u for u in locked_users if u.id == target_user_id), None)
+    if target is None:
+        raise AuthError(404, "User not found.")
+
+    if target.id == actor_admin.id and role is not None and role != "admin":
+        record_audit_event(
+            db,
+            event_type="admin_lockout_prevented",
+            actor_user_id=actor_admin.id,
+            target_user_id=target.id,
+            resource_type="user",
+            resource_id=str(target.id),
+            success=False,
+            detail="self_demotion_blocked",
+            ip_address=ip_address,
+        )
+        raise AuthError(400, "Administrators cannot demote their own role.")
+
+    if target.id == actor_admin.id and is_active is False:
+        record_audit_event(
+            db,
+            event_type="admin_lockout_prevented",
+            actor_user_id=actor_admin.id,
+            target_user_id=target.id,
+            resource_type="user",
+            resource_id=str(target.id),
+            success=False,
+            detail="self_deactivation_blocked",
+            ip_address=ip_address,
+        )
+        raise AuthError(400, "Administrators cannot deactivate their own account.")
+
+    resulting_role = role if role is not None else target.role
+    resulting_active = is_active if is_active is not None else target.is_active
+    if target.role == "admin" and target.is_active and (resulting_role != "admin" or not resulting_active):
+        other_active_admins = [
+            u for u in locked_users if u.id != target.id and u.role == "admin" and u.is_active
+        ]
+        if not other_active_admins:
+            record_audit_event(
+                db,
+                event_type="admin_lockout_prevented",
+                actor_user_id=actor_admin.id,
+                target_user_id=target.id,
+                resource_type="user",
+                resource_id=str(target.id),
+                success=False,
+                detail="last_active_admin_blocked",
+                ip_address=ip_address,
+            )
+            raise AuthError(409, "Cannot remove or deactivate the last active administrator.")
+
+    if role is not None and role != target.role:
+        target.role = role
+        record_audit_event(
+            db,
+            event_type="role_changed",
+            actor_user_id=actor_admin.id,
+            target_user_id=target.id,
+            resource_type="user",
+            resource_id=str(target.id),
+            success=True,
+            detail=f"role={role}",
+            ip_address=ip_address,
+            commit=False,
+        )
+    if is_active is not None and is_active != target.is_active:
+        target.is_active = is_active
+        if not is_active:
+            revoke_all_user_sessions(db, target.id)
+        record_audit_event(
+            db,
+            event_type="user_status_changed",
+            actor_user_id=actor_admin.id,
+            target_user_id=target.id,
+            resource_type="user",
+            resource_id=str(target.id),
+            success=True,
+            detail=f"is_active={is_active}",
+            ip_address=ip_address,
+            commit=False,
+        )
+    db.commit()
+    db.refresh(target)
+    return target

@@ -191,43 +191,17 @@ def admin_update_user(
     admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    target = db.get(User, user_id)
-    if target is None:
-        raise HTTPException(status_code=404, detail="User not found.")
-
-    ip = get_client_ip(request)
-    if payload.role is not None and payload.role != target.role:
-        target.role = payload.role
-        record_audit_event(
+    try:
+        target = auth_service.admin_update_user(
             db,
-            event_type="role_changed",
-            actor_user_id=admin.id,
-            target_user_id=target.id,
-            resource_type="user",
-            resource_id=str(target.id),
-            success=True,
-            detail=f"role={payload.role}",
-            ip_address=ip,
-            commit=False,
+            target_user_id=user_id,
+            actor_admin=admin,
+            role=payload.role,
+            is_active=payload.is_active,
+            ip_address=get_client_ip(request),
         )
-    if payload.is_active is not None and payload.is_active != target.is_active:
-        target.is_active = payload.is_active
-        if not payload.is_active:
-            auth_service.revoke_all_user_sessions(db, target.id)
-        record_audit_event(
-            db,
-            event_type="user_status_changed",
-            actor_user_id=admin.id,
-            target_user_id=target.id,
-            resource_type="user",
-            resource_id=str(target.id),
-            success=True,
-            detail=f"is_active={payload.is_active}",
-            ip_address=ip,
-            commit=False,
-        )
-    db.commit()
-    db.refresh(target)
+    except AuthError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
     return UserProfileResponse.model_validate(target)
 
 

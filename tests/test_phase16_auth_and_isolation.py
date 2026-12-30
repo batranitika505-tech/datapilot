@@ -579,3 +579,117 @@ class TestPhase16AuthAndIsolation(unittest.TestCase, DatasetAPITestBase):
         self.assertEqual(claim_resp.status_code, 200, claim_resp.text)
         self.assertEqual(claim_resp.json()["claimed_counts"]["datasets"], 1)
         self.assertEqual(admin_client.get(f"/api/datasets/{ds_legacy_id}").status_code, 200)
+
+    def test_admin_lockout_protection_and_concurrency(self):
+        import threading
+        from app.services import auth as auth_service
+        from app.services.auth import AuthError
+
+        admin1_id, admin1_client, admin1_csrf = self._create_user_and_login(
+            email="lock_admin1@datapilot.local", role="admin"
+        )
+        admin2_id, admin2_client, admin2_csrf = self._create_user_and_login(
+            email="lock_admin2@datapilot.local", role="admin"
+        )
+
+        # 1. Self-deactivation and self-demotion blocked even when another active admin exists
+        self_deact = admin1_client.patch(
+            f"/api/auth/admin/users/{admin1_id}",
+            json={"is_active": False},
+            headers={"X-CSRF-Token": admin1_csrf},
+        )
+        self.assertEqual(self_deact.status_code, 400)
+        self.assertIn("deactivate their own account", self_deact.json()["detail"])
+
+        self_demote = admin1_client.patch(
+            f"/api/auth/admin/users/{admin1_id}",
+            json={"role": "analyst"},
+            headers={"X-CSRF-Token": admin1_csrf},
+        )
+        self.assertEqual(self_demote.status_code, 400)
+        self.assertIn("demote their own role", self_demote.json()["detail"])
+
+        # 2. Concurrent cross-admin updates: Admin 1 deactivates Admin 2 while Admin 2 demotes Admin 1.
+        #    Row-level FOR UPDATE locking guarantees exactly one succeeds and one is rejected (409),
+        #    never leaving zero active administrators.
+        barrier = threading.Barrier(2, timeout=10)
+        outcomes: list[tuple[str, int]] = []
+        lock = threading.Lock()
+
+        def worker(name: str, target_id: uuid.UUID, actor_id: uuid.UUID, **kwargs):
+            with self.TestingSessionLocal() as db:
+                actor = db.get(User, actor_id)
+                barrier.wait()
+                try:
+                    auth_service.admin_update_user(
+                        db,
+                        target_user_id=target_id,
+                        actor_admin=actor,
+                        **kwargs,
+                    )
+                    with lock:
+                        outcomes.append((name, 200))
+                except AuthError as exc:
+                    db.rollback()
+                    with lock:
+                        outcomes.append((name, exc.status_code))
+
+        t1 = threading.Thread(
+            target=worker,
+            args=("deactivate_admin2", admin2_id, admin1_id),
+            kwargs={"is_active": False},
+        )
+        t2 = threading.Thread(
+            target=worker,
+            args=("demote_admin1", admin1_id, admin2_id),
+            kwargs={"role": "analyst"},
+        )
+        t1.start()
+        t2.start()
+        t1.join(timeout=15)
+        t2.join(timeout=15)
+
+        statuses = sorted(code for _, code in outcomes)
+        self.assertEqual(statuses, [200, 409], f"Expected [200, 409], got {outcomes}")
+
+        # 3. Verify exactly 1 active admin remains, and both deactivating & demoting that last admin are blocked (409)
+        with self.TestingSessionLocal() as db:
+            active_admins = (
+                db.query(User).filter(User.role == "admin", User.is_active.is_(True)).all()
+            )
+            self.assertEqual(len(active_admins), 1)
+            survivor = active_admins[0]
+            survivor_id = survivor.id
+            other_actor = db.get(User, admin1_id if survivor_id == admin2_id else admin2_id)
+
+            with self.assertRaises(AuthError) as ctx_deact:
+                auth_service.admin_update_user(
+                    db,
+                    target_user_id=survivor_id,
+                    actor_admin=other_actor,
+                    is_active=False,
+                )
+            self.assertEqual(ctx_deact.exception.status_code, 409)
+
+            with self.assertRaises(AuthError) as ctx_demote:
+                auth_service.admin_update_user(
+                    db,
+                    target_user_id=survivor_id,
+                    actor_admin=other_actor,
+                    role="viewer",
+                )
+            self.assertEqual(ctx_demote.exception.status_code, 409)
+
+        # 4. Valid change succeeds when another active admin exists
+        admin3_id, _c3, _csrf3 = self._create_user_and_login(
+            email="lock_admin3@datapilot.local", role="admin"
+        )
+        survivor_client = admin1_client if survivor_id == admin1_id else admin2_client
+        survivor_csrf = admin1_csrf if survivor_id == admin1_id else admin2_csrf
+        ok_resp = survivor_client.patch(
+            f"/api/auth/admin/users/{admin3_id}",
+            json={"role": "analyst"},
+            headers={"X-CSRF-Token": survivor_csrf},
+        )
+        self.assertEqual(ok_resp.status_code, 200)
+        self.assertEqual(ok_resp.json()["role"], "analyst")
