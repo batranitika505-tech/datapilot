@@ -40,9 +40,9 @@ def load_analysis_dataframe(
                 "query_not_completed",
                 f"Referenced query execution has status '{qe.status}' and cannot be analyzed.",
             )
-        col_meta = qe.result_columns_json or []
+        col_meta = qe.columns or []
         col_names = [str(c["name"]) if isinstance(c, dict) else str(c) for c in col_meta]
-        raw_rows = qe.result_rows_json or []
+        raw_rows = qe.rows or []
         conn_id = qe.connection_id
         if qe.truncated:
             limitations.append(
