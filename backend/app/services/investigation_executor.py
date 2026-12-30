@@ -282,20 +282,40 @@ def _execute_single_step(
                     limitations.append(f"Synthesis fallback ({exc.category}): {exc.message}")
                 summary = sql_out.get("answer_summary") or "Completed SQL and document evidence retrieval."
         elif doc_out and not sql_out:
-            rag_res = ask_documents(
-                db,
-                request=RAGAskRequest(
-                    question=question,
-                    document_ids=doc_ids,
-                    document_version=doc_version,
-                    top_k=top_k,
-                ),
-                embedding_provider=embedding_provider,
-                llm_provider=llm_provider,
-            )
-            summary = rag_res.answer
-            cited_chunks = [str(c.chunk_id) for c in rag_res.citations]
-            limitations.extend(rag_res.limitations)
+            chunks_list = doc_out.get("chunks", [])
+            if inv.route == InvestigationRoute.COMBINED_SQL_DOCUMENTS.value and chunks_list:
+                active_llm = llm_provider or OpenAIProvider()
+                try:
+                    rag_ans = active_llm.answer_from_documents(
+                        question=question,
+                        passages_json=json.dumps(chunks_list, default=str),
+                    )
+                    valid_cids = set(cited_chunks)
+                    cited_chunks = [cid for cid in rag_ans.parsed.cited_chunk_ids if cid in valid_cids]
+                    summary = rag_ans.parsed.answer
+                    limitations.extend(rag_ans.parsed.limitations)
+                except (LLMProviderError, NotImplementedError) as exc:
+                    if isinstance(exc, LLMProviderError):
+                        limitations.append(f"Document synthesis fallback ({exc.category}): {exc.message}")
+                    summary = "Document evidence retrieved, but SQL investigation failed."
+                limitations.append(
+                    "SQL investigation failed; partial report reflects retrieved document evidence only."
+                )
+            else:
+                rag_res = ask_documents(
+                    db,
+                    request=RAGAskRequest(
+                        question=question,
+                        document_ids=doc_ids,
+                        document_version=doc_version,
+                        top_k=top_k,
+                    ),
+                    embedding_provider=embedding_provider,
+                    llm_provider=llm_provider,
+                )
+                summary = rag_res.answer
+                cited_chunks = [str(c.chunk_id) for c in rag_res.citations]
+                limitations.extend(rag_res.limitations)
         elif sql_out:
             summary = sql_out.get("answer_summary") or "Completed SQL investigation."
             limitations.extend(sql_out.get("limitations", []))
@@ -340,38 +360,56 @@ def _run_steps_with_checkpoints(
 
     inv.status = "running"
     db.commit()
+    newly_completed_keys: set[str] = set()
 
     for step in steps:
-        if step.status == "completed":
+        deps = list(step.depends_on_json or [])
+        has_new_upstream = any(d in newly_completed_keys for d in deps)
+        if step.status == "completed" and not has_new_upstream:
             continue
-        if step.attempt_count >= MAX_STEP_ATTEMPTS:
+        if step.attempt_count >= MAX_STEP_ATTEMPTS and not has_new_upstream:
             continue
 
         # Check dependencies
-        deps = list(step.depends_on_json or [])
-        blocked_by_req = any(
-            step_by_key[d].status in ("failed", "blocked") and step_by_key[d].required
-            for d in deps
-            if d in step_by_key
-        )
-        if blocked_by_req:
-            step.status = "blocked"
-            step.error_category = "dependency_failed"
-            step.error_message = "Blocked because a required dependency failed."
-            db.commit()
-            continue
+        is_combined = inv.route == InvestigationRoute.COMBINED_SQL_DOCUMENTS.value
+        doc_chunks_ready = bool((step_outputs.get("doc_retrieve") or {}).get("chunks"))
 
-        optional_dep_failed = any(
-            step_by_key[d].status in ("failed", "blocked", "skipped") and not step_by_key[d].required
-            for d in deps
-            if d in step_by_key
-        )
-        if optional_dep_failed and step.step_type == StepType.COMBINED_EVIDENCE_COMPARISON.value:
-            step.status = "skipped"
-            step.error_category = "optional_source_unavailable"
-            step.error_message = "Skipped comparison because optional document step did not complete."
-            db.commit()
-            continue
+        if is_combined and step.step_type == StepType.COMBINED_EVIDENCE_COMPARISON.value:
+            any_dep_not_completed = any(
+                step_by_key[d].status != "completed"
+                for d in deps
+                if d in step_by_key
+            )
+            if any_dep_not_completed:
+                step.status = "skipped"
+                step.error_category = "partial_evidence"
+                step.error_message = "Skipped comparison because both SQL and document evidence are required."
+                db.commit()
+                continue
+
+        if is_combined and step.step_type in (
+            StepType.EVIDENCE_VALIDATION.value,
+            StepType.REPORT_GENERATION.value,
+        ):
+            sql_ready = bool(step_outputs.get("sql_exec"))
+            if not sql_ready and not doc_chunks_ready:
+                step.status = "blocked"
+                step.error_category = "dependency_failed"
+                step.error_message = "Blocked because neither SQL nor document evidence succeeded."
+                db.commit()
+                continue
+        else:
+            blocked_by_req = any(
+                step_by_key[d].status in ("failed", "blocked") and step_by_key[d].required
+                for d in deps
+                if d in step_by_key
+            )
+            if blocked_by_req:
+                step.status = "blocked"
+                step.error_category = "dependency_failed"
+                step.error_message = "Blocked because a required dependency failed."
+                db.commit()
+                continue
 
         # Execute with bounded retry for retryable errors
         while step.attempt_count < MAX_STEP_ATTEMPTS:
@@ -409,6 +447,7 @@ def _run_steps_with_checkpoints(
                 attempt.status = "completed"
                 attempt.completed_at = done_at
                 step_outputs[step.step_key] = out
+                newly_completed_keys.add(step.step_key)
                 db.commit()
                 break
             except StepExecutionError as exc:

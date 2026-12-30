@@ -279,7 +279,7 @@ class TestPhase12OrchestrationAndRecovery(unittest.TestCase, DatasetAPITestBase)
         p8_resp = self.client.get(f"/api/investigations/{body['investigation_id']}")
         self.assertEqual(p8_resp.status_code, 200)
 
-        # 2. Required SQL step non-retryable billing error fails & blocks downstream, then resumes safely
+        # 2. Required SQL step non-retryable billing error fails while doc_retrieve succeeds -> partially_completed
         llm_billing = _StubOrchestrationLLM(sql=sql_ok, fail_sql_times=5, fail_category="billing_quota_exceeded")
         fastapi_app.dependency_overrides[get_orchestration_llm_provider] = lambda: llm_billing
         fastapi_app.dependency_overrides[get_orchestration_embedding_provider] = lambda: _NovaLabP12Embedder()
@@ -293,14 +293,34 @@ class TestPhase12OrchestrationAndRecovery(unittest.TestCase, DatasetAPITestBase)
         )
         self.assertEqual(res_fail.status_code, 200)
         fail_body = res_fail.json()
-        self.assertEqual(fail_body["status"], "failed")
+        self.assertEqual(fail_body["status"], "partially_completed")
+        self.assertIsNone(fail_body["query_execution_id"])
+        self.assertEqual(len(fail_body["cited_chunk_ids"]), 1)
+        self.assertTrue(any("SQL investigation failed; partial report reflects retrieved document evidence only." in l for l in fail_body["limitations"]))
         # Non-retryable error is NOT retried (attempt_count == 1)
         sql_step = [s for s in fail_body["steps"] if s["step_key"] == "sql_exec"][0]
         self.assertEqual(sql_step["attempt_count"], 1)
         self.assertEqual(sql_step["status"], "failed")
-        # Downstream ev_validate & report blocked
+        cmp_step = [s for s in fail_body["steps"] if s["step_key"] == "compare"][0]
+        self.assertEqual(cmp_step["status"], "skipped")
         ev_step = [s for s in fail_body["steps"] if s["step_key"] == "ev_validate"][0]
-        self.assertEqual(ev_step["status"], "blocked")
+        self.assertEqual(ev_step["status"], "completed")
+
+        # 2b. When BOTH SQL and document retrieval fail -> ev_validate/report blocked & status == failed
+        fastapi_app.dependency_overrides[get_orchestration_embedding_provider] = lambda: _NovaLabP12Embedder(fail_times=5, fail_category="timeout")
+        res_both_fail = self.client.post(
+            "/api/investigations/orchestrate",
+            json={
+                "question": "Why did the average score decrease in September, and do the notes mention a procedure change?",
+                "connection_id": str(self.conn_id),
+                "document_ids": [str(self.doc_id)],
+            },
+        )
+        self.assertEqual(res_both_fail.status_code, 200)
+        both_body = res_both_fail.json()
+        self.assertEqual(both_body["status"], "failed")
+        both_ev = [s for s in both_body["steps"] if s["step_key"] == "ev_validate"][0]
+        self.assertEqual(both_ev["status"], "blocked")
 
         # 3. Upload a new document version (source drift) and resume incomplete investigation
         # WITHOUT manually resetting blocked steps; verify completed doc_retrieve is reused!
@@ -341,7 +361,7 @@ class TestPhase12OrchestrationAndRecovery(unittest.TestCase, DatasetAPITestBase)
         )
         self.assertEqual(inc_resp.status_code, 200)
         inc_id = uuid.UUID(inc_resp.json()["investigation_id"])
-        self.assertEqual(inc_resp.json()["status"], "failed")
+        self.assertEqual(inc_resp.json()["status"], "partially_completed")
         inc_doc_step = [s for s in inc_resp.json()["steps"] if s["step_key"] == "doc_retrieve"][0]
         self.assertEqual(inc_doc_step["status"], "completed", f"steps={inc_resp.json()['steps']}")
 

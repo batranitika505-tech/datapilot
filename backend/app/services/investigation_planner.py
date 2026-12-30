@@ -211,7 +211,7 @@ def build_investigation_plan(
                 step_type=StepType.EVIDENCE_VALIDATION.value,
                 sequence_order=5,
                 description="Validate SQL execution IDs and document chunk citations.",
-                depends_on=["sql_exec"],
+                depends_on=["sql_exec", "doc_retrieve"],
             ),
             PlannedStepSpec(
                 step_key="report",
