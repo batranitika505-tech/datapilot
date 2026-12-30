@@ -350,7 +350,7 @@ SET datapilot.managed_schema_ingestion_role = 'custom_ingestion_login';
 - **Dataset Validation**: `.csv` extension (`400`), filename `<= 255` chars on upload (`400`), `<= 10 MB` (`413`), non-empty (`400`), valid CSV with `>= 1` column (`400`), valid UUIDs (`422`).
 - **File & DB Safety**: Disk-backed chunked upload streaming (`_stream_upload_to_temp_file`) with atomic promotion (`os.replace`), strict CSV parsing (`csv.reader(..., strict=True)`) rejecting malformed quoting, compensating rollback and file unlink on DB failure, safe Alembic downgrade preserving non-empty `datapilot_data` tables, and global `Exception` handler returning sanitized JSON `{"detail": "Internal server error"}` (`500`).
 - **Least-Privilege Recommendation**: Supply a dedicated read-only PostgreSQL role for external connections rather than a superuser account.
-- **Current Security Limitation**: User authentication and authorization (RBAC) are not yet implemented in Phase 3; do not expose the API publicly without an authenticating proxy or access controls.
+- **Operational Security Note**: User authentication, RBAC (`admin`, `analyst`, `viewer`), CSRF protection, and `owner_id` isolation are enforced in Phase 16; rate limiting (`InMemoryRateLimiter`) is process-local (see [PHASE16_AUTHENTICATION_AUTHORIZATION_DESIGN.md](docs/PHASE16_AUTHENTICATION_AUTHORIZATION_DESIGN.md)).
 
 ---
 
@@ -364,7 +364,7 @@ All non-system API endpoints require authentication via either an `HttpOnly` ses
     --email admin@example.com --display-name "Admin"
   ```
 - **Claim legacy pre-Phase 16 (`owner_id IS NULL`) records:** Sign in as `admin` and invoke `POST /api/auth/admin/claim-legacy` (or click **Claim Legacy Unowned Records** in `/admin`).
-- **Backup & Recovery:** Back up the PostgreSQL database (`pg_dump`), `DATAPILOT_ENCRYPTION_KEY`, and uploaded file directories (`data/uploads/`, `data/documents/`) together. Restoring without `DATAPILOT_ENCRYPTION_KEY` will prevent decrypting stored external database credentials.
+- **Backup & Recovery (Manual Procedures — No Automated Backups):** Back up the PostgreSQL database (`pg_dump --format=custom`), `DATAPILOT_ENCRYPTION_KEY` / `.env` application secrets (in a secure vault, never in Git), and `data/uploads/` + `data/documents/` together. Losing `DATAPILOT_ENCRYPTION_KEY` renders all stored external database credentials permanently undecryptable. After restoring (`pg_restore`), run `alembic current`, `alembic upgrade head`, `alembic check`, verify `GET /health/db`, and test sign-in + external connection decryption (`POST /api/connections/{id}/test`). See [PHASE16_AUTHENTICATION_AUTHORIZATION_DESIGN.md](docs/PHASE16_AUTHENTICATION_AUTHORIZATION_DESIGN.md) for full commands.
 
 ---
 

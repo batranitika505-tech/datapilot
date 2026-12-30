@@ -55,3 +55,50 @@ Roles: `admin`, `analyst` (default), `viewer`.
 - **In-Memory Rate Limiting:** Sliding-window per-IP/key limiter on `/api/auth/register`, `/api/auth/login`, `/api/auth/reset-password` (process-local limitation documented; distributed Redis limiter deferred).
 - **Security Audit Logging:** Persistent `public.security_audit_logs` table recording `login_success`, `login_failed`, `logout`, `register`, `password_reset`, `user_status_changed`, `role_changed`, `authorization_denied`, `resource_deleted`, and `legacy_claimed` without logging passwords, hashes, tokens, or encryption keys.
 - **SQL & Upload Limits Preserved:** Phase 5 read-only `datapilot_query_reader` + `pglast` AST validation and Phase 4/10 upload size limits remain strictly enforced.
+
+
+---
+
+## Rate-Limiting Architecture & Limitations
+
+`InMemoryRateLimiter` ([security.py](file:///Users/nitika/Desktop/datapilot/backend/app/services/security.py)) enforces a thread-safe sliding-window rate limit on `POST /api/auth/register`, `POST /api/auth/login`, and `POST /api/auth/reset-password` keyed by `<action>:<client_ip>`.
+
+- **Per-process state:** Event timestamps are stored in process memory (`self._events`). Restarting the server resets all counters.
+- **Multi-worker / multi-instance limitations:** Under multi-worker Uvicorn/Gunicorn or horizontally scaled instances, each worker maintains an independent counter, so an attacker can multiply allowed attempts by the number of workers/instances.
+- **IP-based bypass considerations:** `get_client_ip()` reads `request.client.host` (or proxy headers only if configured at the reverse-proxy layer). Attackers rotating source IPs or sharing NAT gateways can bypass or contend on per-IP buckets; distributed/Redis-backed rate limiting remains deferred.
+
+---
+
+## Backup & Recovery Procedures (Manual)
+
+DataPilot AI **does not include automated backup scheduling**. Operators must perform manual backups of the PostgreSQL database, encryption key, application secrets, and uploaded files together.
+
+### 1. PostgreSQL Database Backup & Restoration
+- **Backup (`pg_dump` custom format):**
+  ```bash
+  pg_dump --format=custom --no-owner --no-acl \
+    --dbname="postgresql://postgres:<password>@localhost:5432/datapilot" \
+    --file="datapilot_backup_$(date +%Y%m%d_%H%M%S).dump"
+  ```
+- **Restoration (`pg_restore`):**
+  ```bash
+  createdb -h localhost -U postgres datapilot_restored
+  pg_restore --no-owner --no-acl --dbname="postgresql://postgres:<password>@localhost:5432/datapilot_restored" \
+    datapilot_backup_YYYYMMDD_HHMMSS.dump
+  ```
+- **Migration considerations during restoration:** Always restore into a clean target database or ensure the schema matches the dump's `alembic_version`. After restoring, verify and advance migrations if deploying newer code:
+  ```bash
+  PYTHONPATH=backend .venv/bin/alembic current
+  PYTHONPATH=backend .venv/bin/alembic upgrade head
+  PYTHONPATH=backend .venv/bin/alembic check
+  ```
+
+### 2. `DATAPILOT_ENCRYPTION_KEY` & Application Secret Backup
+- **What to back up:** Back up `DATAPILOT_ENCRYPTION_KEY`, `DATABASE_URL` / `DB_*` credentials, `QUERY_EXECUTION_DATABASE_URL`, and `OPENAI_API_KEY` from `.env` in a secure secrets manager or encrypted offline vault (never commit `.env` or real secrets to Git).
+- **Consequences of losing `DATAPILOT_ENCRYPTION_KEY`:** All stored `encrypted_password` and `encrypted_execution_password` values in `database_connections` become permanently undecryptable; every external database connection credential must be re-entered/rotated.
+- **Uploaded files:** Back up `data/uploads/` (CSV datasets) and `data/documents/` (PDF/TXT sources) alongside the database dump so stored `storage_path` and `storage_key` references remain valid.
+
+### 3. Post-Restore Verification
+1. Run `PYTHONPATH=backend .venv/bin/alembic current` and confirm head matches `3574526b3a92` (or current release).
+2. Hit `GET /health/db` and confirm `200 OK`.
+3. Sign in via `POST /api/auth/login` (or `frontend /login`) and verify user sessions, datasets, documents, and an external connection test (`POST /api/connections/{id}/test`) succeed, confirming `DATAPILOT_ENCRYPTION_KEY` decrypts stored credentials cleanly.
