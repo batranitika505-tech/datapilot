@@ -222,12 +222,13 @@
   - [x] 14.1 — Initial audit & design (`docs/PHASE14_INITIAL_AUDIT.md`, `docs/PHASE14_EVIDENCE_VERIFICATION_DESIGN.md`, `ADR-020`) — `aab96d0`
   - [x] 14.2 — Persistent models & Alembic migration (`Finding`, `EvidenceRecord`, `FindingEvidence`, `VerificationRun`, `bdc913b09f65`) — `8bcdf64`
   - [x] 14.3 — Deterministic verification, atomic claim decomposition, advisory `verify_claim_semantics`, and verification APIs (`/api/investigations/{id}/verify`, `/api/findings/{id}/*`) — `e56e955`
-  - [x] 14.4 — Verification, security/scope, migration, and full regression tests (`test_phase14_evidence_and_verification.py`, `test_migrations.py`) — `37bc2df`
+  - [x] 14.4 — Verification, security/scope, migration, and full regression tests (`test_phase14_evidence_and_verification.py`, `test_migrations.py`) — `37bc2df`, `77f8bbc`
 
 ---
 
 ## Progress Summary
 
-- **Completed & Tested:** Phases 1–14 (mocked OpenAI + real PostgreSQL/`pgvector` suite: 218 run, 216 passed, 0 failed, 2 skipped)
+- **Completed & Tested:** Phases 1–14 (focused Phase 14 tests: 3 passed, 0 failed; full regression suite with mocked OpenAI + real PostgreSQL/`pgvector`: 219 run, 217 passed, 0 failed, 2 skipped, where both skipped tests are optional live OpenAI integration tests requiring `RUN_LIVE_OPENAI_TESTS=1`)
+- **Remaining Work (Phase 14 Integration):** Automatic invocation of Phase 14 `verify_investigation_findings` from Phase 12's `investigation_executor.py` (Phase 12 `EVIDENCE_VALIDATION` currently performs lightweight evidence-ID-set validation; Phase 14 verification is available via its dedicated API)
 - **Deferred:** Multi-user isolation / RBAC (Phase 16)
-- **Pending External Dependency:** Live OpenAI API verification (awaiting OpenAI Platform billing credits)
+- **Pending External Dependency:** Live OpenAI API verification (mocked semantic-verification tests and fallback error handling passed; actual live OpenAI execution remains unverified due to API billing exhaustion)

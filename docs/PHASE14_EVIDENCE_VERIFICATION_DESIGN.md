@@ -54,3 +54,11 @@ Created in `backend/app/models/evidence_verification.py`:
   - `GET /api/findings/{finding_id}`
   - `GET /api/findings/{finding_id}/evidence`
   - `GET /api/findings/{finding_id}/verification`
+
+---
+
+## 5. Remaining Limitations & Deferred Work
+
+1. **Automatic Phase 12-to-14 Orchestration Integration (Remaining Work):** Phase 14's `verify_investigation_findings` workflow is available through its dedicated verification API (`/api/investigations/{id}/verify` and `/api/findings/*`). Phase 12's `investigation_executor.py` does not yet automatically invoke Phase 14 verification; its `EVIDENCE_VALIDATION` step continues to perform lightweight evidence-ID-set validation.
+2. **Live OpenAI Semantic Verification (Unverified):** Mocked semantic-verification tests, hallucinated-ID filtering, and `LLMProviderError` fallback handling passed. Actual live OpenAI execution of `verify_claim_semantics` remains unverified due to API billing exhaustion.
+3. **Multi-User Isolation & RBAC (Deferred):** Ownership and RBAC enforcement remain deferred to Phase 16.

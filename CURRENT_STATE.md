@@ -2,7 +2,7 @@
 
 **Last Updated:** 2026-12-30
 **Current Branch:** `main`
-**Latest Verified Commit:** `37bc2df` (Phase 14 verification, security, and migration tests)
+**Latest Verified Commit:** `77f8bbc` (Phase 14 audit fixes and regression tests)
 **Uncommitted Changes:** None (clean tracked working tree; nothing pushed to GitHub)
 **Current Phase / Milestone:** Phase 14 — Evidence and Verification Engine (Implemented & Tested; Live OpenAI Pending Billing)
 
@@ -45,7 +45,7 @@ backend/app/
 ## 3. Existing Application Database Design & Migrations
 
 - **Database Engine:** PostgreSQL 18.4 via `postgresql+psycopg` (`SQLAlchemy==2.1.8`) with `pgvector` v0.8.1 (`pgvector==0.5.1`).
-- **Alembic Head:** `4e2cc39ce92c` (`create analysis_runs table`, revising `00f240f5a3da` -> `41c1dca2815f` -> `0a273f03d535` -> `fbf7cd1dd885` -> `19d5e7bdd298` -> `b2a5a8399cea` -> `aa03e3bf9a4c` -> `dd874c78b736` -> `ded6ebb3354e` -> `44aa0e9b2789` -> `74a2d4b2a52c` -> `f424885817e6`).
+- **Alembic Head:** `bdc913b09f65` (`create evidence verification tables`, revising `4e2cc39ce92c` -> `00f240f5a3da` -> `41c1dca2815f` -> `0a273f03d535` -> `fbf7cd1dd885` -> `19d5e7bdd298` -> `b2a5a8399cea` -> `aa03e3bf9a4c` -> `dd874c78b736` -> `ded6ebb3354e` -> `44aa0e9b2789` -> `74a2d4b2a52c` -> `f424885817e6`).
 - **Managed Data Schema:** `datapilot_data` (stores imported CSV PostgreSQL tables).
 - **Tables (`public` schema):**
   - `public.datasets`
@@ -109,7 +109,7 @@ backend/app/
   TEST_DATABASE_URL="postgresql+psycopg://postgres:<password>@localhost:5432/datapilot_test" \
   PYTHONPATH=backend .venv/bin/python -m unittest discover -s tests -v
   ```
-- **Latest Verified Result:** **218 tests run — 216 passed, 0 failed, 2 skipped** (mocked OpenAI + real PostgreSQL 18.4 / `pgvector` v0.8.1 + `scipy`/`scikit-learn` + Phase 14 evidence verification tests: verified; billing exhaustion: correctly handled; live OpenAI smoke, E2E NL-SQL, and live embedding/RAG/combined/orchestration calls: pending successful API billing).
+- **Latest Verified Result:** **219 tests run — 217 passed, 0 failed, 2 skipped** (focused Phase 14 tests: 3 passed, 0 failed; mocked OpenAI + real PostgreSQL 18.4 / `pgvector` v0.8.1 + `scipy`/`scikit-learn` + Phase 14 evidence verification tests: verified; both skipped tests are optional live OpenAI integration tests requiring `RUN_LIVE_OPENAI_TESTS=1`; billing exhaustion handling and semantic fallback tested; actual live OpenAI execution remains unverified due to API billing exhaustion).
 
 ---
 
@@ -120,4 +120,5 @@ backend/app/
 | Multi-user isolation | Deferred to Phase 16 (single-user/local-development boundary; no fake ownership fields) |
 | Historical schema reconstruction | Fingerprint available; full reconstruction unavailable unless snapshots are implemented |
 | Interrupted-running investigation recovery | `status == "running"` returns `409 Conflict` without lease/heartbeat expiration |
-| Live OpenAI verification | Pending API billing credits (`OPENAI_API_KEY` loads & authenticates; `billing_quota_exceeded` 429 handled without retry) |
+| Automatic Phase 12-to-14 verification | Available via dedicated API; automatic orchestration integration remaining | Phase 14 `verify_investigation_findings` is available through `/api/investigations/{id}/verify` and `/api/findings/*`; Phase 12 `investigation_executor.py` `EVIDENCE_VALIDATION` still performs lightweight evidence-ID-set validation |
+| Live OpenAI verification | Unverified due to API billing exhaustion | Mocked semantic-verification tests and fallback error handling passed; `OPENAI_API_KEY` loads & authenticates, and `billing_quota_exceeded` 429 is handled without retry, while actual live API execution remains unverified |
