@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import "./globals.css";
+import { AuthProvider } from "@/components/auth/AuthProvider";
 import { ApplicationShell } from "@/components/layout/ApplicationShell";
 
 export const metadata: Metadata = {
@@ -13,7 +14,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
       <body className="font-sans antialiased">
-        <ApplicationShell>{children}</ApplicationShell>
+        <AuthProvider>
+          <ApplicationShell>{children}</ApplicationShell>
+        </AuthProvider>
       </body>
     </html>
   );

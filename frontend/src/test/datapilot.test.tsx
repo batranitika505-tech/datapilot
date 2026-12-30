@@ -7,6 +7,7 @@ import { VisualizationPanel } from "@/components/data/VisualizationPanel";
 import { FindingCard } from "@/components/investigation/FindingCard";
 import { InvestigationTimeline } from "@/components/investigation/InvestigationTimeline";
 import { VerificationPanel } from "@/components/investigation/VerificationPanel";
+import { AuthProvider } from "@/components/auth/AuthProvider";
 import { ApplicationShell } from "@/components/layout/ApplicationShell";
 import { ConnectionManagerPanel } from "@/components/sources/ConnectionManagerPanel";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -15,14 +16,27 @@ import * as connectionsApi from "@/lib/api/connections";
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/investigations",
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
 }));
 
 describe("DataPilot Frontend Components & Workflows", () => {
-  it("renders primary navigation and Phase 16 boundary notice in ApplicationShell", () => {
+  it("renders primary navigation and authenticated user role in ApplicationShell", () => {
     render(
-      <ApplicationShell>
-        <div>Workspace Child</div>
-      </ApplicationShell>
+      <AuthProvider
+        skipInitialFetch
+        initialUser={{
+          id: "u1",
+          email: "analyst@datapilot.local",
+          display_name: "Analyst One",
+          role: "analyst",
+          is_active: true,
+          created_at: "2026-12-30T00:00:00Z",
+        }}
+      >
+        <ApplicationShell>
+          <div>Workspace Child</div>
+        </ApplicationShell>
+      </AuthProvider>
     );
     expect(screen.getByText("Overview")).toBeInTheDocument();
     expect(screen.getByText("Investigations")).toBeInTheDocument();
@@ -30,7 +44,8 @@ describe("DataPilot Frontend Components & Workflows", () => {
     expect(screen.getByText("Documents")).toBeInTheDocument();
     expect(screen.getByText("Query History")).toBeInTheDocument();
     expect(screen.getByText("Analysis")).toBeInTheDocument();
-    expect(screen.getByText(/Auth & RBAC deferred to Phase 16/i)).toBeInTheDocument();
+    expect(screen.getByText("Analyst One")).toBeInTheDocument();
+    expect(screen.getByText("Sign Out")).toBeInTheDocument();
   });
 
   it("renders explicit StatusBadge labels without relying solely on color", () => {

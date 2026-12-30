@@ -699,3 +699,71 @@ export interface VerifyInvestigationRequest {
   permitted_document_ids?: string[] | null;
   include_semantic_verification?: boolean;
 }
+
+// --- Authentication & Authorization (Phase 16) ---
+export type UserRole = "admin" | "analyst" | "viewer";
+
+export interface UserProfileResponse {
+  id: string;
+  email: string;
+  display_name: string | null;
+  role: UserRole;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface AuthSessionResponse {
+  user: UserProfileResponse;
+  csrf_token: string;
+  expires_at: string;
+}
+
+export interface RegisterRequest {
+  email: string;
+  password: string;
+  display_name?: string | null;
+}
+
+export interface LoginRequest {
+  email: string;
+  password: string;
+}
+
+export interface ResetPasswordRequest {
+  token: string;
+  new_password: string;
+}
+
+export interface AdminUserUpdateRequest {
+  role?: UserRole;
+  is_active?: boolean;
+}
+
+export interface AdminCreateResetTokenResponse {
+  user_id: string;
+  reset_token: string;
+  expires_at: string;
+  note: string;
+}
+
+export interface AdminClaimLegacyResponse {
+  claimed_counts: Record<string, number>;
+  total_claimed: number;
+}
+
+export interface SecurityAuditLogResponse {
+  id: string;
+  event_type: string;
+  actor_user_id: string | null;
+  target_user_id: string | null;
+  resource_type: string | null;
+  resource_id: string | null;
+  success: boolean;
+  detail: string | null;
+  ip_address: string | null;
+  created_at: string;
+}
+
+export interface DocumentChunkListResponse {
+  items: DocumentChunkItem[];
+}

@@ -16,6 +16,33 @@ export function getApiBaseUrl(): string {
   return configured.replace(/\/+$/, "");
 }
 
+const CSRF_COOKIE_NAME = "datapilot_csrf";
+const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+let inMemoryCsrfToken: string | null = null;
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setCsrfToken(token: string | null): void {
+  inMemoryCsrfToken = token;
+}
+
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
+}
+
+export function getCookieValue(name: string): string | null {
+  if (typeof document === "undefined") return null;
+  const cookies = document.cookie ? document.cookie.split(";") : [];
+  for (const rawCookie of cookies) {
+    const idx = rawCookie.indexOf("=");
+    if (idx === -1) continue;
+    const key = rawCookie.slice(0, idx).trim();
+    if (key === name) {
+      return decodeURIComponent(rawCookie.slice(idx + 1).trim());
+    }
+  }
+  return null;
+}
+
 function extractErrorMessage(payload: unknown, fallback: string): string {
   if (!payload || typeof payload !== "object") return fallback;
   const obj = payload as Record<string, unknown>;
@@ -56,6 +83,13 @@ export async function apiFetch<T>(
   if (init?.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
+  const method = (init?.method ?? "GET").toUpperCase();
+  if (MUTATING_METHODS.has(method) && !headers.has("X-CSRF-Token")) {
+    const csrfToken = getCookieValue(CSRF_COOKIE_NAME) ?? inMemoryCsrfToken;
+    if (csrfToken) {
+      headers.set("X-CSRF-Token", csrfToken);
+    }
+  }
 
   const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const controller = new AbortController();
@@ -76,6 +110,7 @@ export async function apiFetch<T>(
     response = await fetch(url, {
       ...init,
       headers,
+      credentials: init?.credentials ?? "include",
       signal: controller.signal,
       cache: "no-store",
     });
@@ -116,6 +151,16 @@ export async function apiFetch<T>(
   }
 
   if (!response.ok) {
+    if (
+      response.status === 401 &&
+      unauthorizedHandler &&
+      !path.startsWith("/api/auth/login") &&
+      !path.startsWith("/api/auth/register") &&
+      !path.startsWith("/api/auth/reset-password") &&
+      !path.startsWith("/api/auth/me")
+    ) {
+      unauthorizedHandler();
+    }
     const msg = extractErrorMessage(parsed, `Request failed with status ${response.status}`);
     throw new ApiClientError(response.status, msg);
   }

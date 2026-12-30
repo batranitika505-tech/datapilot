@@ -1,6 +1,7 @@
 import { apiFetch } from "./client";
 import type {
   DocumentChunkItem,
+  DocumentChunkListResponse,
   DocumentListResponse,
   DocumentResponse,
   RAGAskResponse,
@@ -32,8 +33,11 @@ export function listDocumentVersions(documentId: string): Promise<DocumentRespon
   return apiFetch<DocumentResponse[]>(`/api/documents/${documentId}/versions`);
 }
 
-export function listDocumentChunks(documentId: string): Promise<DocumentChunkItem[]> {
-  return apiFetch<DocumentChunkItem[]>(`/api/documents/${documentId}/chunks`);
+export async function listDocumentChunks(documentId: string): Promise<DocumentChunkItem[]> {
+  const payload = await apiFetch<DocumentChunkListResponse | DocumentChunkItem[]>(
+    `/api/documents/${documentId}/chunks`
+  );
+  return Array.isArray(payload) ? payload : payload.items;
 }
 
 export function askRag(payload: {
