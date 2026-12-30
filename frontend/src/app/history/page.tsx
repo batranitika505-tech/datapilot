@@ -8,7 +8,7 @@ import { VisualizationPanel } from "@/components/data/VisualizationPanel";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/StateViews";
 import { StatusBadge } from "@/components/ui/StatusBadge";
-import { getQueryDetail, listQueryHistory, rerunQuery } from "@/lib/api/queries";
+import { getQueryDetail, listQueryHistory, rerunQuery, type SQLParamScalar } from "@/lib/api/queries";
 import type { QueryExecutionResponse, QueryHistoryItem } from "@/lib/api/types";
 import { formatDateTime, formatDurationMs, truncateText } from "@/lib/format";
 
@@ -20,6 +20,9 @@ export default function QueryHistoryPage() {
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
   const [rerunning, setRerunning] = useState(false);
+  const [rerunParamsText, setRerunParamsText] = useState("[]");
+  const [rerunParamError, setRerunParamError] = useState<string | null>(null);
+  const [rerunSuccess, setRerunSuccess] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const loadHistory = useCallback(async () => {
@@ -47,6 +50,9 @@ export default function QueryHistoryPage() {
   const handleOpenQuery = async (queryId: string) => {
     setDetailLoading(true);
     setError(null);
+    setRerunParamError(null);
+    setRerunSuccess(null);
+    setRerunParamsText("[]");
     try {
       const detail = await getQueryDetail(queryId);
       setSelected(detail);
@@ -58,12 +64,47 @@ export default function QueryHistoryPage() {
   };
 
   const handleRerun = async () => {
-    if (!selected) return;
-    setRerunning(true);
+    if (!selected || rerunning) return;
     setError(null);
+    setRerunParamError(null);
+    setRerunSuccess(null);
+
+    let parsedParams: SQLParamScalar[] | undefined;
+    if (selected.rerun_eligibility?.requires_parameters) {
+      const raw = rerunParamsText.trim();
+      if (!raw) {
+        setRerunParamError("Parameters JSON array is required for this query.");
+        return;
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        setRerunParamError("Parameters must be valid JSON (e.g. [\"Q1\", 100]).");
+        return;
+      }
+      if (!Array.isArray(parsed) || parsed.length === 0) {
+        setRerunParamError("Provide a non-empty JSON array of scalar parameters.");
+        return;
+      }
+      const validScalars = parsed.every(
+        (v) => v === null || typeof v === "string" || typeof v === "number" || typeof v === "boolean"
+      );
+      if (!validScalars) {
+        setRerunParamError("Each parameter must be a string, number, boolean, or null.");
+        return;
+      }
+      parsedParams = parsed as SQLParamScalar[];
+    }
+
+    setRerunning(true);
     try {
-      const child = await rerunQuery(selected.id);
+      const child = await rerunQuery(
+        selected.id,
+        parsedParams ? { parameters: parsedParams } : undefined
+      );
       setSelected(child);
+      setRerunSuccess(`Rerun completed as execution ${child.id.slice(0, 8)} (${child.row_count} rows).`);
       await loadHistory();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Safe rerun failed.");
@@ -193,6 +234,41 @@ export default function QueryHistoryPage() {
                       </span>
                     )}
                   </div>
+
+                  {selected.rerun_eligibility?.requires_parameters ? (
+                    <div className="mt-3 rounded-md border border-slate-200 bg-slate-50 p-3">
+                      <label className="block text-xs">
+                        <span className="font-semibold text-slate-800">
+                          SQL Parameters Required (JSON array of {selected.parameter_count || "N"} scalar
+                          value{selected.parameter_count === 1 ? "" : "s"})
+                        </span>
+                        <input
+                          type="text"
+                          value={rerunParamsText}
+                          onChange={(e) => {
+                            setRerunParamsText(e.target.value);
+                            setRerunParamError(null);
+                          }}
+                          placeholder='e.g. ["Q1", 100]'
+                          className="mt-1.5 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs focus:border-cyan-600 focus:outline-none"
+                        />
+                      </label>
+                      {rerunParamError ? (
+                        <p role="alert" className="mt-1.5 text-xs text-rose-700">
+                          {rerunParamError}
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  {rerunSuccess ? (
+                    <div
+                      role="status"
+                      className="mt-3 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900"
+                    >
+                      {rerunSuccess}
+                    </div>
+                  ) : null}
 
                   <div className="mt-3 grid gap-2 text-xs text-slate-600 sm:grid-cols-2">
                     <div>

@@ -5,11 +5,13 @@ import type {
   QueryHistoryResponse,
 } from "./types";
 
+export type SQLParamScalar = string | number | boolean | null;
+
 export function executeQuery(payload: {
   connection_id?: string | null;
   investigation_id?: string | null;
   sql: string;
-  parameters?: Record<string, unknown> | null;
+  parameters?: SQLParamScalar[] | null;
 }): Promise<QueryExecutionResponse> {
   return apiFetch<QueryExecutionResponse>("/api/queries/execute", {
     method: "POST",
@@ -42,7 +44,7 @@ export function getQueryDetail(queryId: string): Promise<QueryExecutionResponse>
 
 export function rerunQuery(
   queryId: string,
-  payload?: { parameters?: Record<string, unknown> | null; investigation_id?: string | null }
+  payload?: { parameters?: SQLParamScalar[] | null; investigation_id?: string | null }
 ): Promise<QueryExecutionResponse> {
   return apiFetch<QueryExecutionResponse>(`/api/queries/${queryId}/rerun`, {
     method: "POST",
