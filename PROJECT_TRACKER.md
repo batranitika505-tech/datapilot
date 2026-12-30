@@ -2,9 +2,9 @@
 
 **Project Name:** DataPilot AI
 **Product Purpose:** Evidence-driven AI data investigation platform (`Question → Plan → Query and retrieve → Analyze → Verify → Explain`)
-**Current Phase:** Phase 16 — Authentication, Authorization, User Ownership & Operational Security (Implemented & Audited; Live OpenAI Pending Billing)
-**Current Milestone:** Phases 1–16 Implemented & Verified; Live OpenAI Pending Billing
-**Overall Progress:** Phases 1–16 Implemented & Verified (FastAPI Auth/RBAC/IDOR Isolation + Next.js + Vitest + Mocked OpenAI + PostgreSQL/pgvector); Live OpenAI Pending Billing
+**Current Phase:** Phase 17 — Evaluation, Reliability, Benchmarking and Quality Assurance (Completed; Live OpenAI Pending Billing)
+**Current Milestone:** Phases 1–17 Implemented & Verified; Live OpenAI Pending Billing
+**Overall Progress:** Phases 1–17 Implemented & Verified (30-Case Benchmark + Reliability Suite + Phase 16 Auth/RBAC + Next.js Frontend + PostgreSQL/pgvector)
 **Last Updated:** 2026-12-31
 
 ---
@@ -29,6 +29,7 @@
 | Phase 14 | Evidence and Verification Engine | Implemented & Tested (Live OpenAI Pending Billing) | Persistent `Finding`, `EvidenceRecord`, `FindingEvidence`, and `VerificationRun` (`bdc913b09f65`), deterministic SQL/numeric/chart/document/statistical verification, atomic claim decomposition, advisory `verify_claim_semantics`, and `/api/investigations/{id}/verify` + `/api/findings/{id}/*` APIs. |
 | Phase 15 | Complete Frontend | Implemented & Tested (Live OpenAI Pending Billing) | Next.js 15 + React 19 + TypeScript + Tailwind CSS + Recharts application in `frontend/` covering Overview (`/`), Investigations (`/investigations`, `/investigations/[id]` with 7 tabs & "Why do you believe this?" drawer), Data Sources (`/data-sources`), Documents (`/documents`), Query History (`/history`), and Analysis (`/analysis`). |
 | Phase 16 | Authentication, Authorization, User Ownership & Operational Security | Completed & Audited | Scrypt password hashing, HttpOnly session cookies + CSRF double-submit + Bearer auth, RBAC (`admin`, `analyst`, `viewer`), `owner_id` multi-user isolation across all 11 top-level resource tables (`3574526b3a92`), transaction-safe admin lockout protection (`692ae5e`), process-local rate limiting (distributed rate limiting deferred), manual backup/recovery runbook, audit logging, `bootstrap_admin.py`, frontend login/register/reset/admin UI, and 2-user IDOR/nested-resource/RBAC/migration test suite. |
+| Phase 17 | Evaluation, Reliability, Benchmarking and Quality Assurance | Completed (Live OpenAI Pending Billing) | Versioned 30-case benchmark across 10 categories (`backend/app/evaluation/`), independent Python fixture ground truth, AST/tolerance/retrieval/citation/faithfulness/chart/latency/token-cost metrics, CLI (`app.evaluation.cli`), baseline JSON/MD reports (`docs/evaluation/benchmark_results/baseline_mock.*`), and metric/integration/concurrency/failure-mode tests. |
 
 ---
 

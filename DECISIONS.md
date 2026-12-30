@@ -248,3 +248,11 @@ This is an append-only log of key architectural and security decisions. Existing
 - **Context:** Phases 1–15 operated under a single-user local boundary without authentication or multi-user data isolation.
 - **Decision:** Implement Scrypt (`N=2^15, r=8, p=1`) password hashing, opaque SHA-256-hashed sessions stored in `user_sessions` (HttpOnly `datapilot_session` cookie + `X-CSRF-Token` double-submit for browsers, plus `Authorization: Bearer` for API clients), RBAC (`admin`, `analyst`, `viewer`), and nullable `owner_id` (`ON DELETE SET NULL`) across all 11 top-level resource tables (`database_connections`, `datasets`, `documents`, `query_executions`, `natural_language_queries`, `investigations`, `combined_investigations`, `analysis_runs`, `findings`, `evidence_records`, `verification_runs`). Cross-user or unclaimed legacy (`owner_id IS NULL`) resource access returns `404` to avoid enumeration; admins can explicitly claim legacy records via `POST /api/auth/admin/claim-legacy`. Because no email provider is configured, password resets use admin-issued single-use hashed tokens (`with_for_update()`).
 - **Status:** Accepted
+
+
+---
+
+## ADR-023: Phase 17 Evaluation, Benchmarking, and Reliability Framework
+- **Context:** Phases 1–16 implemented end-to-end investigation, security, and frontend capabilities, but lacked a unified, versioned benchmark suite with independent ground truth, standardized metrics, and reproducible reports.
+- **Decision:** Implement `backend/app/evaluation/` with typed Pydantic models, independently computed Python fixture ground truth (`fixtures.py`), 30 structured benchmark cases across 10 categories (`benchmark_registry.py`), `pglast` AST and numeric-tolerance evaluators (`metrics.py`), a `BenchmarkRunner` reusing existing Phases 5–16 services against isolated `*_test` PostgreSQL schemas, and versioned JSON/Markdown reports under `docs/evaluation/benchmark_results/` without adding database migrations or public unauthenticated evaluation endpoints. Keep `mock` and `live` provider modes strictly separated.
+- **Status:** Accepted

@@ -4,6 +4,15 @@ All notable verified changes to the project are documented in this file.
 
 ---
 
+## [Phase 17 Completed — Evaluation, Reliability, Benchmarking and Quality Assurance] — 2026-12-31
+
+### Added
+- **Evaluation Design & 30-Case Benchmark** (`docs/PHASE17_EVALUATION_RELIABILITY_DESIGN.md`, `ADR-023`, `backend/app/evaluation/`, `147eb34`): Built versioned (`1.0.0`) benchmark across 10 categories (`sql_aggregation`, `sql_join`, `sql_filtering`, `sql_datetime`, `complex_multitable`, `ambiguous`, `unanswerable`, `document_retrieval`, `combined_investigation`, `security_rejection`) with independently calculated Python fixture ground truth (`fixtures.py`).
+- **Metrics, Runner, CLI & Baseline Report** (`metrics.py`, `runner.py`, `report_generator.py`, `cli.py`, `docs/evaluation/benchmark_results/baseline_mock.{json,md}`, `a5ccd94`): Implemented AST query accuracy (`pglast`), numeric tolerance/unordered SQL comparison, `Precision@K`/`Recall@K`/`MRR`, citation validity, deterministic faithfulness, chart alignment, monotonic latency stats, honest `LLMUsage` token/cost reporting, and baseline comparison.
+- **Automated & Reliability Tests** (`tests/test_phase17_evaluation_metrics.py`, `tests/test_phase17_benchmark_and_reliability.py`, `4c66c46`): Verified metric edge cases, 30-case reproducibility, scratch schema cleanup, concurrent isolated benchmark runs, and non-retryable billing quota handling.
+
+---
+
 ## [Phase 16 Completed — Authentication, Authorization, User Ownership, and Operational Security] — 2026-12-31
 
 ### Added
