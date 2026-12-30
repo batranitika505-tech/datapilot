@@ -5,6 +5,12 @@ from app.models.dataset import Dataset
 from app.models.dataset_import import DatasetImport
 from app.models.document import Document
 from app.models.document_chunk import DocumentChunk
+from app.models.evidence_verification import (
+    EvidenceRecord,
+    Finding,
+    FindingEvidence,
+    VerificationRun,
+)
 from app.models.investigation import Investigation
 from app.models.investigation_step import InvestigationStep, InvestigationStepAttempt
 from app.models.natural_language_query import NaturalLanguageQuery
@@ -33,6 +39,10 @@ __all__ = [
     "DatabaseConnection",
     "Document",
     "DocumentChunk",
+    "EvidenceRecord",
+    "Finding",
+    "FindingEvidence",
+    "VerificationRun",
     "Investigation",
     "InvestigationStep",
     "InvestigationStepAttempt",
