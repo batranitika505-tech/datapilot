@@ -162,6 +162,7 @@ class TestPhase10RetrievalBenchmark(unittest.TestCase, DatasetAPITestBase):
                     embedding_provider=self.embedder,
                     document_ids=parsed_scope,
                     top_k=3,
+                    min_score=0.0,
                 )
                 self.assertGreater(len(retrieved), 0)
                 if scope_ids:

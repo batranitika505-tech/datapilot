@@ -241,6 +241,9 @@ class TestPgVectorRetrievalIntegration(unittest.TestCase, DatasetAPITestBase):
                 question="query",
                 embedding_provider=_DeterministicEmbedder(target_index=0),
                 top_k=5,
+                use_hybrid=False,
+                rerank=False,
+                min_score=0.0,
             )
             self.assertEqual(len(hits), 3)
             self.assertTrue(all(h.document_id != failed_doc.id for h in hits))
@@ -254,6 +257,9 @@ class TestPgVectorRetrievalIntegration(unittest.TestCase, DatasetAPITestBase):
                 embedding_provider=_DeterministicEmbedder(target_index=0),
                 document_ids=[ready_doc_1.id],
                 top_k=5,
+                use_hybrid=False,
+                rerank=False,
+                min_score=0.0,
             )
             self.assertEqual(len(scoped_hits), 2)
             self.assertTrue(all(h.document_id == ready_doc_1.id for h in scoped_hits))
