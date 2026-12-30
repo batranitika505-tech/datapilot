@@ -207,3 +207,14 @@ This is an append-only log of key architectural and security decisions. Existing
   2. Extend Phase 8's existing `Investigation` model (`public.investigations`) and `/api/investigations` router rather than creating a competing investigation system, adding `investigation_steps` and `investigation_step_attempts` (Alembic `00f240f5a3da`).
   3. Execute plan steps sequentially in topological order with checkpoints after plan persistence and each step, bounded retries (`MAX_STEP_ATTEMPTS=2`) for transient errors only, and row-locked (`SELECT FOR UPDATE`) resume with schema/document drift warnings.
 - **Status:** Accepted
+
+---
+
+## ADR-019: Approved Python Statistical & ML Tool Registry Without Arbitrary Code Execution (Phase 13)
+- **Date:** 2026-12-30
+- **Context:** Phase 13 requires statistical analysis and selected ML capabilities (`scipy==1.18.1`, `scikit-learn==1.10.0`) integrated with Phase 12 orchestration while strictly preventing arbitrary Python execution.
+- **Decision:**
+  1. Expose only 9 approved tools (`descriptive_statistics`, `missing_value_analysis`, `correlation_analysis`, `group_comparison`, `distribution_analysis`, `outlier_detection`, `trend_analysis`, `linear_regression`, `anomaly_detection`) via `analysis_registry.py`; explicitly defer `forecasting` as `unsupported`.
+  2. Consume bounded `QueryExecution` results or validated `rows`/`columns` payloads (`analysis_data.py`), enforcing `ANALYSIS_MAX_*` limits and `NaN`/`Inf` sanitization.
+  3. Persist methods, parameters, random seeds, sample sizes, missing-value policies, bounded outputs, and limitations in `public.analysis_runs` (`4e2cc39ce92c`) with `ON DELETE SET NULL` FKs.
+- **Status:** Accepted

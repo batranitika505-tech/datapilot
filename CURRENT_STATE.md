@@ -2,15 +2,15 @@
 
 **Last Updated:** 2026-12-30
 **Current Branch:** `main`
-**Latest Verified Commit:** `fa1c068` (following `717f066` deterministic concurrent-resume test)
+**Latest Verified Commit:** `fa9d24c` (Phase 13 statistical analysis & ML implementation)
 **Uncommitted Changes:** None (clean tracked working tree; nothing pushed to GitHub)
-**Current Phase / Milestone:** Phase 12 — Investigation Planner and Controlled Orchestration (Implemented & Audited; Live OpenAI Pending Billing)
+**Current Phase / Milestone:** Phase 13 — Python Statistical Analysis and Machine Learning (Implemented & Tested; Live OpenAI Pending Billing)
 
 ---
 
 ## 1. Project Overview
 
-DataPilot AI is an evidence-driven AI data investigation platform built as a synchronous FastAPI monolith backed by PostgreSQL 18.4, `pgvector` v0.8.1, SQLAlchemy 2.0, and Alembic. Phases 1–12 are implemented and verified (mocked OpenAI + real PostgreSQL/`pgvector`), covering CSV ingestion/profiling, external PostgreSQL connections, schema discovery, CSV-to-PostgreSQL ingestion, restricted read-only SQL execution, semantic context retrieval, NL-to-SQL, query history/reruns, automatic visualizations, document RAG, combined SQL+document investigation, and controlled multi-step investigation orchestration. Phases 13–16 remain future work.
+DataPilot AI is an evidence-driven AI data investigation platform built as a synchronous FastAPI monolith backed by PostgreSQL 18.4, `pgvector` v0.8.1, SQLAlchemy 2.0, Alembic, `scipy==1.18.1`, and `scikit-learn==1.10.0`. Phases 1–13 are implemented and verified (mocked OpenAI + real PostgreSQL/`pgvector`), covering CSV ingestion/profiling, external PostgreSQL connections, schema discovery, CSV-to-PostgreSQL ingestion, restricted read-only SQL execution, semantic context retrieval, NL-to-SQL, query history/reruns, automatic visualizations, document RAG, combined SQL+document investigation, controlled multi-step orchestration, and approved Python statistical/ML analysis. Phases 14–16 remain future work.
 
 ---
 
@@ -45,7 +45,7 @@ backend/app/
 ## 3. Existing Application Database Design & Migrations
 
 - **Database Engine:** PostgreSQL 18.4 via `postgresql+psycopg` (`SQLAlchemy==2.1.8`) with `pgvector` v0.8.1 (`pgvector==0.5.1`).
-- **Alembic Head:** `00f240f5a3da` (`add investigation_steps and orchestration fields`, revising `41c1dca2815f` -> `0a273f03d535` -> `fbf7cd1dd885` -> `19d5e7bdd298` -> `b2a5a8399cea` -> `aa03e3bf9a4c` -> `dd874c78b736` -> `ded6ebb3354e` -> `44aa0e9b2789` -> `74a2d4b2a52c` -> `f424885817e6`).
+- **Alembic Head:** `4e2cc39ce92c` (`create analysis_runs table`, revising `00f240f5a3da` -> `41c1dca2815f` -> `0a273f03d535` -> `fbf7cd1dd885` -> `19d5e7bdd298` -> `b2a5a8399cea` -> `aa03e3bf9a4c` -> `dd874c78b736` -> `ded6ebb3354e` -> `44aa0e9b2789` -> `74a2d4b2a52c` -> `f424885817e6`).
 - **Managed Data Schema:** `datapilot_data` (stores imported CSV PostgreSQL tables).
 - **Tables (`public` schema):**
   - `public.datasets`
@@ -109,7 +109,7 @@ backend/app/
   TEST_DATABASE_URL="postgresql+psycopg://postgres:<password>@localhost:5432/datapilot_test" \
   PYTHONPATH=backend .venv/bin/python -m unittest discover -s tests -v
   ```
-- **Latest Verified Result:** **202 tests run — 200 passed, 0 failed, 2 skipped** (mocked OpenAI + real PostgreSQL 18.4 / `pgvector` v0.8.1 integration tests: verified; billing exhaustion: correctly handled; live OpenAI smoke, E2E NL-SQL, and live embedding/RAG/combined/orchestration calls: pending successful API billing).
+- **Latest Verified Result:** **215 tests run — 213 passed, 0 failed, 2 skipped** (mocked OpenAI + real PostgreSQL 18.4 / `pgvector` v0.8.1 + `scipy`/`scikit-learn` integration tests: verified; billing exhaustion: correctly handled; live OpenAI smoke, E2E NL-SQL, and live embedding/RAG/combined/orchestration calls: pending successful API billing).
 
 ---
 

@@ -315,6 +315,10 @@ SET datapilot.managed_schema_ingestion_role = 'custom_ingestion_login';
 
 - `POST /api/investigations/orchestrate`, `GET /api/investigations/{investigation_id}/plan`, `POST /api/investigations/{investigation_id}/resume` — Classifies questions into strict `InvestigationRoute` values (`sql_only`, `document_only`, `combined_sql_documents`, `statistical_analysis`, `unanswerable`, `clarification_required`), builds and validates bounded step DAGs (`MAX_PLAN_STEPS=8`, cycle & source checks), executes steps sequentially with checkpoints (`investigation_steps`, `investigation_step_attempts`, Alembic `00f240f5a3da`), retries only transient errors (`MAX_STEP_ATTEMPTS=2`), produces `partially_completed` document-only reports when SQL fails in combined orchestration, detects schema/document drift on resume, and serializes concurrent resume requests with `SELECT FOR UPDATE` (`409 Conflict` while `running`; interrupted crashes in `running` remain `409` until lease recovery is added). See [docs/PHASE12_INVESTIGATION_ORCHESTRATION_DESIGN.md](docs/PHASE12_INVESTIGATION_ORCHESTRATION_DESIGN.md).
 
+### Python Statistical Analysis & Machine Learning (Phase 13)
+
+- `POST /api/analysis/run`, `GET /api/analysis/{analysis_id}` — Executes 9 approved deterministic Python/SciPy/scikit-learn tools (`descriptive_statistics`, `missing_value_analysis`, `correlation_analysis`, `group_comparison`, `distribution_analysis`, `outlier_detection`, `trend_analysis`, `linear_regression`, `anomaly_detection`) against bounded `QueryExecution` results or validated payloads (no `eval()`/`exec()`), persists `AnalysisRun` provenance (`4e2cc39ce92c`), integrates with Phase 12 `statistical_analysis` orchestration, and explicitly defers time-series forecasting. See [docs/PHASE13_STATISTICAL_ANALYSIS_DESIGN.md](docs/PHASE13_STATISTICAL_ANALYSIS_DESIGN.md).
+
 ### Outstanding Limitations and Deferred Guarantees
 
 | Item | Correct Status | Details |

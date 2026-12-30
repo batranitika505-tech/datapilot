@@ -2,9 +2,9 @@
 
 **Project Name:** DataPilot AI
 **Product Purpose:** Evidence-driven AI data investigation platform (`Question → Plan → Query and retrieve → Analyze → Verify → Explain`)
-**Current Phase:** Phase 12 — Investigation Planner and Controlled Orchestration (Implemented & Audited; Live OpenAI Pending Billing)
-**Current Milestone:** Phases 1–12 Implemented & Audited; Phase 13+ Not Started
-**Overall Progress:** Phases 1–12 Implemented & Verified (Mocked OpenAI + PostgreSQL/pgvector); Live OpenAI Pending Billing
+**Current Phase:** Phase 13 — Python Statistical Analysis and Machine Learning (Implemented & Tested; Live OpenAI Pending Billing)
+**Current Milestone:** Phases 1–13 Implemented & Tested; Phase 14+ Not Started
+**Overall Progress:** Phases 1–13 Implemented & Verified (Mocked OpenAI + PostgreSQL/pgvector); Live OpenAI Pending Billing
 **Last Updated:** 2026-12-30
 
 ---
@@ -25,7 +25,8 @@
 | Phase 10 | Document Ingestion and RAG | Implemented & Audited (Live OpenAI Pending Billing) | PDF/TXT upload, page-aware extraction & chunking, `EmbeddingProvider` + `pgvector` HNSW index, scoped vector retrieval, grounded RAG answers with citations, concurrent versioning, and retrieval evaluation benchmark. |
 | Phase 11 | Combined Database + Document Investigation | Implemented & Audited (Live OpenAI Pending Billing) | Coordinates Phase 7 NL-to-SQL and Phase 10 `pgvector` retrieval, deterministic temporal/group/contradiction comparison, grounded synthesis with strict SQL-ID/chunk-ID validation, `CombinedInvestigation` persistence (`41c1dca2815f`), and 20-scenario NovaLab benchmark. |
 | Phase 12 | Investigation Planner & Controlled Orchestration | Implemented & Audited (Live OpenAI Pending Billing) | Strict `InvestigationRoute` routing, validated DAG planner (`StepType` enum, max 8 steps), checkpointed executor (`investigation_steps`, `investigation_step_attempts`, `00f240f5a3da`), partial document fallback, deterministic `SELECT FOR UPDATE` concurrent-resume (`717f066`), and source-drift detection. |
-| Future | Phase 13+ (Statistical Analysis, Verification, Frontend, Auth) | Not Started | Planned future phases; not yet implemented. |
+| Phase 13 | Python Statistical Analysis & Machine Learning | Implemented & Tested (Live OpenAI Pending Billing) | Approved 9-tool registry (`descriptive_statistics`, `missing_value_analysis`, `correlation_analysis`, `group_comparison`, `distribution_analysis`, `outlier_detection`, `trend_analysis`, `linear_regression`, `anomaly_detection`), `AnalysisRun` persistence (`4e2cc39ce92c`), `/api/analysis/*`, Phase 12 `statistical_analysis` integration, and deferred forecasting. |
+| Future | Phase 14+ (Verification Engine, Frontend, Auth) | Not Started | Planned future phases; not yet implemented. |
 
 ---
 
@@ -203,8 +204,18 @@
 
 ---
 
+## Phase 13 — Python Statistical Analysis and Machine Learning (Implemented & Tested; Live OpenAI Pending Billing)
+
+- **Status:** Tested (Mocked OpenAI + real PostgreSQL 18.4/`pgvector` v0.8.1 + `scipy==1.18.1` + `scikit-learn==1.10.0`)
+- **Milestones:**
+  - [x] 13.1 — Core statistical analysis (`statistical_analysis.py`: descriptive, missing-value, Pearson/Spearman correlation, Welch's t / Mann-Whitney U / ANOVA / Kruskal-Wallis, distribution, IQR/Z-score outliers, linear trend) — `d3cfd9c`
+  - [x] 13.2 — Advanced analysis (`advanced_analysis.py`: OLS linear regression with train/test split, Isolation Forest anomaly detection; forecasting explicitly **DEFERRED**) — `d3cfd9c`
+  - [x] 13.3 — Controlled execution & Phase 12 integration (`analysis_registry.py`, `analysis_validation.py`, `analysis_data.py`, `AnalysisRun` + Alembic `4e2cc39ce92c`, `/api/analysis/run`, `/api/analysis/{id}`, `statistical_analysis` route/step) — `e8ea6e1`, `0a758da`, `fa9d24c`
+
+---
+
 ## Progress Summary
 
-- **Completed & Tested:** Phases 1–12 (mocked OpenAI + real PostgreSQL/`pgvector` suite: 200 passed, 0 failed, 2 skipped)
+- **Completed & Tested:** Phases 1–13 (mocked OpenAI + real PostgreSQL/`pgvector` suite: 213 passed, 0 failed, 2 skipped)
 - **Deferred:** Multi-user isolation / RBAC (Phase 16)
 - **Pending External Dependency:** Live OpenAI API verification (awaiting OpenAI Platform billing credits)

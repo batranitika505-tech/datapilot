@@ -74,9 +74,11 @@ flowchart TB
     OrchSvc --> NLSQLSvc
     OrchSvc --> RAGSvc
     OrchSvc --> CombinedSvc
+    OrchSvc --> AnalysisSvc["Approved Python Statistical & ML Registry (Phase 13)"]
     OrchSvc --> AppDB
+    AnalysisSvc --> AppDB
 
-    FastAPI -. "Future Phase 13+" .-> Investigation["Python Statistical Analysis, Verification & Frontend (Planned)"]
+    FastAPI -. "Future Phase 14+" .-> Investigation["Verification Engine, Frontend & Auth (Planned)"]
 ```
 
 ---

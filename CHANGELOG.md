@@ -4,6 +4,16 @@ All notable verified changes to the project are documented in this file.
 
 ---
 
+## [Phase 13 Completed — Python Statistical Analysis & Machine Learning] — 2026-12-30
+
+### Added
+- **Design, Dependencies & Limits** (`docs/PHASE13_STATISTICAL_ANALYSIS_DESIGN.md`, `backend/requirements.txt`, `backend/app/config.py`, `cbde978`): Pinned `scipy==1.18.1` and `scikit-learn==1.10.0`; added `ANALYSIS_MAX_INPUT_ROWS`, `ANALYSIS_MAX_INPUT_COLUMNS`, `ANALYSIS_MAX_CORRELATION_COLUMNS`, `ANALYSIS_MAX_HISTOGRAM_BINS`, `ANALYSIS_MAX_EXAMPLES`, `ANALYSIS_MAX_FEATURES`, and `ANALYSIS_MAX_RESULT_BYTES`.
+- **Approved Tool Registry, Validation & Data Loader** (`backend/app/schemas/analysis.py`, `analysis_registry.py`, `analysis_validation.py`, `analysis_data.py`, `e8ea6e1`): Enforced 9 approved tools, strict column/type/bounds validation, `NaN`/`Inf` sanitization, bounded `QueryExecution` consumption, and explicit `deferred_capability` rejection for `forecasting` (no `eval()`/`exec()`).
+- **Core Statistical & ML Implementations** (`backend/app/services/statistical_analysis.py`, `advanced_analysis.py`, `d3cfd9c`): Implemented descriptive statistics, missing-value analysis, Pearson/Spearman correlation, group comparisons (Welch's t, Mann-Whitney U, ANOVA, Kruskal-Wallis), distribution analysis, IQR/Z-score outlier detection, linear trend analysis, OLS linear regression (with train/test split for `n >= 20`), and deterministic Isolation Forest anomaly detection.
+- **Persistence, API & Phase 12 Integration** (`backend/app/models/analysis_run.py`, Alembic `4e2cc39ce92c`, `analysis_execution.py`, `backend/app/api/analysis.py`, `question_router.py`, `investigation_planner.py`, `investigation_executor.py`, `0a758da`, `fa9d24c`): Added `POST /api/analysis/run`, `GET /api/analysis/{analysis_id}`, `AnalysisRun` provenance persistence, and active `statistical_analysis` routing/planning/execution in Phase 12 orchestration.
+
+---
+
 ## [Phase 1–12 Final Consistency & Partial-Evidence Audit] — 2026-12-30
 
 ### Fixed & Synchronized
