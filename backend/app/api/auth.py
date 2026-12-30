@@ -26,7 +26,12 @@ from app.schemas.auth import (
 )
 from app.services import auth as auth_service
 from app.services.auth import AuthError
-from app.services.security import RateLimitExceededError, auth_rate_limiter, record_audit_event
+from app.services.security import (
+    RateLimitBackendUnavailableError,
+    RateLimitExceededError,
+    auth_rate_limiter,
+    record_audit_event,
+)
 
 router = APIRouter(
     prefix="/api/auth",
@@ -77,7 +82,13 @@ def register(
             window_seconds=settings.AUTH_RATE_LIMIT_WINDOW_SECONDS,
         )
     except RateLimitExceededError as exc:
-        raise HTTPException(status_code=429, detail=exc.message)
+        raise HTTPException(
+            status_code=429,
+            detail=exc.message,
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+        )
+    except RateLimitBackendUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=exc.message)
 
     try:
         return auth_service.register_user(
@@ -107,7 +118,13 @@ def login(
             window_seconds=settings.AUTH_RATE_LIMIT_WINDOW_SECONDS,
         )
     except RateLimitExceededError as exc:
-        raise HTTPException(status_code=429, detail=exc.message)
+        raise HTTPException(
+            status_code=429,
+            detail=exc.message,
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+        )
+    except RateLimitBackendUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=exc.message)
 
     try:
         user, sess, raw_token = auth_service.authenticate_user(
@@ -160,7 +177,13 @@ def reset_password(
             window_seconds=settings.AUTH_RATE_LIMIT_WINDOW_SECONDS,
         )
     except RateLimitExceededError as exc:
-        raise HTTPException(status_code=429, detail=exc.message)
+        raise HTTPException(
+            status_code=429,
+            detail=exc.message,
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+        )
+    except RateLimitBackendUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=exc.message)
 
     try:
         auth_service.reset_password_with_token(

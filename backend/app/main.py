@@ -8,6 +8,7 @@ from app.api import api_router
 from app.database import engine
 from app.services.connection_manager import connection_manager
 from app.services.query_execution import query_engine_pool
+from app.services.security import auth_rate_limiter
 
 logger = logging.getLogger(__name__)
 
@@ -15,10 +16,12 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Application startup
+    auth_rate_limiter.startup()
     try:
         yield
     finally:
-        # Application shutdown: gracefully dispose application, external, and query engines
+        # Application shutdown: gracefully dispose application, external, query engines, and rate-limiter connections
+        auth_rate_limiter.close()
         query_engine_pool.dispose_all()
         connection_manager.dispose_all()
         engine.dispose()

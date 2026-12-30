@@ -1,11 +1,8 @@
 import base64
-from collections import defaultdict, deque
 import hashlib
 import hmac
 import os
 import re
-import threading
-import time
 import uuid
 
 from cryptography.exceptions import InvalidKey
@@ -13,6 +10,13 @@ from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 from sqlalchemy.orm import Session
 
 from app.models.auth import SecurityAuditLog
+from app.services.rate_limit import (
+    InMemoryRateLimiter,
+    ManagedAuthRateLimiter,
+    RateLimitBackendUnavailableError,
+    RateLimitExceededError,
+    RedisRateLimiter,
+)
 
 _SCRYPT_N = 2**15
 _SCRYPT_R = 8
@@ -21,42 +25,7 @@ _SCRYPT_LEN = 32
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
-class RateLimitExceededError(Exception):
-    """Raised when a caller exceeds the configured authentication rate limit."""
-
-    def __init__(self, message: str = "Too many requests. Please try again later."):
-        super().__init__(message)
-        self.message = message
-
-
-class InMemoryRateLimiter:
-    """Process-local sliding-window rate limiter.
-
-    Note: In multi-worker or multi-instance deployments, each process tracks its own
-    window; distributed rate limiting (e.g. Redis) is deferred beyond Phase 16.
-    """
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._events: dict[str, deque[float]] = defaultdict(deque)
-
-    def check(self, key: str, *, max_attempts: int, window_seconds: int) -> None:
-        now = time.monotonic()
-        cutoff = now - window_seconds
-        with self._lock:
-            dq = self._events[key]
-            while dq and dq[0] <= cutoff:
-                dq.popleft()
-            if len(dq) >= max_attempts:
-                raise RateLimitExceededError()
-            dq.append(now)
-
-    def clear(self) -> None:
-        with self._lock:
-            self._events.clear()
-
-
-auth_rate_limiter = InMemoryRateLimiter()
+auth_rate_limiter = ManagedAuthRateLimiter()
 
 
 def normalize_email(email: str) -> str:

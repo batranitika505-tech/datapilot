@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -73,6 +75,7 @@ class Settings(BaseSettings):
     ANALYSIS_MAX_RESULT_BYTES: int = Field(default=262144, ge=4096, le=2097152)
 
     # Phase 16 Authentication, Session & Operational Security settings
+    APP_ENV: Literal["development", "test", "production"] = "development"
     AUTH_SESSION_TTL_HOURS: int = Field(default=24, ge=1, le=720)
     AUTH_COOKIE_NAME: str = "datapilot_session"
     AUTH_CSRF_COOKIE_NAME: str = "datapilot_csrf"
@@ -81,6 +84,12 @@ class Settings(BaseSettings):
     AUTH_RATE_LIMIT_MAX_ATTEMPTS: int = Field(default=20, ge=1, le=1000)
     AUTH_RATE_LIMIT_WINDOW_SECONDS: int = Field(default=60, ge=5, le=3600)
     AUTH_RESET_TOKEN_TTL_MINUTES: int = Field(default=15, ge=5, le=120)
+    RATE_LIMIT_BACKEND: Literal["auto", "redis", "memory"] = "auto"
+    REDIS_URL: str = "redis://localhost:6379/0"
+    REDIS_KEY_PREFIX: str = "datapilot:ratelimit"
+    REDIS_CONNECT_TIMEOUT_SECONDS: float = Field(default=2.0, ge=0.1, le=30.0)
+    REDIS_SOCKET_TIMEOUT_SECONDS: float = Field(default=2.0, ge=0.1, le=30.0)
+    REDIS_MAX_CONNECTIONS: int = Field(default=20, ge=1, le=500)
 
     # Phase 12 Investigation Lease & Crash Recovery
     INVESTIGATION_LEASE_TTL_SECONDS: int = Field(default=60, ge=5, le=3600)
@@ -107,6 +116,24 @@ class Settings(BaseSettings):
             raise ValueError(
                 "DOCUMENT_CHUNK_OVERLAP must be strictly less than DOCUMENT_CHUNK_SIZE."
             )
+        if self.APP_ENV == "production" and self.RATE_LIMIT_BACKEND == "memory":
+            raise ValueError(
+                "RATE_LIMIT_BACKEND='memory' is not permitted when APP_ENV='production'; use Redis."
+            )
+        effective_rl = (
+            "redis"
+            if (
+                self.RATE_LIMIT_BACKEND == "redis"
+                or (self.APP_ENV == "production" and self.RATE_LIMIT_BACKEND == "auto")
+            )
+            else "memory"
+        )
+        if effective_rl == "redis":
+            url = (self.REDIS_URL or "").strip()
+            if not (url.startswith("redis://") or url.startswith("rediss://")):
+                raise ValueError(
+                    "REDIS_URL must be a valid redis:// or rediss:// URL when Redis rate limiting is enabled."
+                )
         return self
 
 
