@@ -20,7 +20,7 @@ _STOPWORDS = frozenset({
     "from", "how", "in", "is", "it", "of", "on", "or", "that", "the", "this",
     "to", "was", "were", "what", "when", "where", "which", "who", "why", "with",
 })
-_TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9_-]*")
+_TOKEN_RE = re.compile(r"[a-z0-9]+(?:[._-][a-z0-9]+)*")
 _CODE_TOKEN_RE = re.compile(r"\b[A-Za-z]{2,}-\d+[A-Za-z0-9-]*\b|\b[A-Za-z]+-\d+\b")
 
 

@@ -484,6 +484,9 @@ class RetrievalCaseResult(BaseModel):
     p_at_1: float | None = None
     p_at_3: float | None = None
     p_at_5: float | None = None
+    par_at_1: float | None = None
+    par_at_3: float | None = None
+    par_at_5: float | None = None
     r_at_1: float | None = None
     r_at_3: float | None = None
     r_at_5: float | None = None
@@ -505,6 +508,9 @@ class RetrievalBenchmarkReport(BaseModel):
     precision_at_1: float
     precision_at_3: float
     precision_at_5: float
+    precision_among_returned_at_1: float
+    precision_among_returned_at_3: float
+    precision_among_returned_at_5: float
     recall_at_1: float
     recall_at_3: float
     recall_at_5: float
@@ -514,6 +520,7 @@ class RetrievalBenchmarkReport(BaseModel):
     no_answer_rejection_rate: float
     mean_latency_ms: float
     median_latency_ms: float
+    p95_latency_ms: float | None = None
     min_latency_ms: float
     max_latency_ms: float
     case_results: list[RetrievalCaseResult] = Field(default_factory=list)
@@ -665,9 +672,14 @@ def run_retrieval_benchmark(
                         eligible=True,
                         relevant_count=total_rel,
                         retrieved_count=len(retrieved),
-                        p_at_1=round(rel_at_1 / denom_1, 4) if denom_1 > 0 else 0.0,
-                        p_at_3=round(rel_at_3 / denom_3, 4) if denom_3 > 0 else 0.0,
-                        p_at_5=round(rel_at_5 / denom_5, 4) if denom_5 > 0 else 0.0,
+                        # Conventional Precision@K uses fixed denominator K
+                        p_at_1=round(rel_at_1 / 1, 4),
+                        p_at_3=round(rel_at_3 / 3, 4),
+                        p_at_5=round(rel_at_5 / 5, 4),
+                        # PrecisionAmongReturned@K uses actual returned count <= K
+                        par_at_1=round(rel_at_1 / denom_1, 4) if denom_1 > 0 else 0.0,
+                        par_at_3=round(rel_at_3 / denom_3, 4) if denom_3 > 0 else 0.0,
+                        par_at_5=round(rel_at_5 / denom_5, 4) if denom_5 > 0 else 0.0,
                         r_at_1=round(rel_at_1 / total_rel, 4),
                         r_at_3=round(rel_at_3 / total_rel, 4),
                         r_at_5=round(rel_at_5 / total_rel, 4),
@@ -702,7 +714,8 @@ def run_retrieval_benchmark(
 
     elig = [c for c in case_results if c.eligible]
     no_ans = [c for c in case_results if not c.eligible]
-    latencies = [c.latency_ms for c in case_results]
+    latencies = sorted(c.latency_ms for c in case_results)
+    p95 = round(latencies[min(len(latencies) - 1, math.ceil(0.95 * len(latencies)) - 1)], 3) if len(latencies) >= 20 else None
 
     return RetrievalBenchmarkReport(
         strategy_name=strategy_name,
@@ -713,6 +726,9 @@ def run_retrieval_benchmark(
         precision_at_1=round(statistics.mean(c.p_at_1 or 0.0 for c in elig), 4),
         precision_at_3=round(statistics.mean(c.p_at_3 or 0.0 for c in elig), 4),
         precision_at_5=round(statistics.mean(c.p_at_5 or 0.0 for c in elig), 4),
+        precision_among_returned_at_1=round(statistics.mean(c.par_at_1 or 0.0 for c in elig), 4),
+        precision_among_returned_at_3=round(statistics.mean(c.par_at_3 or 0.0 for c in elig), 4),
+        precision_among_returned_at_5=round(statistics.mean(c.par_at_5 or 0.0 for c in elig), 4),
         recall_at_1=round(statistics.mean(c.r_at_1 or 0.0 for c in elig), 4),
         recall_at_3=round(statistics.mean(c.r_at_3 or 0.0 for c in elig), 4),
         recall_at_5=round(statistics.mean(c.r_at_5 or 0.0 for c in elig), 4),
@@ -724,6 +740,7 @@ def run_retrieval_benchmark(
         ) if no_ans else 0.0,
         mean_latency_ms=round(statistics.mean(latencies), 3),
         median_latency_ms=round(statistics.median(latencies), 3),
+        p95_latency_ms=p95,
         min_latency_ms=round(min(latencies), 3),
         max_latency_ms=round(max(latencies), 3),
         case_results=case_results,
