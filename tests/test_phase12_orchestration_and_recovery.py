@@ -446,6 +446,93 @@ class TestPhase12OrchestrationAndRecovery(unittest.TestCase, DatasetAPITestBase)
         self.assertEqual(drift_resp.status_code, 200)
         self.assertTrue(any("schema fingerprint changed" in w for w in drift_resp.json()["source_drift_warnings"]))
 
+    def test_partial_evidence_scenarios_and_newly_completed_rebuild(self):
+        sql_ok = f"SELECT month, group_name, avg_score FROM {self.schema}.scores ORDER BY month"
+
+        # Scenario C: SQL succeeds, documents fail -> partially_completed, SQL preserved, 0 chunk citations
+        fastapi_app.dependency_overrides[get_orchestration_llm_provider] = lambda: _StubOrchestrationLLM(sql=sql_ok)
+        fastapi_app.dependency_overrides[get_orchestration_embedding_provider] = lambda: _NovaLabP12Embedder(
+            fail_times=5, fail_category="timeout"
+        )
+        res_c = self.client.post(
+            "/api/investigations/orchestrate",
+            json={
+                "question": "Why did the average score decrease in September, and do the notes mention a procedure change?",
+                "connection_id": str(self.conn_id),
+                "document_ids": [str(self.doc_id)],
+            },
+        )
+        self.assertEqual(res_c.status_code, 200, res_c.text)
+        body_c = res_c.json()
+        self.assertEqual(body_c["status"], "partially_completed")
+        self.assertIsNotNone(body_c["query_execution_id"])
+        self.assertEqual(body_c["cited_chunk_ids"], [])
+
+        # Scenario B with fabricated chunk ID excluded + document-only synthesis fallback
+        class _FabricatedCitationLLM(_StubOrchestrationLLM):
+            def answer_from_documents(self, *, question: str, passages_json: str):
+                passages = json.loads(passages_json)
+                return LLMResult(
+                    parsed=RAGAnswerOutput(
+                        answer="Procedure changed in September.",
+                        insufficient_evidence=False,
+                        cited_chunk_ids=[passages[0]["chunk_id"], str(uuid.uuid4())],
+                    ),
+                    usage=self._usage(),
+                )
+
+        fastapi_app.dependency_overrides[get_orchestration_llm_provider] = lambda: _FabricatedCitationLLM(
+            sql=sql_ok, fail_sql_times=5, fail_category="billing_quota_exceeded"
+        )
+        fastapi_app.dependency_overrides[get_orchestration_embedding_provider] = lambda: _NovaLabP12Embedder()
+        res_b = self.client.post(
+            "/api/investigations/orchestrate",
+            json={
+                "question": "Why did the average score decrease in September, and do the notes mention a procedure change?",
+                "connection_id": str(self.conn_id),
+                "document_ids": [str(self.doc_id)],
+            },
+        )
+        self.assertEqual(res_b.status_code, 200, res_b.text)
+        body_b = res_b.json()
+        self.assertEqual(body_b["status"], "partially_completed")
+        self.assertIsNone(body_b["query_execution_id"])
+        self.assertEqual(len(body_b["cited_chunk_ids"]), 1)
+        self.assertTrue(any("Unverified document chunk IDs" in l for l in body_b["limitations"]))
+        self.assertTrue(any("SQL investigation failed" in l for l in body_b["limitations"]))
+
+        # Scenario E edge case: report already at attempt_count == MAX_STEP_ATTEMPTS before resume
+        inv_b_id = uuid.UUID(body_b["investigation_id"])
+        with self.TestingSessionLocal() as db:
+            rep_step = db.execute(
+                select(InvestigationStep).where(
+                    InvestigationStep.investigation_id == inv_b_id,
+                    InvestigationStep.step_key == "report",
+                )
+            ).scalar_one()
+            rep_step.attempt_count = MAX_STEP_ATTEMPTS
+            db.commit()
+
+        reuse_emb = _NovaLabP12Embedder()
+        rebuild_llm = _StubOrchestrationLLM(sql=sql_ok)
+        fastapi_app.dependency_overrides[get_orchestration_llm_provider] = lambda: rebuild_llm
+        fastapi_app.dependency_overrides[get_orchestration_embedding_provider] = lambda: reuse_emb
+
+        res_e = self.client.post(f"/api/investigations/{inv_b_id}/resume")
+        self.assertEqual(res_e.status_code, 200, res_e.text)
+        body_e = res_e.json()
+        self.assertEqual(body_e["status"], "completed")
+        self.assertIsNotNone(body_e["query_execution_id"])
+        self.assertEqual(len(body_e["cited_chunk_ids"]), 1)
+        self.assertEqual(reuse_emb.calls, 0)
+        self.assertEqual(rebuild_llm.sql_calls, 1)
+
+        # Repeated resume on completed investigation does not re-execute SQL or embeddings
+        res_e2 = self.client.post(f"/api/investigations/{inv_b_id}/resume")
+        self.assertEqual(res_e2.status_code, 200)
+        self.assertEqual(reuse_emb.calls, 0)
+        self.assertEqual(rebuild_llm.sql_calls, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

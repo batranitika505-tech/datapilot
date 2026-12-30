@@ -274,7 +274,10 @@ def _execute_single_step(
                     ),
                 )
                 valid_cids = set(cited_chunks)
-                cited_chunks = [cid for cid in synth.parsed.cited_chunk_ids if cid in valid_cids]
+                filtered_cids = [cid for cid in synth.parsed.cited_chunk_ids if cid in valid_cids]
+                if len(filtered_cids) != len(synth.parsed.cited_chunk_ids):
+                    limitations.append("Unverified document chunk IDs in model synthesis were excluded.")
+                cited_chunks = filtered_cids
                 summary = synth.parsed.summary
                 limitations.extend(synth.parsed.limitations)
             except (LLMProviderError, NotImplementedError) as exc:
@@ -291,7 +294,10 @@ def _execute_single_step(
                         passages_json=json.dumps(chunks_list, default=str),
                     )
                     valid_cids = set(cited_chunks)
-                    cited_chunks = [cid for cid in rag_ans.parsed.cited_chunk_ids if cid in valid_cids]
+                    filtered_cids = [cid for cid in rag_ans.parsed.cited_chunk_ids if cid in valid_cids]
+                    if len(filtered_cids) != len(rag_ans.parsed.cited_chunk_ids):
+                        limitations.append("Unverified document chunk IDs in model synthesis were excluded.")
+                    cited_chunks = filtered_cids
                     summary = rag_ans.parsed.answer
                     limitations.extend(rag_ans.parsed.limitations)
                 except (LLMProviderError, NotImplementedError) as exc:
@@ -411,8 +417,11 @@ def _run_steps_with_checkpoints(
                 db.commit()
                 continue
 
-        # Execute with bounded retry for retryable errors
-        while step.attempt_count < MAX_STEP_ATTEMPTS:
+        # Execute with bounded retry for retryable errors; grant fresh budget if upstream newly completed
+        step_attempt_cap = (
+            step.attempt_count + MAX_STEP_ATTEMPTS if has_new_upstream else MAX_STEP_ATTEMPTS
+        )
+        while step.attempt_count < step_attempt_cap:
             step.attempt_count += 1
             attempt_num = step.attempt_count
             now = datetime.now(timezone.utc)
@@ -461,7 +470,7 @@ def _run_steps_with_checkpoints(
                 step.error_message = exc.message
                 step.completed_at = done_at
                 db.commit()
-                if not exc.retryable or step.attempt_count >= MAX_STEP_ATTEMPTS:
+                if not exc.retryable or step.attempt_count >= step_attempt_cap:
                     break
 
     # Compute final Investigation status from actual step outcomes
