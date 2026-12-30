@@ -94,22 +94,17 @@ export interface DiscoveredTableSummary {
   schema_name: string;
   table_name: string;
   table_type: string;
+  owner: string | null;
   estimated_rows: number | null;
+  primary_key_columns: string[];
   description: string | null;
-  column_count: number;
+  discovered_at: string;
 }
 
-export interface DiscoveredTableDetail {
-  id: string;
-  schema_name: string;
-  table_name: string;
-  table_type: string;
-  estimated_rows: number | null;
-  description: string | null;
+export interface DiscoveredTableDetail extends DiscoveredTableSummary {
   columns: DiscoveredColumnResponse[];
   indexes: DiscoveredIndexResponse[];
   outgoing_relationships: DiscoveredRelationshipResponse[];
-  incoming_relationships: DiscoveredRelationshipResponse[];
 }
 
 export interface SchemaRefreshResponse {

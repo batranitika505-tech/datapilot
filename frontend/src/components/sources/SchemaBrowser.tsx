@@ -166,8 +166,8 @@ export function SchemaBrowser({ connectionId }: { connectionId: string | null })
                       <Table2 className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
                       <span className="truncate">{tbl.table_name}</span>
                     </span>
-                    <span className="ml-2 shrink-0 text-[11px] text-slate-400">
-                      {tbl.column_count} cols
+                    <span className="ml-2 shrink-0 text-[10px] uppercase text-slate-400">
+                      {tbl.table_type}
                     </span>
                   </button>
                 );
@@ -190,7 +190,7 @@ export function SchemaBrowser({ connectionId }: { connectionId: string | null })
                       {tableDetail.schema_name}.{tableDetail.table_name}
                     </h3>
                     <p className="text-xs text-slate-500">
-                      Type: {tableDetail.table_type}
+                      Type: {tableDetail.table_type} &middot; {tableDetail.columns.length} columns
                       {tableDetail.estimated_rows !== null
                         ? ` · Est. rows: ${tableDetail.estimated_rows.toLocaleString()}`
                         : ""}
