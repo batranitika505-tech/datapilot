@@ -1,0 +1,242 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { Clock, RotateCw } from "lucide-react";
+import { ResultsTable } from "@/components/data/ResultsTable";
+import { SQLViewer } from "@/components/data/SQLViewer";
+import { VisualizationPanel } from "@/components/data/VisualizationPanel";
+import { PageHeader } from "@/components/layout/PageHeader";
+import { EmptyState, ErrorState, LoadingState } from "@/components/ui/StateViews";
+import { StatusBadge } from "@/components/ui/StatusBadge";
+import { getQueryDetail, listQueryHistory, rerunQuery } from "@/lib/api/queries";
+import type { QueryExecutionResponse, QueryHistoryItem } from "@/lib/api/types";
+import { formatDateTime, formatDurationMs, truncateText } from "@/lib/format";
+
+export default function QueryHistoryPage() {
+  const [items, setItems] = useState<QueryHistoryItem[]>([]);
+  const [statusFilter, setStatusFilter] = useState<string>("");
+  const [sourceFilter, setSourceFilter] = useState<string>("");
+  const [selected, setSelected] = useState<QueryExecutionResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [rerunning, setRerunning] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadHistory = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await listQueryHistory({
+        status: statusFilter || undefined,
+        query_source: sourceFilter || undefined,
+        limit: 50,
+        offset: 0,
+      });
+      setItems(res.items);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load query history.");
+    } finally {
+      setLoading(false);
+    }
+  }, [statusFilter, sourceFilter]);
+
+  useEffect(() => {
+    void loadHistory();
+  }, [loadHistory]);
+
+  const handleOpenQuery = async (queryId: string) => {
+    setDetailLoading(true);
+    setError(null);
+    try {
+      const detail = await getQueryDetail(queryId);
+      setSelected(detail);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load query detail.");
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  const handleRerun = async () => {
+    if (!selected) return;
+    setRerunning(true);
+    setError(null);
+    try {
+      const child = await rerunQuery(selected.id);
+      setSelected(child);
+      await loadHistory();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Safe rerun failed.");
+    } finally {
+      setRerunning(false);
+    }
+  };
+
+  return (
+    <div>
+      <PageHeader
+        title="Query History & Provenance"
+        description="Reopen historical SQL executions without mutating past records, inspect schema fingerprints and snapshots, and trigger safe revalidated reruns."
+      />
+
+      {error ? (
+        <div className="mb-4">
+          <ErrorState message={error} onRetry={loadHistory} />
+        </div>
+      ) : null}
+
+      <div className="mb-4 flex flex-wrap gap-3">
+        <select
+          aria-label="Filter by status"
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs"
+        >
+          <option value="">All statuses</option>
+          <option value="completed">Completed</option>
+          <option value="failed">Failed</option>
+        </select>
+
+        <select
+          aria-label="Filter by source"
+          value={sourceFilter}
+          onChange={(e) => setSourceFilter(e.target.value)}
+          className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs"
+        >
+          <option value="">All sources</option>
+          <option value="nl_sql">NL-to-SQL</option>
+          <option value="manual">Manual SQL</option>
+        </select>
+      </div>
+
+      {loading ? <LoadingState label="Loading query history…" /> : null}
+
+      {!loading ? (
+        <div className="grid gap-6 lg:grid-cols-12">
+          <div className="space-y-2 lg:col-span-5">
+            {items.length === 0 ? (
+              <EmptyState
+                title="No query executions match"
+                description="Execute a query or run an investigation to record immutable SQL provenance."
+              />
+            ) : (
+              items.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleOpenQuery(item.id)}
+                  className={`block w-full rounded-lg border p-3.5 text-left transition-colors ${
+                    selected?.id === item.id
+                      ? "border-cyan-500 bg-cyan-50/30"
+                      : "border-slate-200 bg-white hover:border-slate-300"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+                      <Clock className="h-3 w-3" aria-hidden="true" />
+                      {formatDateTime(item.created_at)}
+                    </span>
+                    <StatusBadge status={item.status} />
+                  </div>
+                  <div className="mt-1.5 font-mono text-xs text-slate-900">
+                    {truncateText(item.sql_text, 90)}
+                  </div>
+                  <div className="mt-1 text-[11px] text-slate-500">
+                    {item.row_count} rows &middot; {formatDurationMs(item.duration_ms)} &middot;{" "}
+                    {item.query_source}
+                  </div>
+                </button>
+              ))
+            )}
+          </div>
+
+          <div className="space-y-4 lg:col-span-7">
+            {detailLoading ? <LoadingState label="Loading historical snapshot…" /> : null}
+            {!detailLoading && !selected ? (
+              <EmptyState
+                title="Select a query execution"
+                description="Inspect stored SQL, result snapshots, schema fingerprints, and rerun eligibility."
+              />
+            ) : null}
+
+            {!detailLoading && selected ? (
+              <div className="space-y-4">
+                <div className="rounded-lg border border-slate-200 bg-white p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-sm font-semibold text-slate-900">
+                        Execution Provenance
+                      </h2>
+                      <p className="font-mono text-[11px] text-slate-500">
+                        ID: {selected.id}
+                        {selected.parent_execution_id
+                          ? ` · Rerun of ${selected.parent_execution_id.slice(0, 8)}`
+                          : ""}
+                      </p>
+                    </div>
+                    {selected.rerun_eligibility?.eligible ? (
+                      <button
+                        type="button"
+                        disabled={rerunning}
+                        onClick={handleRerun}
+                        className="inline-flex items-center gap-1.5 rounded-md bg-[#0B1120] px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+                      >
+                        <RotateCw
+                          className={`h-3.5 w-3.5 text-cyan-400 ${rerunning ? "animate-spin" : ""}`}
+                          aria-hidden="true"
+                        />
+                        {rerunning ? "Re-running…" : "Safe Rerun"}
+                      </button>
+                    ) : (
+                      <span className="text-xs text-amber-800">
+                        {selected.rerun_eligibility?.reason || "Rerun unavailable"}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="mt-3 grid gap-2 text-xs text-slate-600 sm:grid-cols-2">
+                    <div>
+                      <span className="font-medium text-slate-800">Schema Fingerprint:</span>{" "}
+                      <span className="font-mono">
+                        {selected.schema_fingerprint ?? "Not recorded"}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="font-medium text-slate-800">Target:</span>{" "}
+                      {selected.target_type}
+                    </div>
+                  </div>
+                  {selected.schema_snapshot_note ? (
+                    <p className="mt-2 text-[11px] text-slate-500">
+                      {selected.schema_snapshot_note}
+                    </p>
+                  ) : null}
+                </div>
+
+                <SQLViewer
+                  sql={selected.executed_sql || selected.sql_text}
+                  status={selected.status}
+                  queryExecutionId={selected.id}
+                  durationMs={selected.duration_ms}
+                  rowCount={selected.row_count}
+                  truncated={selected.truncated}
+                  title="Historical SQL"
+                />
+
+                <ResultsTable
+                  columns={selected.columns}
+                  rows={selected.rows}
+                  rowCount={selected.row_count}
+                  truncated={selected.truncated}
+                  sourceLabel="Stored historical result snapshot"
+                />
+
+                <VisualizationPanel visualization={selected.visualization} />
+              </div>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
