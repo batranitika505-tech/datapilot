@@ -234,6 +234,8 @@ def compute_retrieval_metrics(
     *,
     k: int = 5,
 ) -> RetrievalMetricsResult:
+    if k <= 0:
+        raise ValueError("k must be >= 1")
     deduped: list[str] = []
     seen: set[str] = set()
     for name in retrieved_doc_filenames[:k]:
@@ -242,12 +244,26 @@ def compute_retrieval_metrics(
             deduped.append(name)
 
     rel_set = set(relevant_doc_filenames)
+    total_relevant = len(rel_set)
+    if total_relevant == 0:
+        return RetrievalMetricsResult(
+            k=k,
+            eligible=False,
+            relevant_retrieved=0,
+            total_retrieved=len(deduped),
+            total_relevant=0,
+            precision_at_k=None,
+            recall_at_k=None,
+            mrr=None,
+            hit_rate_at_k=None,
+        )
+
     relevant_retrieved = sum(1 for name in deduped if name in rel_set)
     total_retrieved = len(deduped)
-    total_relevant = len(rel_set)
 
-    precision = (relevant_retrieved / total_retrieved) if total_retrieved > 0 else 0.0
-    recall = (relevant_retrieved / total_relevant) if total_relevant > 0 else 0.0
+    # Precision@K uses K as denominator (preventing duplicate/short results from inflating score)
+    precision = relevant_retrieved / k
+    recall = relevant_retrieved / total_relevant
     mrr = 0.0
     for idx, name in enumerate(deduped, start=1):
         if name in rel_set:
@@ -257,6 +273,7 @@ def compute_retrieval_metrics(
 
     return RetrievalMetricsResult(
         k=k,
+        eligible=True,
         relevant_retrieved=relevant_retrieved,
         total_retrieved=total_retrieved,
         total_relevant=total_relevant,
@@ -304,7 +321,13 @@ def assess_answer_faithfulness(
     *,
     forbid_causal_claim: bool = False,
     expected_phrases: list[str] | None = None,
+    allowed_numbers: list[float] | None = None,
+    citation_assessment: CitationAssessment | None = None,
+    require_citation: bool = False,
+    unsupported_claim_detected: bool = False,
+    contradiction_detected: bool = False,
 ) -> tuple[bool, list[str]]:
+    """Deterministic faithfulness checks (not a semantic LLM judge)."""
     issues: list[str] = []
     if not answer_text or not answer_text.strip():
         return False, ["Empty answer text."]
@@ -314,6 +337,29 @@ def assess_answer_faithfulness(
         negated = "causation is not established" in lowered or "does not prove causation" in lowered
         if not negated and any(pat in lowered for pat in _CAUSAL_PATTERNS):
             issues.append("Unsupported causal claim detected.")
+
+    if unsupported_claim_detected:
+        issues.append("Unsupported claim flagged by verification.")
+    if contradiction_detected:
+        issues.append("Answer contradicts source evidence.")
+
+    if citation_assessment is not None:
+        if citation_assessment.invalid_citations > 0:
+            issues.append("Fabricated or invalid citation detected.")
+        if citation_assessment.cross_scope_citations > 0:
+            issues.append("Cross-scope citation detected.")
+        if require_citation and citation_assessment.valid_citations == 0:
+            issues.append("Missing required valid citation.")
+
+    if allowed_numbers is not None:
+        import re
+        for raw_num in re.findall(r"(?<![A-Za-z0-9_.-])-?\d+(?:\.\d+)?(?![A-Za-z0-9_.-])", answer_text):
+            try:
+                val = float(raw_num)
+            except ValueError:
+                continue
+            if not any(math.isclose(val, a, rel_tol=1e-3, abs_tol=1e-3) for a in allowed_numbers):
+                issues.append(f"Unsupported or ungrounded numeric value in answer: {raw_num}")
 
     for phrase in expected_phrases or []:
         if phrase.lower() not in lowered:
@@ -463,10 +509,26 @@ def aggregate_report(
     ast_cases = [r for r in case_results if not r.skipped and r.ast_assessment is not None]
     ast_ok = sum(1 for r in ast_cases if r.ast_assessment and r.ast_assessment.overall_match)
 
-    ret_cases = [r.retrieval_metrics for r in case_results if r.retrieval_metrics is not None]
-    avg_prec = round(statistics.mean(m.precision_at_k for m in ret_cases), 4) if ret_cases else None
-    avg_rec = round(statistics.mean(m.recall_at_k for m in ret_cases), 4) if ret_cases else None
-    avg_mrr = round(statistics.mean(m.mrr for m in ret_cases), 4) if ret_cases else None
+    ret_cases = [
+        r.retrieval_metrics
+        for r in case_results
+        if r.retrieval_metrics is not None and r.retrieval_metrics.eligible
+    ]
+    avg_prec = (
+        round(statistics.mean(m.precision_at_k for m in ret_cases if m.precision_at_k is not None), 4)
+        if ret_cases
+        else None
+    )
+    avg_rec = (
+        round(statistics.mean(m.recall_at_k for m in ret_cases if m.recall_at_k is not None), 4)
+        if ret_cases
+        else None
+    )
+    avg_mrr = (
+        round(statistics.mean(m.mrr for m in ret_cases if m.mrr is not None), 4)
+        if ret_cases
+        else None
+    )
 
     cit_cases = [r.citation_assessment for r in case_results if r.citation_assessment is not None]
     cit_total = sum(c.total_citations for c in cit_cases)
@@ -553,10 +615,10 @@ def aggregate_report(
             len(sql_evaluable),
             "tolerance_result_matches / evaluable_sql_cases * 100",
         ),
-        query_generation_accuracy=_ratio(
+        ast_structural_match=_ratio(
             ast_ok,
             len(ast_cases),
-            "ast_accurate_queries / sql_ast_evaluated_cases * 100",
+            "ast_structurally_matched_queries / sql_ast_evaluated_cases * 100",
         ),
         retrieval_precision_at_k=avg_prec,
         retrieval_recall_at_k=avg_rec,
@@ -566,10 +628,10 @@ def aggregate_report(
             cit_total,
             "valid_citations / total_citations * 100",
         ),
-        answer_faithfulness_rate=_ratio(
+        deterministic_faithfulness_rate=_ratio(
             faith_ok,
             len(faith_cases),
-            "faithful_answers / evaluated_answer_cases * 100",
+            "deterministic_faithful_answers / evaluated_answer_cases * 100",
         ),
         chart_correctness_rate=_ratio(
             chart_ok,

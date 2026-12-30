@@ -105,13 +105,14 @@ class QueryASTAssessment(BaseModel):
 
 class RetrievalMetricsResult(BaseModel):
     k: int
+    eligible: bool = True
     relevant_retrieved: int
     total_retrieved: int
     total_relevant: int
-    precision_at_k: float
-    recall_at_k: float
-    mrr: float
-    hit_rate_at_k: float
+    precision_at_k: float | None = None
+    recall_at_k: float | None = None
+    mrr: float | None = None
+    hit_rate_at_k: float | None = None
 
 
 class CitationAssessment(BaseModel):
@@ -213,12 +214,12 @@ class EvaluationReport(BaseModel):
     sql_execution_success: MetricRatio
     sql_exact_match: MetricRatio
     sql_tolerance_match: MetricRatio
-    query_generation_accuracy: MetricRatio
+    ast_structural_match: MetricRatio
     retrieval_precision_at_k: float | None = None
     retrieval_recall_at_k: float | None = None
     retrieval_mrr: float | None = None
     citation_validity_rate: MetricRatio
-    answer_faithfulness_rate: MetricRatio
+    deterministic_faithfulness_rate: MetricRatio
     chart_correctness_rate: MetricRatio
     investigation_completion_rate: MetricRatio
     security_rejection_rate: MetricRatio

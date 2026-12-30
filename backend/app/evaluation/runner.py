@@ -4,7 +4,9 @@ from datetime import date
 from io import BytesIO
 import os
 from pathlib import Path
+import re
 import secrets
+import shutil
 import subprocess
 import tempfile
 import time
@@ -383,9 +385,22 @@ class BenchmarkRunner:
             query_engine_pool.dispose_all()
             try:
                 with SessionLocal() as db:
+                    db.execute(
+                        text(
+                            "DELETE FROM finding_evidence WHERE finding_id IN "
+                            "(SELECT id FROM findings WHERE owner_id IN (:a, :b))"
+                        ),
+                        {"a": user_a_id, "b": user_b_id},
+                    )
+                    db.execute(
+                        text(
+                            "DELETE FROM document_chunks WHERE document_id IN "
+                            "(SELECT id FROM documents WHERE owner_id IN (:a, :b))"
+                        ),
+                        {"a": user_a_id, "b": user_b_id},
+                    )
                     for tbl in (
                         "verification_runs",
-                        "finding_evidence",
                         "evidence_records",
                         "findings",
                         "analysis_runs",
@@ -393,18 +408,21 @@ class BenchmarkRunner:
                         "natural_language_queries",
                         "query_executions",
                         "investigations",
-                        "document_chunks",
                         "documents",
                     ):
-                        db.execute(text(f"DELETE FROM {tbl} WHERE owner_id IN (:a, :b)") if tbl not in ("finding_evidence", "document_chunks") else text(f"DELETE FROM {tbl}"), {"a": user_a_id, "b": user_b_id})
+                        db.execute(text(f"DELETE FROM {tbl} WHERE owner_id IN (:a, :b)"), {"a": user_a_id, "b": user_b_id})
                     db.execute(text("DELETE FROM database_connections WHERE id = :cid"), {"cid": conn_id})
                     db.execute(text("DELETE FROM users WHERE id IN (:a, :b)"), {"a": user_a_id, "b": user_b_id})
                     db.commit()
             except Exception:
                 pass
-            with engine.begin() as conn:
-                conn.execute(text(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))
-            engine.dispose()
+            try:
+                if re.fullmatch(r"eval_bench_[0-9a-f]{10}", schema):
+                    with engine.begin() as conn:
+                        conn.execute(text(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))
+            finally:
+                engine.dispose()
+                shutil.rmtree(tmp_dir, ignore_errors=True)
 
         limitations = [
             "Default benchmark runs use deterministic stub LLM/embedding providers ('mock' mode); live OpenAI accuracy requires --mode live with RUN_LIVE_OPENAI_TESTS=1 and funded API billing.",
@@ -598,6 +616,8 @@ class BenchmarkRunner:
                 rag.answer,
                 forbid_causal_claim=case.forbid_causal_claim,
                 expected_phrases=case.expected_relevant_phrases,
+                citation_assessment=cit_ass,
+                require_citation=case.expected_citations_min > 0,
             )
             passed = (
                 rag.status == case.expected_status
@@ -641,14 +661,20 @@ class BenchmarkRunner:
             if case.expected_sql is not None:
                 cols = [c.name for c in comb.sql_evidence.columns] if comb.sql_evidence.columns else None
                 sql_comp = compare_sql_results(case.expected_sql, cols, comb.sql_evidence.rows)
+            cited_set = set(comb.cited_chunk_ids)
+            cited_items = [
+                c.model_dump() for c in comb.document_evidence if c.chunk_id in cited_set
+            ]
             cit_ass = assess_citations(
-                [c.model_dump() for c in comb.document_evidence],
+                cited_items,
                 expected_doc_filenames=case.expected_relevant_doc_filenames,
                 min_citations=case.expected_citations_min,
             )
             faith_ok, faith_issues = assess_answer_faithfulness(
                 comb.summary,
                 forbid_causal_claim=case.forbid_causal_claim,
+                citation_assessment=cit_ass,
+                require_citation=case.expected_citations_min > 0,
             )
             passed = (
                 comb.status == "completed"
