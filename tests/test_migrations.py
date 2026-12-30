@@ -303,6 +303,37 @@ class TestPhase4MigrationDowngradeSafety(unittest.TestCase):
         self._run_alembic("upgrade", "head")
         self._run_alembic("check")
 
+    def test_phase16_auth_and_ownership_migration_upgrade_downgrade(self):
+        self._run_alembic("upgrade", "head")
+        insp = inspect(self.scratch_engine)
+        for tbl in ("users", "user_sessions", "password_reset_tokens", "security_audit_logs"):
+            self.assertIn(tbl, insp.get_table_names())
+        for owned_tbl in (
+            "database_connections",
+            "datasets",
+            "documents",
+            "query_executions",
+            "natural_language_queries",
+            "investigations",
+            "combined_investigations",
+            "analysis_runs",
+            "findings",
+            "evidence_records",
+            "verification_runs",
+        ):
+            cols = {c["name"] for c in insp.get_columns(owned_tbl)}
+            self.assertIn("owner_id", cols)
+
+        # Downgrade Phase 16 -> bdc913b09f65 (preserves Phase 14 tables)
+        self._run_alembic("downgrade", "bdc913b09f65")
+        insp_down = inspect(self.scratch_engine)
+        self.assertNotIn("users", insp_down.get_table_names())
+        self.assertIn("findings", insp_down.get_table_names())
+        self.assertNotIn("owner_id", {c["name"] for c in insp_down.get_columns("datasets")})
+
+        self._run_alembic("upgrade", "head")
+        self._run_alembic("check")
+
 
 if __name__ == "__main__":
     unittest.main()

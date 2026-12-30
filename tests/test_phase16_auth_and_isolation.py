@@ -1,0 +1,581 @@
+import io
+import os
+import secrets
+import tempfile
+import unittest
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+from sqlalchemy import text
+
+from app.config import settings
+from app.main import app as fastapi_app
+from app.models.analysis_run import AnalysisRun
+from app.models.auth import PasswordResetToken, SecurityAuditLog, User, UserSession
+from app.models.combined_investigation import CombinedInvestigation
+from app.models.connection import DatabaseConnection
+from app.models.dataset import Dataset
+from app.models.document import Document
+from app.models.document_chunk import DocumentChunk
+from app.models.evidence_verification import EvidenceRecord, Finding, VerificationRun
+from app.models.investigation import Investigation
+from app.models.natural_language_query import NaturalLanguageQuery
+from app.models.query_execution import QueryExecution
+from app.services import document_storage
+from app.services.crypto import encrypt_secret
+from app.services.security import auth_rate_limiter, hash_password, hash_token, verify_password
+
+try:
+    from tests.fixtures import DatasetAPITestBase
+except ImportError:
+    from fixtures import DatasetAPITestBase
+
+
+class TestPhase16AuthAndIsolation(unittest.TestCase, DatasetAPITestBase):
+    """Comprehensive Phase 16 authentication, RBAC, CSRF, rate-limit, and IDOR isolation tests."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.init_test_database()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.teardown_test_database()
+
+    def setUp(self):
+        self.setup_temp_storage_and_db()
+        auth_rate_limiter.clear()
+        self.doc_dir = Path(tempfile.mkdtemp(prefix="dp_p16_docs_"))
+        self.doc_patch1 = patch.object(document_storage, "DOCUMENT_UPLOAD_DIR", self.doc_dir)
+        self.doc_patch2 = patch("app.services.document_ingestion.DOCUMENT_UPLOAD_DIR", self.doc_dir)
+        self.doc_patch1.start()
+        self.doc_patch2.start()
+
+    def tearDown(self):
+        self.doc_patch1.stop()
+        self.doc_patch2.stop()
+        from cryptography.fernet import Fernet
+        with self.TestingSessionLocal() as db, patch.object(
+            settings, "DATAPILOT_ENCRYPTION_KEY", Fernet.generate_key().decode()
+        ):
+            for tbl in (
+                "verification_runs",
+                "finding_evidence",
+                "evidence_records",
+                "findings",
+                "analysis_runs",
+                "investigation_step_attempts",
+                "investigation_steps",
+                "investigations",
+                "combined_investigations",
+                "natural_language_queries",
+                "query_executions",
+                "document_chunks",
+                "documents",
+                "dataset_imports",
+                "datasets",
+                "database_connections",
+                "security_audit_logs",
+                "password_reset_tokens",
+                "user_sessions",
+            ):
+                db.execute(text(f"DELETE FROM {tbl}"))
+            db.execute(text("DELETE FROM users WHERE id != :uid"), {"uid": self.test_user_id})
+            db.commit()
+        self.teardown_temp_storage_and_db()
+
+    def _new_client(self) -> TestClient:
+        return TestClient(fastapi_app, raise_server_exceptions=False)
+
+    def _create_user_and_login(
+        self,
+        *,
+        email: str,
+        password: str = "StrongPass123",
+        role: str = "analyst",
+        is_active: bool = True,
+    ) -> tuple[uuid.UUID, TestClient, str]:
+        from cryptography.fernet import Fernet
+        with self.TestingSessionLocal() as db, patch.object(
+            settings, "DATAPILOT_ENCRYPTION_KEY", Fernet.generate_key().decode()
+        ):
+            user = User(
+                email=email.lower(),
+                password_hash=hash_password(password),
+                display_name=email.split("@")[0],
+                role=role,
+                is_active=is_active,
+            )
+            db.add(user)
+            db.commit()
+            db.refresh(user)
+            uid = user.id
+
+        client = self._new_client()
+        if is_active:
+            resp = client.post("/api/auth/login", json={"email": email, "password": password})
+            self.assertEqual(resp.status_code, 200, resp.text)
+            csrf = resp.json()["csrf_token"]
+            return uid, client, csrf
+        return uid, client, ""
+
+    def test_scrypt_hashing_and_registration_login_logout_me(self):
+        pw = "DataPilot2026!"
+        hashed = hash_password(pw)
+        self.assertTrue(hashed.startswith("scrypt$"))
+        self.assertTrue(verify_password(pw, hashed))
+        self.assertFalse(verify_password("WrongPass123", hashed))
+
+        client = self._new_client()
+        # Weak password rejected
+        bad_reg = client.post(
+            "/api/auth/register",
+            json={"email": "weak@datapilot.local", "password": "short"},
+        )
+        self.assertEqual(bad_reg.status_code, 422)
+
+        # Public registration creates analyst user
+        reg = client.post(
+            "/api/auth/register",
+            json={"email": "Alice@DataPilot.Local", "password": pw, "display_name": "Alice"},
+        )
+        self.assertEqual(reg.status_code, 201, reg.text)
+        reg_data = reg.json()
+        self.assertEqual(reg_data["email"], "alice@datapilot.local")
+        self.assertEqual(reg_data["role"], "analyst")
+        self.assertNotIn("password_hash", reg_data)
+
+        # Duplicate registration returns 409
+        dup = client.post(
+            "/api/auth/register",
+            json={"email": "alice@datapilot.local", "password": pw, "display_name": "Alice"},
+        )
+        self.assertEqual(dup.status_code, 409)
+
+        # Unauthenticated /me returns 401
+        self.assertEqual(client.get("/api/auth/me").status_code, 401)
+
+        # Login sets HttpOnly session cookie + CSRF cookie
+        login_resp = client.post(
+            "/api/auth/login",
+            json={"email": "alice@datapilot.local", "password": pw},
+        )
+        self.assertEqual(login_resp.status_code, 200, login_resp.text)
+        csrf_token = login_resp.json()["csrf_token"]
+        self.assertIn(settings.AUTH_COOKIE_NAME, login_resp.cookies)
+        self.assertIn(settings.AUTH_CSRF_COOKIE_NAME, login_resp.cookies)
+
+        # Cookie auth works for GET /me
+        me_resp = client.get("/api/auth/me")
+        self.assertEqual(me_resp.status_code, 200)
+        self.assertEqual(me_resp.json()["email"], "alice@datapilot.local")
+
+        # Cookie auth rejects mutating request without X-CSRF-Token
+        no_csrf = client.post("/api/auth/logout")
+        self.assertEqual(no_csrf.status_code, 403)
+        self.assertIn("CSRF", no_csrf.json()["detail"])
+
+        # Cookie auth rejects mutating request with wrong X-CSRF-Token
+        bad_csrf = client.post("/api/auth/logout", headers={"X-CSRF-Token": "wrong-token"})
+        self.assertEqual(bad_csrf.status_code, 403)
+
+        # Valid X-CSRF-Token succeeds and revokes session
+        ok_logout = client.post("/api/auth/logout", headers={"X-CSRF-Token": csrf_token})
+        self.assertEqual(ok_logout.status_code, 204)
+        self.assertEqual(client.get("/api/auth/me").status_code, 401)
+
+    def test_disabled_user_and_rate_limiting(self):
+        uid, client_a, csrf_a = self._create_user_and_login(email="disabled@datapilot.local", role="analyst")
+        _admin_id, admin_client, admin_csrf = self._create_user_and_login(email="admin1@datapilot.local", role="admin")
+
+        # Admin disables user -> existing session immediately revoked
+        patch_resp = admin_client.patch(
+            f"/api/auth/admin/users/{uid}",
+            json={"is_active": False},
+            headers={"X-CSRF-Token": admin_csrf},
+        )
+        self.assertEqual(patch_resp.status_code, 200)
+        self.assertEqual(client_a.get("/api/auth/me").status_code, 401)
+
+        # Disabled user cannot log in
+        login_disabled = self._new_client().post(
+            "/api/auth/login",
+            json={"email": "disabled@datapilot.local", "password": "StrongPass123"},
+        )
+        self.assertEqual(login_disabled.status_code, 401)
+
+        # Rate limiter returns 429 after max attempts
+        auth_rate_limiter.clear()
+        anon = self._new_client()
+        with patch.object(settings, "AUTH_RATE_LIMIT_MAX_ATTEMPTS", 3):
+            for _ in range(3):
+                r = anon.post("/api/auth/login", json={"email": "nobody@datapilot.local", "password": "WrongPassword1"})
+                self.assertEqual(r.status_code, 401)
+            r_limited = anon.post("/api/auth/login", json={"email": "nobody@datapilot.local", "password": "WrongPassword1"})
+            self.assertEqual(r_limited.status_code, 429)
+
+    def test_admin_reset_token_single_use_and_rbac_enforcement(self):
+        user_id, user_client, user_csrf = self._create_user_and_login(email="analyst1@datapilot.local", role="analyst")
+        _viewer_id, viewer_client, viewer_csrf = self._create_user_and_login(email="viewer1@datapilot.local", role="viewer")
+        _admin_id, admin_client, admin_csrf = self._create_user_and_login(email="admin2@datapilot.local", role="admin")
+
+        # Analyst cannot access admin endpoints (403)
+        self.assertEqual(user_client.get("/api/auth/admin/users").status_code, 403)
+        self.assertEqual(
+            user_client.post(
+                "/api/auth/admin/claim-legacy",
+                headers={"X-CSRF-Token": user_csrf},
+            ).status_code,
+            403,
+        )
+
+        # Viewer can read own list endpoints (200) but gets 403 on write endpoints
+        self.assertEqual(viewer_client.get("/api/datasets/").status_code, 200)
+        self.assertEqual(viewer_client.get("/api/connections").status_code, 200)
+        viewer_write = viewer_client.post(
+            "/api/datasets/upload",
+            files={"file": ("v.csv", io.BytesIO(b"a,b\n1,2\n"), "text/csv")},
+            headers={"X-CSRF-Token": viewer_csrf},
+        )
+        self.assertEqual(viewer_write.status_code, 403)
+
+        # Admin issues single-use reset token for analyst
+        tok_resp = admin_client.post(
+            f"/api/auth/admin/users/{user_id}/reset-token",
+            headers={"X-CSRF-Token": admin_csrf},
+        )
+        self.assertEqual(tok_resp.status_code, 200, tok_resp.text)
+        raw_reset_token = tok_resp.json()["reset_token"]
+
+        # Verify token is stored hashed in DB
+        from cryptography.fernet import Fernet
+        with self.TestingSessionLocal() as db, patch.object(
+            settings, "DATAPILOT_ENCRYPTION_KEY", Fernet.generate_key().decode()
+        ):
+            row = db.query(PasswordResetToken).filter(PasswordResetToken.user_id == user_id).one()
+            self.assertEqual(row.token_hash, hash_token(raw_reset_token))
+            self.assertIsNone(row.used_at)
+
+        # Reset password succeeds and revokes prior sessions
+        reset_resp = self._new_client().post(
+            "/api/auth/reset-password",
+            json={"token": raw_reset_token, "new_password": "NewStrongPassword99"},
+        )
+        self.assertEqual(reset_resp.status_code, 200, reset_resp.text)
+        self.assertEqual(user_client.get("/api/auth/me").status_code, 401)
+
+        # Reusing the same reset token fails
+        reuse_resp = self._new_client().post(
+            "/api/auth/reset-password",
+            json={"token": raw_reset_token, "new_password": "AnotherPassword99"},
+        )
+        self.assertEqual(reuse_resp.status_code, 400)
+
+        # New password works
+        relogin = self._new_client().post(
+            "/api/auth/login",
+            json={"email": "analyst1@datapilot.local", "password": "NewStrongPassword99"},
+        )
+        self.assertEqual(relogin.status_code, 200)
+
+        # Admin audit logs are queryable by admin
+        logs_resp = admin_client.get("/api/auth/admin/audit-logs")
+        self.assertEqual(logs_resp.status_code, 200)
+        event_types = {e["event_type"] for e in logs_resp.json()}
+        self.assertIn("password_reset_token_issued", event_types)
+        self.assertIn("password_reset", event_types)
+
+    def test_two_user_idor_isolation_and_legacy_record_protection(self):
+        user_a_id, client_a, csrf_a = self._create_user_and_login(email="usera@datapilot.local", role="analyst")
+        user_b_id, client_b, csrf_b = self._create_user_and_login(email="userb@datapilot.local", role="analyst")
+        admin_id, admin_client, admin_csrf = self._create_user_and_login(email="admin3@datapilot.local", role="admin")
+
+        # Seed complete owned resource graph for User A + one legacy (owner_id=None) dataset
+        conn_a_id = uuid.uuid4()
+        ds_a_id = uuid.uuid4()
+        ds_legacy_id = uuid.uuid4()
+        doc_a_id = uuid.uuid4()
+        chunk_a_id = uuid.uuid4()
+        qe_a_id = uuid.uuid4()
+        nlq_a_id = uuid.uuid4()
+        inv_a_id = uuid.uuid4()
+        comb_a_id = uuid.uuid4()
+        ar_a_id = uuid.uuid4()
+        finding_a_id = uuid.uuid4()
+        ev_a_id = uuid.uuid4()
+        ver_a_id = uuid.uuid4()
+
+        from cryptography.fernet import Fernet
+        with self.TestingSessionLocal() as db, patch.object(
+            settings, "DATAPILOT_ENCRYPTION_KEY", Fernet.generate_key().decode()
+        ):
+            now = datetime.now(timezone.utc)
+            db.add(
+                DatabaseConnection(
+                    id=conn_a_id,
+                    owner_id=user_a_id,
+                    name="User A DB",
+                    db_type="postgresql",
+                    host="localhost",
+                    port=5432,
+                    database_name="datapilot_test",
+                    username="postgres",
+                    encrypted_password=encrypt_secret("pw"),
+                )
+            )
+            db.add(
+                Dataset(
+                    id=ds_a_id,
+                    owner_id=user_a_id,
+                    filename="user_a.csv",
+                    storage_path=f"data/uploads/{ds_a_id}.csv",
+                    total_rows=2,
+                    total_columns=1,
+                    columns=[{"name": "x", "data_type": "int64"}],
+                    profile={"total_rows": 2, "total_columns": 1, "columns": []},
+                )
+            )
+            db.add(
+                Dataset(
+                    id=ds_legacy_id,
+                    owner_id=None,
+                    filename="legacy_unclaimed.csv",
+                    storage_path=f"data/uploads/{ds_legacy_id}.csv",
+                    total_rows=1,
+                    total_columns=1,
+                    columns=[{"name": "x", "data_type": "int64"}],
+                    profile={"total_rows": 1, "total_columns": 1, "columns": []},
+                )
+            )
+            db.add(
+                Document(
+                    id=doc_a_id,
+                    owner_id=user_a_id,
+                    original_filename="user_a.txt",
+                    storage_key=f"{doc_a_id}.txt",
+                    mime_type="text/plain",
+                    file_extension=".txt",
+                    file_size_bytes=12,
+                    checksum_sha256="a" * 64,
+                    version=1,
+                    title="User A Doc",
+                    status="ready",
+                    extraction_status="completed",
+                    embedding_status="completed",
+                )
+            )
+            db.flush()
+            db.add(
+                DocumentChunk(
+                    id=chunk_a_id,
+                    document_id=doc_a_id,
+                    document_version=1,
+                    chunk_index=0,
+                    char_start=0,
+                    char_end=10,
+                    content="User A confidential text.",
+                    embedding=[0.01] * 1536,
+                )
+            )
+            db.add(
+                QueryExecution(
+                    id=qe_a_id,
+                    owner_id=user_a_id,
+                    connection_id=conn_a_id,
+                    target_type="external",
+                    sql_text="SELECT 1",
+                    status="completed",
+                    started_at=now,
+                    columns=[{"name": "v", "data_type": "int"}],
+                    rows=[[1]],
+                    row_count=1,
+                )
+            )
+            db.add(
+                NaturalLanguageQuery(
+                    id=nlq_a_id,
+                    owner_id=user_a_id,
+                    connection_id=conn_a_id,
+                    question="How many?",
+                    status="completed",
+                )
+            )
+            db.add(
+                Investigation(
+                    id=inv_a_id,
+                    owner_id=user_a_id,
+                    title="User A Inv",
+                    connection_id=conn_a_id,
+                    status="completed",
+                )
+            )
+            db.add(
+                CombinedInvestigation(
+                    id=comb_a_id,
+                    owner_id=user_a_id,
+                    connection_id=conn_a_id,
+                    question="Combined A?",
+                    status="completed",
+                    sql_status="completed",
+                    document_status="completed",
+                    response_payload_json={
+                        "combined_id": str(comb_a_id),
+                        "question": "Combined A?",
+                        "status": "completed",
+                        "sql_status": "completed",
+                        "document_status": "completed",
+                        "sql_evidence": {"status": "completed"},
+                        "comparison": {
+                            "temporal": {"alignment": "unknown", "note": "n/a"},
+                            "groups": {"match_status": "not_applicable", "note": "n/a"},
+                        },
+                        "created_at": now.isoformat(),
+                    },
+                )
+            )
+            db.flush()
+            db.add(
+                AnalysisRun(
+                    id=ar_a_id,
+                    owner_id=user_a_id,
+                    investigation_id=inv_a_id,
+                    query_execution_id=qe_a_id,
+                    connection_id=conn_a_id,
+                    tool_name="descriptive_statistics",
+                    analysis_type="descriptive",
+                    method="summary",
+                    input_columns_json=["v"],
+                    parameters_json={},
+                    sample_size=1,
+                    missing_value_policy="drop",
+                    status="completed",
+                    result_json={},
+                    limitations_json=[],
+                )
+            )
+            db.add(
+                Finding(
+                    id=finding_a_id,
+                    owner_id=user_a_id,
+                    investigation_id=inv_a_id,
+                    finding_text="Value is 1",
+                    finding_type="metric",
+                    original_content="Value is 1",
+                    verification_status="verified",
+                )
+            )
+            db.add(
+                EvidenceRecord(
+                    id=ev_a_id,
+                    owner_id=user_a_id,
+                    investigation_id=inv_a_id,
+                    evidence_type="sql_query",
+                    query_execution_id=qe_a_id,
+                    source_reference=f"query_execution:{qe_a_id}",
+                )
+            )
+            db.add(
+                VerificationRun(
+                    id=ver_a_id,
+                    owner_id=user_a_id,
+                    investigation_id=inv_a_id,
+                    finding_id=finding_a_id,
+                    verification_status="verified",
+                    explanation="Verified against SQL result.",
+                )
+            )
+            db.commit()
+
+        def _items(resp):
+            data = resp.json()
+            if isinstance(data, list):
+                return data
+            for key in ("items", "runs", "investigations", "queries", "documents"):
+                if key in data and isinstance(data[key], list):
+                    return data[key]
+            raise AssertionError(f"Unexpected list response shape: {data}")
+
+        # 1. User A sees own resources in list endpoints, NOT legacy unclaimed dataset
+        self.assertEqual([x["id"] for x in _items(client_a.get("/api/connections"))], [str(conn_a_id)])
+        self.assertEqual([x["id"] for x in _items(client_a.get("/api/datasets/"))], [str(ds_a_id)])
+        self.assertEqual([x["id"] for x in _items(client_a.get("/api/documents"))], [str(doc_a_id)])
+        self.assertEqual([x["id"] for x in _items(client_a.get("/api/queries/history"))], [str(qe_a_id)])
+        self.assertEqual([x["id"] for x in _items(client_a.get("/api/investigations"))], [str(inv_a_id)])
+        self.assertEqual(client_a.get(f"/api/investigations/combined/{comb_a_id}").status_code, 200)
+        self.assertEqual(client_a.get(f"/api/analysis/{ar_a_id}").status_code, 200)
+        self.assertEqual(client_a.get(f"/api/findings/{finding_a_id}").status_code, 200)
+
+        # 2. User B sees empty lists and gets 404 on EVERY User A resource & child endpoint (IDOR)
+        for path in (
+            "/api/connections",
+            "/api/datasets/",
+            "/api/documents",
+            "/api/queries/history",
+            "/api/investigations",
+        ):
+            self.assertEqual(_items(client_b.get(path)), [], f"Expected empty list for User B on {path}")
+
+        idor_get_paths = (
+            f"/api/connections/{conn_a_id}",
+            f"/api/connections/{conn_a_id}/schemas",
+            f"/api/connections/{conn_a_id}/tables",
+            f"/api/connections/{conn_a_id}/context",
+            f"/api/connections/{conn_a_id}/semantic",
+            f"/api/datasets/{ds_a_id}",
+            f"/api/datasets/{ds_a_id}/imports",
+            f"/api/datasets/{ds_legacy_id}",
+            f"/api/documents/{doc_a_id}",
+            f"/api/documents/{doc_a_id}/chunks",
+            f"/api/documents/{doc_a_id}/versions",
+            f"/api/queries/{qe_a_id}",
+            f"/api/investigations/{inv_a_id}",
+            f"/api/investigations/{inv_a_id}/plan",
+            f"/api/investigations/{inv_a_id}/verification",
+            f"/api/investigations/{inv_a_id}/queries",
+            f"/api/investigations/combined/{comb_a_id}",
+            f"/api/analysis/{ar_a_id}",
+            f"/api/findings/{finding_a_id}",
+            f"/api/findings/{finding_a_id}/evidence",
+            f"/api/findings/{finding_a_id}/verification",
+        )
+        for path in idor_get_paths:
+            resp = client_b.get(path)
+            self.assertEqual(resp.status_code, 404, f"Expected 404 for User B GET {path}, got {resp.status_code}")
+
+        idor_post_paths = (
+            (f"/api/connections/{conn_a_id}/test", {}),
+            (f"/api/connections/{conn_a_id}/refresh-schema", {}),
+            (f"/api/datasets/{ds_a_id}/import/preview", {}),
+            (f"/api/datasets/{ds_a_id}/import", {}),
+            (f"/api/queries/{qe_a_id}/rerun", {}),
+            (f"/api/investigations/{inv_a_id}/resume", {}),
+            (f"/api/investigations/{inv_a_id}/verify", {}),
+        )
+        for path, body in idor_post_paths:
+            resp = client_b.post(path, json=body, headers={"X-CSRF-Token": csrf_b})
+            self.assertEqual(resp.status_code, 404, f"Expected 404 for User B POST {path}, got {resp.status_code}")
+
+        self.assertEqual(
+            client_b.delete(f"/api/connections/{conn_a_id}", headers={"X-CSRF-Token": csrf_b}).status_code,
+            404,
+        )
+        self.assertEqual(
+            client_b.delete(f"/api/documents/{doc_a_id}", headers={"X-CSRF-Token": csrf_b}).status_code,
+            404,
+        )
+
+        # 3. Admin cannot read User A's private dataset either (ownership isolation applies to non-admin endpoints),
+        #    and admin can explicitly claim legacy owner_id IS NULL records.
+        self.assertEqual(admin_client.get(f"/api/datasets/{ds_a_id}").status_code, 404)
+        self.assertEqual(admin_client.get(f"/api/datasets/{ds_legacy_id}").status_code, 404)
+
+        claim_resp = admin_client.post(
+            "/api/auth/admin/claim-legacy",
+            headers={"X-CSRF-Token": admin_csrf},
+        )
+        self.assertEqual(claim_resp.status_code, 200, claim_resp.text)
+        self.assertEqual(claim_resp.json()["claimed_counts"]["datasets"], 1)
+        self.assertEqual(admin_client.get(f"/api/datasets/{ds_legacy_id}").status_code, 200)
