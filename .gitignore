@@ -27,5 +27,10 @@ dist/
 # Temporary files
 tmp/
 
-# User-uploaded datasets
+# User-uploaded datasets & documents
 /data/uploads/
+/data/documents/
+
+# Playwright artifacts
+frontend/test-results/
+frontend/playwright-report/
