@@ -274,10 +274,10 @@ def _execute_single_step(
                     ),
                 )
                 valid_cids = set(cited_chunks)
-                filtered_cids = [cid for cid in synth.parsed.cited_chunk_ids if cid in valid_cids]
-                if len(filtered_cids) != len(synth.parsed.cited_chunk_ids):
+                raw_cids = synth.parsed.cited_chunk_ids
+                if any(cid not in valid_cids for cid in raw_cids):
                     limitations.append("Unverified document chunk IDs in model synthesis were excluded.")
-                cited_chunks = filtered_cids
+                cited_chunks = list(dict.fromkeys(cid for cid in raw_cids if cid in valid_cids))
                 summary = synth.parsed.summary
                 limitations.extend(synth.parsed.limitations)
             except (LLMProviderError, NotImplementedError) as exc:
@@ -294,10 +294,10 @@ def _execute_single_step(
                         passages_json=json.dumps(chunks_list, default=str),
                     )
                     valid_cids = set(cited_chunks)
-                    filtered_cids = [cid for cid in rag_ans.parsed.cited_chunk_ids if cid in valid_cids]
-                    if len(filtered_cids) != len(rag_ans.parsed.cited_chunk_ids):
+                    raw_cids = rag_ans.parsed.cited_chunk_ids
+                    if any(cid not in valid_cids for cid in raw_cids):
                         limitations.append("Unverified document chunk IDs in model synthesis were excluded.")
-                    cited_chunks = filtered_cids
+                    cited_chunks = list(dict.fromkeys(cid for cid in raw_cids if cid in valid_cids))
                     summary = rag_ans.parsed.answer
                     limitations.extend(rag_ans.parsed.limitations)
                 except (LLMProviderError, NotImplementedError) as exc:

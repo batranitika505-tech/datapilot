@@ -533,6 +533,131 @@ class TestPhase12OrchestrationAndRecovery(unittest.TestCase, DatasetAPITestBase)
         self.assertEqual(reuse_emb.calls, 0)
         self.assertEqual(rebuild_llm.sql_calls, 1)
 
+    def test_retry_budget_abuse_prevention_and_cross_scope_citation_rejection(self):
+        sql_ok = f"SELECT month, group_name, avg_score FROM {self.schema}.scores ORDER BY month"
+
+        # 1. Test B: Repeated resume without new upstream completion cannot bypass MAX_STEP_ATTEMPTS
+        # Simulate SQL failing with a retryable error (exhausts attempt_count == 2) while doc_retrieve succeeds,
+        # AND mark report failed at attempt_count == 2. Subsequent resume with SQL still exhausted must NOT
+        # grant a fresh retry budget to report.
+        llm_timeout = _StubOrchestrationLLM(sql=sql_ok, fail_sql_times=10, fail_category="timeout")
+        fastapi_app.dependency_overrides[get_orchestration_llm_provider] = lambda: llm_timeout
+        fastapi_app.dependency_overrides[get_orchestration_embedding_provider] = lambda: _NovaLabP12Embedder()
+        res_init = self.client.post(
+            "/api/investigations/orchestrate",
+            json={
+                "question": "Why did the average score decrease in September, and do the notes mention a procedure change?",
+                "connection_id": str(self.conn_id),
+                "document_ids": [str(self.doc_id)],
+            },
+        )
+        self.assertEqual(res_init.status_code, 200)
+        inv_id = uuid.UUID(res_init.json()["investigation_id"])
+
+        with self.TestingSessionLocal() as db:
+            rep = db.execute(
+                select(InvestigationStep).where(
+                    InvestigationStep.investigation_id == inv_id,
+                    InvestigationStep.step_key == "report",
+                )
+            ).scalar_one()
+            rep.status = "failed"
+            rep.attempt_count = MAX_STEP_ATTEMPTS
+            db.commit()
+
+        res_again = self.client.post(f"/api/investigations/{inv_id}/resume")
+        self.assertEqual(res_again.status_code, 200)
+        # Neither sql_exec (already at 2) nor report (already at 2, no new upstream) ran again
+        sql_step = [s for s in res_again.json()["steps"] if s["step_key"] == "sql_exec"][0]
+        rep_step = [s for s in res_again.json()["steps"] if s["step_key"] == "report"][0]
+        self.assertEqual(sql_step["attempt_count"], MAX_STEP_ATTEMPTS)
+        self.assertEqual(rep_step["attempt_count"], MAX_STEP_ATTEMPTS)
+        self.assertEqual(rep_step["status"], "failed")
+
+        # 2. Tests G, H, I: Cross-investigation, cross-document, fabricated, and duplicate citations
+        # Upload a second independent document whose chunk exists in PostgreSQL but is outside current scope
+        with self.TestingSessionLocal() as db:
+            from starlette.datastructures import UploadFile as StarletteUploadFile
+            from app.models.document_chunk import DocumentChunk
+            other_doc = upload_and_ingest_document(
+                db,
+                upload_file=StarletteUploadFile(
+                    filename="other_secret_doc.txt",
+                    file=BytesIO(b"Other document chunk that must never be cited out of scope."),
+                ),
+                embedding_provider=_NovaLabP12Embedder(),
+                storage_dir=self.doc_dir,
+            )
+            other_chunk_id = str(
+                db.execute(
+                    select(DocumentChunk.id).where(DocumentChunk.document_id == other_doc.id)
+                ).scalar_one()
+            )
+
+        class _CrossScopeCitationLLM(_StubOrchestrationLLM):
+            def synthesize_combined_investigation(self, *, question: str, evidence_json: str):
+                payload = json.loads(evidence_json)
+                docs = payload.get("document_evidence", [])
+                valid_cid = docs[0]["chunk_id"]
+                sql_id = payload["sql_evidence"].get("query_execution_id")
+                return LLMResult(
+                    parsed=CombinedSynthesisOutput(
+                        summary="Combined synthesis.",
+                        cited_query_execution_ids=[sql_id] if sql_id else [],
+                        # Valid + duplicate valid + real cross-doc/cross-inv chunk + fabricated UUID
+                        cited_chunk_ids=[valid_cid, valid_cid, other_chunk_id, str(uuid.uuid4())],
+                    ),
+                    usage=self._usage(),
+                )
+
+            def answer_from_documents(self, *, question: str, passages_json: str):
+                passages = json.loads(passages_json)
+                valid_cid = passages[0]["chunk_id"]
+                return LLMResult(
+                    parsed=RAGAnswerOutput(
+                        answer="Partial document-only answer.",
+                        insufficient_evidence=False,
+                        cited_chunk_ids=[valid_cid, valid_cid, other_chunk_id, str(uuid.uuid4())],
+                    ),
+                    usage=self._usage(),
+                )
+
+        # Normal combined path (Test I - normal)
+        fastapi_app.dependency_overrides[get_orchestration_llm_provider] = lambda: _CrossScopeCitationLLM(sql=sql_ok)
+        res_comb = self.client.post(
+            "/api/investigations/orchestrate",
+            json={
+                "question": "Why did the average score decrease in September, and do the notes mention a procedure change?",
+                "connection_id": str(self.conn_id),
+                "document_ids": [str(self.doc_id)],
+            },
+        )
+        self.assertEqual(res_comb.status_code, 200)
+        comb_body = res_comb.json()
+        self.assertEqual(comb_body["status"], "completed")
+        self.assertEqual(len(comb_body["cited_chunk_ids"]), 1)
+        self.assertNotIn(other_chunk_id, comb_body["cited_chunk_ids"])
+        self.assertTrue(any("Unverified document chunk IDs" in l for l in comb_body["limitations"]))
+
+        # Partial document-only path (Test I - partial)
+        fastapi_app.dependency_overrides[get_orchestration_llm_provider] = lambda: _CrossScopeCitationLLM(
+            sql=sql_ok, fail_sql_times=5, fail_category="billing_quota_exceeded"
+        )
+        res_part = self.client.post(
+            "/api/investigations/orchestrate",
+            json={
+                "question": "Why did the average score decrease in September, and do the notes mention a procedure change?",
+                "connection_id": str(self.conn_id),
+                "document_ids": [str(self.doc_id)],
+            },
+        )
+        self.assertEqual(res_part.status_code, 200)
+        part_body = res_part.json()
+        self.assertEqual(part_body["status"], "partially_completed")
+        self.assertEqual(len(part_body["cited_chunk_ids"]), 1)
+        self.assertNotIn(other_chunk_id, part_body["cited_chunk_ids"])
+        self.assertTrue(any("Unverified document chunk IDs" in l for l in part_body["limitations"]))
+
 
 if __name__ == "__main__":
     unittest.main()
