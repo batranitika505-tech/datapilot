@@ -82,6 +82,9 @@ class Settings(BaseSettings):
     AUTH_RATE_LIMIT_WINDOW_SECONDS: int = Field(default=60, ge=5, le=3600)
     AUTH_RESET_TOKEN_TTL_MINUTES: int = Field(default=15, ge=5, le=120)
 
+    # Phase 12 Investigation Lease & Crash Recovery
+    INVESTIGATION_LEASE_TTL_SECONDS: int = Field(default=60, ge=5, le=3600)
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

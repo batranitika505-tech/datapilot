@@ -1,10 +1,10 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import logging
 import uuid
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -12,6 +12,7 @@ from app.config import settings
 from app.llm import LLMProvider, LLMProviderError, OpenAIProvider
 from app.models.connection import DatabaseConnection
 from app.models.document import Document
+from app.models.evidence_verification import VerificationRun
 from app.models.investigation import Investigation
 from app.models.investigation_step import InvestigationStep, InvestigationStepAttempt
 from app.schemas.analysis import AnalysisRunRequest, AnalysisToolName
@@ -32,6 +33,8 @@ from app.schemas.orchestration import (
 )
 from app.schemas.query import QueryColumnMetadata
 from app.schemas.rag import RAGAskRequest
+from app.schemas.verification import VerifyInvestigationRequest
+from app.services import claim_verification
 from app.services.analysis_execution import execute_analysis_run
 from app.services.connection import get_connection
 from app.services.context_retrieval import retrieve_context_for_question
@@ -438,6 +441,98 @@ def _execute_single_step(
     raise StepExecutionError("unsupported_step_type", f"Unsupported step_type '{stype}'.")
 
 
+def _new_lease_owner() -> str:
+    return f"worker:{uuid.uuid4().hex}"
+
+
+def _claim_investigation_lease(
+    db: Session,
+    inv: Investigation,
+    *,
+    lease_owner: str,
+    now: datetime,
+) -> bool:
+    """
+    Claim or recover an investigation execution lease.
+    Returns True if an expired/abandoned running investigation was recovered.
+    Raises InvestigationConflictError if an active lease is held by another worker.
+    """
+    recovered = False
+    if inv.status == "running":
+        if inv.lease_expires_at is not None and inv.lease_expires_at > now:
+            raise InvestigationConflictError(
+                "already_running",
+                "Investigation is already running in another request.",
+            )
+        recovered = True
+        # Clean up any in-flight step/attempt left in 'running' by the crashed worker
+        stale_steps = list(
+            db.execute(
+                select(InvestigationStep)
+                .where(
+                    InvestigationStep.investigation_id == inv.id,
+                    InvestigationStep.status == "running",
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for st in stale_steps:
+            st.status = "failed"
+            st.error_category = "interrupted_by_crash"
+            st.error_message = "Worker crashed before step completion; recovered after lease expiration."
+            st.completed_at = now
+            stale_attempts = list(
+                db.execute(
+                    select(InvestigationStepAttempt).where(
+                        InvestigationStepAttempt.step_id == st.id,
+                        InvestigationStepAttempt.status == "running",
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            for att in stale_attempts:
+                att.status = "failed"
+                att.error_category = "interrupted_by_crash"
+                att.error_message = "Worker crashed before attempt completion."
+                att.completed_at = now
+
+    inv.status = "running"
+    inv.lease_owner = lease_owner
+    inv.heartbeat_at = now
+    inv.lease_expires_at = now + timedelta(seconds=settings.INVESTIGATION_LEASE_TTL_SECONDS)
+    return recovered
+
+
+def _renew_or_verify_lease(
+    db: Session,
+    *,
+    investigation_id: uuid.UUID,
+    lease_owner: str,
+) -> None:
+    """Atomically renew heartbeat/lease only if this worker still owns the running lease."""
+    now = datetime.now(timezone.utc)
+    res = db.execute(
+        update(Investigation)
+        .where(
+            Investigation.id == investigation_id,
+            Investigation.status == "running",
+            Investigation.lease_owner == lease_owner,
+        )
+        .values(
+            heartbeat_at=now,
+            lease_expires_at=now + timedelta(seconds=settings.INVESTIGATION_LEASE_TTL_SECONDS),
+        )
+    )
+    if (res.rowcount or 0) == 0:
+        db.rollback()
+        raise InvestigationConflictError(
+            "lease_lost",
+            "Investigation execution lease was lost to another worker.",
+        )
+
+
 def _run_steps_with_checkpoints(
     db: Session,
     *,
@@ -445,7 +540,14 @@ def _run_steps_with_checkpoints(
     llm_provider: LLMProvider | None,
     embedding_provider: EmbeddingProvider | None,
     source_drift_warnings: list[str] | None = None,
+    lease_owner: str | None = None,
+    recovered_from_crash: bool = False,
 ) -> OrchestratedInvestigationResponse:
+    active_lease = lease_owner or _new_lease_owner()
+    if inv.status != "running" or inv.lease_owner != active_lease:
+        _claim_investigation_lease(db, inv, lease_owner=active_lease, now=datetime.now(timezone.utc))
+        db.commit()
+
     steps = list(
         db.execute(
             select(InvestigationStep)
@@ -463,8 +565,6 @@ def _run_steps_with_checkpoints(
         if s.status == "completed" and s.result_ref_json is not None
     }
 
-    inv.status = "running"
-    db.commit()
     newly_completed_keys: set[str] = set()
 
     for step in steps:
@@ -521,6 +621,7 @@ def _run_steps_with_checkpoints(
             step.attempt_count + MAX_STEP_ATTEMPTS if has_new_upstream else MAX_STEP_ATTEMPTS
         )
         while step.attempt_count < step_attempt_cap:
+            _renew_or_verify_lease(db, investigation_id=inv.id, lease_owner=active_lease)
             step.attempt_count += 1
             attempt_num = step.attempt_count
             now = datetime.now(timezone.utc)
@@ -546,6 +647,7 @@ def _run_steps_with_checkpoints(
                     llm_provider=llm_provider,
                     embedding_provider=embedding_provider,
                 )
+                _renew_or_verify_lease(db, investigation_id=inv.id, lease_owner=active_lease)
                 done_at = datetime.now(timezone.utc)
                 step.status = "completed"
                 step.result_ref_json = out
@@ -559,6 +661,7 @@ def _run_steps_with_checkpoints(
                 db.commit()
                 break
             except StepExecutionError as exc:
+                _renew_or_verify_lease(db, investigation_id=inv.id, lease_owner=active_lease)
                 done_at = datetime.now(timezone.utc)
                 attempt.status = "failed"
                 attempt.error_category = exc.category
@@ -588,13 +691,45 @@ def _run_steps_with_checkpoints(
 
     if req_failed:
         any_completed = any(s.status == "completed" for s in all_steps)
-        inv.status = "partially_completed" if (any_completed and report_out) else "failed"
+        final_status = "partially_completed" if (any_completed and report_out) else "failed"
     elif opt_failed:
-        inv.status = "partially_completed"
+        final_status = "partially_completed"
     else:
-        inv.status = "completed"
+        final_status = "completed"
 
+    # Persist report payload before Phase 14 automatic verification so default derivation can inspect citations
+    _renew_or_verify_lease(db, investigation_id=inv.id, lease_owner=active_lease)
     inv.report_payload_json = report_out or None
+    db.commit()
+
+    # Phase 12 -> Phase 14 automatic deterministic verification for eligible completed/partial investigations
+    has_verifiable_evidence = bool(
+        (step_outputs.get("sql_exec") and step_outputs["sql_exec"].get("query_execution_id"))
+        or (step_outputs.get("doc_retrieve") and step_outputs["doc_retrieve"].get("chunks"))
+        or (step_outputs.get("stat_analysis") and step_outputs["stat_analysis"].get("analysis_id"))
+    )
+    if final_status in ("completed", "partially_completed") and has_verifiable_evidence:
+        existing_vr = db.execute(
+            select(VerificationRun.id).where(VerificationRun.investigation_id == inv.id).limit(1)
+        ).scalar_one_or_none()
+        if existing_vr is None or newly_completed_keys:
+            ver_res = claim_verification.verify_investigation_findings(
+                db,
+                investigation_id=inv.id,
+                request=VerifyInvestigationRequest(include_semantic_verification=False),
+                owner_id=inv.owner_id,
+            )
+            if ver_res.overall_status in ("contradicted", "unsupported"):
+                final_status = "failed"
+                inv.error_category = "verification_failed"
+                inv.error_message = (
+                    f"Automatic deterministic verification status: {ver_res.overall_status}."
+                )
+
+    _renew_or_verify_lease(db, investigation_id=inv.id, lease_owner=active_lease)
+    inv.status = final_status
+    inv.lease_owner = None
+    inv.lease_expires_at = None
     db.commit()
     db.refresh(inv)
 
@@ -817,12 +952,6 @@ def resume_investigation(
     doc_ids = [uuid.UUID(x) for x in raw_doc_ids] if raw_doc_ids is not None else None
     cur_doc_vers = _current_document_versions(db, doc_ids)
 
-    if inv.status == "running":
-        raise InvestigationConflictError(
-            "already_running",
-            "Investigation is already running in another request.",
-        )
-
     if inv.status == "completed":
         steps = list(
             db.execute(
@@ -848,8 +977,13 @@ def resume_investigation(
             steps=[_to_step_response(s) for s in steps],
         )
 
-    # Atomically claim execution ownership before releasing the FOR UPDATE lock
-    inv.status = "running"
+    lease_owner = _new_lease_owner()
+    recovered = _claim_investigation_lease(
+        db,
+        inv,
+        lease_owner=lease_owner,
+        now=datetime.now(timezone.utc),
+    )
     db.commit()
 
     return _run_steps_with_checkpoints(
@@ -858,4 +992,6 @@ def resume_investigation(
         llm_provider=llm_provider,
         embedding_provider=embedding_provider,
         source_drift_warnings=drift_warnings,
+        lease_owner=lease_owner,
+        recovered_from_crash=recovered,
     )

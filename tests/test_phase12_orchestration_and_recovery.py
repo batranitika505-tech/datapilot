@@ -707,6 +707,131 @@ class TestPhase12OrchestrationAndRecovery(unittest.TestCase, DatasetAPITestBase)
         self.assertEqual(p_doc_body["summary"], "Persisted doc-only summary.")
         self.assertEqual(len(p_doc_body["cited_chunk_ids"]), 1)
 
+    def test_lease_recovery_stale_worker_and_automatic_phase14_verification(self):
+        from datetime import datetime, timedelta, timezone
+        import threading
+        from app.models.evidence_verification import VerificationRun
+        from app.models.investigation import Investigation
+        from app.models.investigation_step import InvestigationStep
+        from app.services import investigation_executor as exec_svc
+
+        sql_ok = f"SELECT group_name, AVG(avg_score)::float8 AS avg_score FROM {self.schema}.scores GROUP BY group_name"
+        fastapi_app.dependency_overrides[get_orchestration_llm_provider] = lambda: _StubOrchestrationLLM(sql=sql_ok)
+        fastapi_app.dependency_overrides[get_orchestration_embedding_provider] = lambda: _NovaLabP12Embedder()
+
+        # 1. Orchestrate SQL investigation -> automatic Phase 14 verification runs & persists VerificationRun
+        r1 = self.client.post(
+            "/api/investigations/orchestrate",
+            json={
+                "connection_id": str(self.conn_id),
+                "question": "Compare yield_pct by group_name in the database",
+            },
+        )
+        self.assertEqual(r1.status_code, 200, r1.text)
+        inv_id = uuid.UUID(r1.json()["investigation_id"])
+        self.assertEqual(r1.json()["status"], "completed")
+
+        ver_get = self.client.get(f"/api/investigations/{inv_id}/verification")
+        self.assertEqual(ver_get.status_code, 200, ver_get.text)
+        self.assertGreaterEqual(len(ver_get.json()["verification_runs"]), 1)
+        initial_vr_count = len(ver_get.json()["verification_runs"])
+
+        # Repeated resume on completed investigation does not duplicate VerificationRun
+        r_rep = self.client.post(f"/api/investigations/{inv_id}/resume")
+        self.assertEqual(r_rep.status_code, 200)
+        self.assertEqual(len(self.client.get(f"/api/investigations/{inv_id}/verification").json()["verification_runs"]), initial_vr_count)
+
+        # 2. Simulate active lease -> resume blocked with 409 Conflict
+        with self.TestingSessionLocal() as db:
+            inv = db.get(Investigation, inv_id)
+            inv.status = "running"
+            inv.lease_owner = "worker:active"
+            inv.lease_expires_at = datetime.now(timezone.utc) + timedelta(seconds=60)
+            db.commit()
+        self.assertEqual(self.client.post(f"/api/investigations/{inv_id}/resume").status_code, 409)
+
+        # 3. Stale worker loses ownership when trying to renew after another worker took lease
+        with self.TestingSessionLocal() as db:
+            with self.assertRaises(exec_svc.InvestigationConflictError):
+                exec_svc._renew_or_verify_lease(db, investigation_id=inv_id, lease_owner="worker:stale_other")
+
+        # 4. Simulate expired lease with a mid-step 'running' step (worker crashed before persistence)
+        with self.TestingSessionLocal() as db:
+            inv = db.get(Investigation, inv_id)
+            inv.status = "running"
+            inv.lease_owner = "worker:crashed"
+            inv.lease_expires_at = datetime.now(timezone.utc) - timedelta(seconds=10)
+            steps = list(
+                db.execute(
+                    select(InvestigationStep)
+                    .where(InvestigationStep.investigation_id == inv_id)
+                    .order_by(InvestigationStep.sequence_order.asc())
+                )
+                .scalars()
+                .all()
+            )
+            # Mark last step ('report') as crashed in 'running' while keeping earlier 'sql_exec' completed
+            steps[-1].status = "running"
+            steps[-1].result_ref_json = None
+            steps[-1].attempt_count = 1
+            db.commit()
+
+        # Concurrent recovery attempt: two workers race on expired lease -> exactly one succeeds, one gets 409
+        barrier = threading.Barrier(2, timeout=10)
+        codes: list[int] = []
+        lock = threading.Lock()
+
+        def recover_worker():
+            with self.TestingSessionLocal() as db:
+                barrier.wait()
+                try:
+                    out = exec_svc.resume_investigation(
+                        db,
+                        inv_id,
+                        llm_provider=_StubOrchestrationLLM(sql=sql_ok),
+                        embedding_provider=_NovaLabP12Embedder(),
+                        owner_id=self.test_user_id,
+                    )
+                    with lock:
+                        codes.append(200 if out.status == "completed" else 500)
+                except exec_svc.InvestigationConflictError:
+                    db.rollback()
+                    with lock:
+                        codes.append(409)
+
+        t1 = threading.Thread(target=recover_worker)
+        t2 = threading.Thread(target=recover_worker)
+        t1.start()
+        t2.start()
+        t1.join(timeout=15)
+        t2.join(timeout=15)
+        self.assertEqual(sorted(codes), [200, 409], f"Expected [200, 409], got {codes}")
+
+        # 5. If automatic deterministic verification returns contradicted/unsupported, investigation is marked failed
+        from app.schemas.verification import InvestigationVerificationResponse
+        with patch(
+            "app.services.claim_verification.verify_investigation_findings",
+            return_value=InvestigationVerificationResponse(
+                investigation_id=inv_id,
+                overall_status="contradicted",
+                findings=[],
+                verification_runs=[],
+                evidence_records=[],
+                limitations=[],
+            ),
+        ):
+            r_fail_ver = self.client.post(
+                "/api/investigations/orchestrate",
+                json={
+                    "connection_id": str(self.conn_id),
+                    "question": "Compare yield_pct by group_name in the database",
+                },
+            )
+        self.assertEqual(r_fail_ver.status_code, 200)
+        self.assertEqual(r_fail_ver.json()["status"], "failed")
+        self.assertEqual(r_fail_ver.json()["error_category"], "verification_failed")
+
+
 
 if __name__ == "__main__":
     unittest.main()
