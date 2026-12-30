@@ -60,6 +60,15 @@ class Settings(BaseSettings):
     RAG_DEFAULT_TOP_K: int = Field(default=5, ge=1, le=20)
     RAG_MAX_CONTEXT_CHARS: int = Field(default=12000, ge=1000, le=50000)
 
+    # Phase 13 Python statistical analysis & ML resource limits
+    ANALYSIS_MAX_INPUT_ROWS: int = Field(default=10000, ge=10, le=100000)
+    ANALYSIS_MAX_INPUT_COLUMNS: int = Field(default=50, ge=1, le=200)
+    ANALYSIS_MAX_CORRELATION_COLUMNS: int = Field(default=15, ge=2, le=50)
+    ANALYSIS_MAX_HISTOGRAM_BINS: int = Field(default=50, ge=2, le=200)
+    ANALYSIS_MAX_EXAMPLES: int = Field(default=20, ge=1, le=100)
+    ANALYSIS_MAX_FEATURES: int = Field(default=20, ge=1, le=50)
+    ANALYSIS_MAX_RESULT_BYTES: int = Field(default=262144, ge=4096, le=2097152)
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
