@@ -61,7 +61,7 @@ Roles: `admin`, `analyst` (default), `viewer`.
 
 ## Rate-Limiting Architecture & Limitations
 
-`InMemoryRateLimiter` ([security.py](file:///Users/nitika/Desktop/datapilot/backend/app/services/security.py)) enforces a thread-safe sliding-window rate limit on `POST /api/auth/register`, `POST /api/auth/login`, and `POST /api/auth/reset-password` keyed by `<action>:<client_ip>`.
+`RedisRateLimiter` ([rate_limit.py](file:///Users/nitika/Desktop/datapilot/backend/app/services/rate_limit.py)) is the default rate-limiting backend when `APP_ENV="production"` (or `RATE_LIMIT_BACKEND="redis"`), enforcing an atomic Redis Lua sliding-window (`TIME` + `ZREMRANGEBYSCORE` + `ZCARD` + `ZADD` + `PEXPIRE`) on `POST /api/auth/register`, `POST /api/auth/login`, and `POST /api/auth/reset-password` keyed by `datapilot:ratelimit:<policy>:<client_ip>`. `InMemoryRateLimiter` remains available for isolated unit tests and local single-worker development (`RATE_LIMIT_BACKEND="memory"` is rejected in production). When Redis is unavailable, protected auth routes fail closed with HTTP `503` (and `GET /health/ready` reports `503`) without falling back to in-memory counters or leaking credentials.
 
 - **Per-process state:** Event timestamps are stored in process memory (`self._events`). Restarting the server resets all counters.
 - **Multi-worker / multi-instance limitations:** Under multi-worker Uvicorn/Gunicorn or horizontally scaled instances, each worker maintains an independent counter, so an attacker can multiply allowed attempts by the number of workers/instances.

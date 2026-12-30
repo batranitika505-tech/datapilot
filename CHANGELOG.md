@@ -4,6 +4,15 @@ All notable verified changes to the project are documented in this file.
 
 ---
 
+## [Phase 16 Completion — Redis-Backed Distributed Rate Limiting] — 2026-12-31
+
+### Added & Verified
+- **Redis Infrastructure & Config (`e63d84a`)**: Added `docker-compose.yml` with pinned `redis:7.4.2-alpine` (`127.0.0.1:6379:6379`, healthcheck `redis-cli ping`), pinned `redis==8.2.1` in `backend/requirements.txt`, and added `APP_ENV`, `RATE_LIMIT_BACKEND`, `REDIS_URL`, `REDIS_KEY_PREFIX`, and pool/timeout settings in `backend/app/config.py` and `.env.example` (production forbids `RATE_LIMIT_BACKEND="memory"`).
+- **Atomic `RedisRateLimiter` & Lifecycle (`backend/app/services/rate_limit.py`, `security.py`, `api/auth.py`, `api/system.py`, `main.py`)**: Implemented an atomic Lua sliding-window algorithm (`TIME` + `ZREMRANGEBYSCORE` + `ZCARD` + `ZADD` + `PEXPIRE`) under namespaced keys `datapilot:ratelimit:<policy>:<identity>`, `Retry-After` headers on `429`, fail-closed HTTP `503` without secret leakage when Redis is unavailable, `auth_rate_limiter.startup()`/`close()` in FastAPI `lifespan`, and `GET /health/ready`.
+- **Verification (`tests/test_redis_rate_limiting.py`)**: Added 8 unit, failure, security, and live Docker Redis integration tests (2-worker shared counter across restarts, 24-request concurrent atomicity, `X-Forwarded-For` header spoofing protection, `503` on Redis failure). Full regression suite: `257` backend tests run (`255` passed, `0` failed, `2` optional live OpenAI skipped), `alembic check` clean, `compileall` clean, frontend `21/21` Vitest + `next lint` + `tsc --noEmit` + `next build` passed.
+
+---
+
 ## [Remaining Non-OpenAI Phases 1–17 Work Completed] — 2026-12-31
 
 ### Added & Verified
