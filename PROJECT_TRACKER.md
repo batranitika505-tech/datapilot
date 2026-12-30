@@ -235,13 +235,13 @@
   - [x] 15.1 — Next.js foundation, design tokens, `ApplicationShell`, typed API client, `SQLViewer`, `ResultsTable`, `VisualizationPanel`, `StatisticalAnalysisPanel` — `76981cd`
   - [x] 15.2 — Overview dashboard, PostgreSQL connections/schema explorer, CSV datasets & ingestion, PDF/TXT documents & RAG — `ebc4fec`
   - [x] 15.3–15.5 — Investigation launcher, centerpiece `/investigations/[id]` workspace (7 tabs, timeline/resume, `VerificationPanel`, "Why do you believe this?" drawer) — `aa11c15`
-  - [x] 15.6–15.7 — Query History & Provenance (`/history`), Statistical Analysis (`/analysis`), Vitest suite (`6/6`), and `/api/datasets/` proxy rewrite fix — `faf7196`, `987d6f7`
+  - [x] 15.6–15.7 — Query History & Provenance (`/history`), Statistical Analysis (`/analysis`), ESLint (`npm run lint`), Vitest (`14/14`), D-01/D-02/D-03/D-04/D-05 audit corrections, and `/api/datasets/` proxy rewrite fix — `faf7196`, `987d6f7`, `9bb4930`, `dd774e4`, `2a05815`, `96b7ca4`
 
 ---
 
 ## Progress Summary
 
-- **Completed & Tested:** Phases 1–15 (Backend: 219 run, 217 passed, 0 failed, 2 skipped; Frontend: 6/6 Vitest, `tsc --noEmit`, `next build`, and live Next.js + FastAPI proxy smoke check)
+- **Completed & Tested:** Phases 1–15 (Backend: 220 run, 218 passed, 0 failed, 2 skipped; Frontend: 14/14 Vitest across 3 files, `npm run lint`, `tsc --noEmit`, `next build`, and live Next.js + FastAPI proxy smoke check)
 - **Remaining Work (Phase 14 Integration):** Automatic invocation of Phase 14 `verify_investigation_findings` from Phase 12's `investigation_executor.py` (Phase 12 `EVIDENCE_VALIDATION` currently performs lightweight evidence-ID-set validation; Phase 14 verification is available via its dedicated API)
 - **Deferred:** Multi-user isolation / RBAC (Phase 16)
 - **Pending External Dependency:** Live OpenAI API verification (mocked semantic-verification tests and fallback error handling passed; actual live OpenAI execution remains unverified due to API billing exhaustion)

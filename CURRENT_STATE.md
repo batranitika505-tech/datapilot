@@ -2,7 +2,7 @@
 
 **Last Updated:** 2026-12-30
 **Current Branch:** `main`
-**Latest Verified Commit:** `987d6f7` (Phase 15 Next.js frontend & live FastAPI proxy verification)
+**Latest Verified Commit:** `96b7ca4` (Phase 15 audit corrections: D-01..D-05, ESLint, expanded Vitest suite, and API timeout)
 **Uncommitted Changes:** None (clean tracked working tree; nothing pushed to GitHub)
 **Current Phase / Milestone:** Phase 15 — Complete Frontend (Implemented & Tested; Live OpenAI Pending Billing)
 
@@ -109,7 +109,7 @@ backend/app/
   TEST_DATABASE_URL="postgresql+psycopg://postgres:<password>@localhost:5432/datapilot_test" \
   PYTHONPATH=backend .venv/bin/python -m unittest discover -s tests -v
   ```
-- **Latest Verified Result:** **219 tests run — 217 passed, 0 failed, 2 skipped** (focused Phase 14 tests: 3 passed, 0 failed; mocked OpenAI + real PostgreSQL 18.4 / `pgvector` v0.8.1 + `scipy`/`scikit-learn` + Phase 14 evidence verification tests: verified; both skipped tests are optional live OpenAI integration tests requiring `RUN_LIVE_OPENAI_TESTS=1`; billing exhaustion handling and semantic fallback tested; actual live OpenAI execution remains unverified due to API billing exhaustion).
+- **Latest Verified Result:** **Backend: 220 tests run — 218 passed, 0 failed, 2 skipped** (opt-in `RUN_LIVE_OPENAI_TESTS=1`); **Frontend: 14/14 Vitest passed**, `npm run lint` (`0` warnings/errors), `tsc --noEmit` (`0` errors), `next build` (`0` errors), and live Next.js + FastAPI proxy `200` verification. Actual live OpenAI execution remains unverified due to API billing exhaustion; headless Playwright responsive viewport testing was not run (Playwright not installed).
 
 ---
 
