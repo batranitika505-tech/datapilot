@@ -556,9 +556,26 @@ class TestPhase14EvidenceVerificationIntegration(unittest.TestCase, DatasetAPITe
         default_vr = {vr["finding_id"]: vr for vr in r_default.json()["verification_runs"]}[default_f["id"]]
         self.assertNotIn("sql_execution_failed", default_vr["issue_codes"])
 
-        # 5. Historical provenance preservation (ON DELETE SET NULL on source QueryExecution)
+        # 5. Historical provenance preservation (ON DELETE SET NULL on QueryExecution, DocumentChunk, and AnalysisRun)
+        r_ar_seed = self.client.post(
+            f"/api/investigations/{self.inv_id}/verify",
+            json={
+                "findings": [
+                    {
+                        "finding_text": "AnalysisRun correlation confirmed.",
+                        "finding_type": "statistical",
+                        "analysis_run_ids": [str(self.ar_ok_id)],
+                    }
+                ],
+                "include_semantic_verification": False,
+            },
+        )
+        self.assertEqual(r_ar_seed.status_code, 200, r_ar_seed.text)
+
         with self.TestingSessionLocal() as db:
             db.execute(text("DELETE FROM query_executions WHERE id = :qid"), {"qid": self.qe_ok_id})
+            db.execute(text("DELETE FROM document_chunks WHERE id = :cid"), {"cid": self.chunk_a_id})
+            db.execute(text("DELETE FROM analysis_runs WHERE id = :aid"), {"aid": self.ar_ok_id})
             db.commit()
             surviving_ev = db.execute(
                 select(EvidenceRecord).where(
@@ -569,7 +586,69 @@ class TestPhase14EvidenceVerificationIntegration(unittest.TestCase, DatasetAPITe
             self.assertIsNone(surviving_ev.query_execution_id)
             self.assertIsNotNone(surviving_ev.content_snapshot_json)
 
-        # 6. 404 on missing finding/investigation
+            surviving_doc_ev = db.execute(
+                select(EvidenceRecord).where(
+                    EvidenceRecord.investigation_id == self.inv_id,
+                    EvidenceRecord.evidence_type == "document_chunk",
+                )
+            ).scalars().first()
+            self.assertIsNotNone(surviving_doc_ev)
+            self.assertIsNone(surviving_doc_ev.document_chunk_id)
+
+            surviving_ar_ev = db.execute(
+                select(EvidenceRecord).where(
+                    EvidenceRecord.investigation_id == self.inv_id,
+                    EvidenceRecord.evidence_type == "analysis_run",
+                )
+            ).scalars().first()
+            self.assertIsNotNone(surviving_ar_ev)
+            self.assertIsNone(surviving_ar_ev.analysis_run_id)
+
+        # 6. Wrong document page, missing chunk ID via API, and cross-investigation AnalysisRun rejection
+        missing_chunk_id = uuid.uuid4()
+        r_bad_page_and_chunk = self.client.post(
+            f"/api/investigations/{self.inv_id}/verify",
+            json={
+                "findings": [
+                    {
+                        "finding_text": "Wrong page claim.",
+                        "finding_type": "observation",
+                        "document_chunk_ids": [str(missing_chunk_id)],
+                        "claimed_page_number": 99,
+                    },
+                ],
+                "include_semantic_verification": False,
+            },
+        )
+        self.assertEqual(r_bad_page_and_chunk.status_code, 200, r_bad_page_and_chunk.text)
+        by_text = {f["finding_text"]: f for f in r_bad_page_and_chunk.json()["findings"]}
+        vrs_by_fid = {vr["finding_id"]: vr for vr in r_bad_page_and_chunk.json()["verification_runs"]}
+        self.assertEqual(by_text["Wrong page claim."]["verification_status"], "contradicted")
+        self.assertIn("citation_mismatch", vrs_by_fid[by_text["Wrong page claim."]["id"]]["issue_codes"])
+
+        # Cross-investigation AnalysisRun rejection against other_inv
+        with self.TestingSessionLocal() as db:
+            other_inv_id = db.execute(
+                select(Investigation.id).where(Investigation.title == "Other Inv")
+            ).scalar_one()
+        r_cross_ar = self.client.post(
+            f"/api/investigations/{other_inv_id}/verify",
+            json={
+                "findings": [
+                    {
+                        "finding_text": "Attaching foreign investigation AnalysisRun.",
+                        "finding_type": "statistical",
+                        "analysis_run_ids": [str(self.ar_ok_id)],
+                    }
+                ],
+                "include_semantic_verification": False,
+            },
+        )
+        self.assertEqual(r_cross_ar.status_code, 200, r_cross_ar.text)
+        cross_f = r_cross_ar.json()["findings"][-1]
+        self.assertNotEqual(cross_f["verification_status"], "verified")
+
+        # 7. 404 on missing finding/investigation
         missing_id = uuid.uuid4()
         self.assertEqual(self.client.get(f"/api/findings/{missing_id}").status_code, 404)
         self.assertEqual(self.client.get(f"/api/investigations/{missing_id}/verification").status_code, 404)
