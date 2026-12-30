@@ -5,9 +5,10 @@ from app.llm import LLMProvider, LLMProviderError
 from app.schemas.orchestration import InvestigationRoute, RouteDecision
 
 _STATISTICAL_PATTERNS = re.compile(
-    r"\b(p-value|p value|t-test|anova|chi-square|regression|correlation|statistically significant|standard deviation|z-score|outlier|distribution comparison)\b",
+    r"\b(p-value|p value|t-test|anova|chi-square|regression|correlation|statistically significant|standard deviation|z-score|outlier|outliers|unusual observations|anomaly|anomalies|distribution|skewness|kurtosis|missingness|missing values|trend)\b",
     re.IGNORECASE,
 )
+_FORECAST_PATTERNS = re.compile(r"\b(forecast|forecasting|predict future)\b", re.IGNORECASE)
 _AMBIGUOUS_PATTERNS = re.compile(
     r"^\s*(why did it (?:change|drop|decrease|increase)\??|explain it\??|what happened\??)\s*$",
     re.IGNORECASE,
@@ -27,7 +28,7 @@ def route_investigation_question(
     question: str,
     connection_id: UUID | None,
     document_ids: list[UUID] | None,
-    statistical_tool_available: bool = False,
+    statistical_tool_available: bool = True,
     llm_provider: LLMProvider | None = None,
 ) -> RouteDecision:
     """
@@ -52,6 +53,13 @@ def route_investigation_question(
             ],
         )
 
+    if _FORECAST_PATTERNS.search(question):
+        return RouteDecision(
+            route=InvestigationRoute.UNANSWERABLE,
+            reason="Time-series forecasting is deferred and not supported in Phase 13.",
+            capability_limitation="Time-series forecasting is deferred and not supported in Phase 13.",
+        )
+
     if _STATISTICAL_PATTERNS.search(question):
         if not statistical_tool_available:
             return RouteDecision(
@@ -61,10 +69,17 @@ def route_investigation_question(
                     "Statistical Python analysis (Phase 13) is not yet available in this environment."
                 ),
             )
+        if not has_db:
+            return RouteDecision(
+                route=InvestigationRoute.UNANSWERABLE,
+                reason="Statistical analysis requires a structured database connection.",
+            )
+        wants_doc = bool(_DOC_KEYWORDS.search(question))
         return RouteDecision(
             route=InvestigationRoute.STATISTICAL_ANALYSIS,
-            reason="Question requests statistical analysis using an available statistical tool.",
-            requires_sql=has_db,
+            reason="Question requests statistical analysis or ML modeling using approved Python tools.",
+            requires_sql=True,
+            requires_documents=bool(has_docs and wants_doc),
         )
 
     # Optional LLM classification validated strictly against InvestigationRoute

@@ -51,7 +51,11 @@ def validate_investigation_plan(
                 "duplicate_step_key",
                 f"Duplicate step_key '{step.step_key}' in investigation plan.",
             )
-        if step.step_type in (StepType.SCHEMA_RETRIEVAL.value, StepType.SQL_INVESTIGATION.value) and not has_database:
+        if step.step_type in (
+            StepType.SCHEMA_RETRIEVAL.value,
+            StepType.SQL_INVESTIGATION.value,
+            StepType.STATISTICAL_ANALYSIS.value,
+        ) and not has_database:
             raise PlanValidationError(
                 "missing_database_source",
                 f"Step '{step.step_key}' requires a database connection, but none is available.",
@@ -221,6 +225,61 @@ def build_investigation_plan(
                 depends_on=["ev_validate"],
             ),
         ]
+    elif route_decision.route == InvestigationRoute.STATISTICAL_ANALYSIS:
+        steps = [
+            PlannedStepSpec(
+                step_key="schema_ctx",
+                step_type=StepType.SCHEMA_RETRIEVAL.value,
+                sequence_order=1,
+                description="Retrieve relevant schema and semantic context.",
+            ),
+            PlannedStepSpec(
+                step_key="sql_exec",
+                step_type=StepType.SQL_INVESTIGATION.value,
+                sequence_order=2,
+                description="Retrieve bounded validated dataset via Phase 7/5 SQL.",
+                depends_on=["schema_ctx"],
+                required=True,
+            ),
+            PlannedStepSpec(
+                step_key="stat_analysis",
+                step_type=StepType.STATISTICAL_ANALYSIS.value,
+                sequence_order=3,
+                description="Run approved Python statistical/ML tool on SQL output.",
+                depends_on=["sql_exec"],
+                required=True,
+            ),
+        ]
+        if route_decision.requires_documents and has_docs:
+            steps.append(
+                PlannedStepSpec(
+                    step_key="doc_retrieve",
+                    step_type=StepType.DOCUMENT_RETRIEVAL.value,
+                    sequence_order=4,
+                    description="Retrieve supporting document passages via pgvector.",
+                    depends_on=[],
+                    required=False,
+                )
+            )
+            steps.append(
+                PlannedStepSpec(
+                    step_key="report",
+                    step_type=StepType.REPORT_GENERATION.value,
+                    sequence_order=5,
+                    description="Synthesize grounded statistical and document report.",
+                    depends_on=["stat_analysis", "doc_retrieve"],
+                )
+            )
+        else:
+            steps.append(
+                PlannedStepSpec(
+                    step_key="report",
+                    step_type=StepType.REPORT_GENERATION.value,
+                    sequence_order=4,
+                    description="Produce grounded statistical analysis report.",
+                    depends_on=["stat_analysis"],
+                )
+            )
 
     plan = InvestigationPlanSpec(route=route_decision.route, steps=steps, notes=notes)
     return validate_investigation_plan(plan, has_database=has_db, has_documents=has_docs)

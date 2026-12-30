@@ -14,6 +14,7 @@ from app.models.connection import DatabaseConnection
 from app.models.document import Document
 from app.models.investigation import Investigation
 from app.models.investigation_step import InvestigationStep, InvestigationStepAttempt
+from app.schemas.analysis import AnalysisRunRequest, AnalysisToolName
 from app.schemas.combined_investigation import (
     DocumentEvidenceItem,
     SQLEvidenceSummary,
@@ -31,6 +32,7 @@ from app.schemas.orchestration import (
 )
 from app.schemas.query import QueryColumnMetadata
 from app.schemas.rag import RAGAskRequest
+from app.services.analysis_execution import execute_analysis_run
 from app.services.connection import get_connection
 from app.services.context_retrieval import retrieve_context_for_question
 from app.services.document_retrieval import retrieve_relevant_chunks
@@ -252,10 +254,96 @@ def _execute_single_step(
             "valid_chunk_ids": [c["chunk_id"] for c in doc_out.get("chunks", [])],
         }
 
+    if stype == StepType.STATISTICAL_ANALYSIS.value:
+        sql_out = step_outputs.get("sql_exec") or {}
+        qe_raw = sql_out.get("query_execution_id")
+        if not qe_raw:
+            raise StepExecutionError(
+                "missing_upstream_sql",
+                "Statistical analysis requires a completed upstream SQL execution.",
+                retryable=False,
+            )
+        col_defs = sql_out.get("columns", [])
+        num_cols: list[str] = []
+        cat_cols: list[str] = []
+        time_cols: list[str] = []
+        for c in col_defs:
+            cname = str(c.get("name", ""))
+            ctype = str(c.get("data_type") or "").lower()
+            if any(t in ctype for t in ("date", "time", "timestamp")):
+                time_cols.append(cname)
+            elif any(t in ctype for t in ("int", "float", "numeric", "decimal", "double", "real")):
+                num_cols.append(cname)
+            else:
+                cat_cols.append(cname)
+
+        ql = question.lower()
+        if "correlation" in ql or "associated" in ql or "related" in ql:
+            tool_name = AnalysisToolName.CORRELATION_ANALYSIS.value
+            params: dict[str, Any] = {"columns": num_cols[:10], "method": "spearman" if "spearman" in ql else "pearson"}
+        elif "outlier" in ql or "z-score" in ql:
+            tool_name = AnalysisToolName.OUTLIER_DETECTION.value
+            params = {"column": num_cols[0] if num_cols else "", "method": "zscore" if "z-score" in ql else "iqr"}
+        elif "anomaly" in ql or "anomalies" in ql or "unusual" in ql:
+            tool_name = AnalysisToolName.ANOMALY_DETECTION.value
+            params = {"feature_columns": num_cols[:10]}
+        elif "regression" in ql:
+            tool_name = AnalysisToolName.LINEAR_REGRESSION.value
+            params = {
+                "target_column": num_cols[-1] if len(num_cols) >= 2 else "",
+                "feature_columns": num_cols[:-1] if len(num_cols) >= 2 else [],
+            }
+        elif "t-test" in ql or "anova" in ql or "kruskal" in ql or "statistically significant" in ql or "group" in ql:
+            tool_name = AnalysisToolName.GROUP_COMPARISON.value
+            params = {
+                "group_column": cat_cols[0] if cat_cols else "",
+                "value_column": num_cols[0] if num_cols else "",
+            }
+        elif "trend" in ql:
+            tool_name = AnalysisToolName.TREND_ANALYSIS.value
+            params = {
+                "time_column": time_cols[0] if time_cols else (cat_cols[0] if cat_cols else ""),
+                "value_column": num_cols[0] if num_cols else "",
+            }
+        elif "distribution" in ql or "skewness" in ql or "kurtosis" in ql:
+            tool_name = AnalysisToolName.DISTRIBUTION_ANALYSIS.value
+            params = {"column": num_cols[0] if num_cols else ""}
+        elif "missing" in ql:
+            tool_name = AnalysisToolName.MISSING_VALUE_ANALYSIS.value
+            params = {"columns": [str(c.get("name", "")) for c in col_defs]}
+        else:
+            tool_name = AnalysisToolName.DESCRIPTIVE_STATISTICS.value
+            params = {"columns": [str(c.get("name", "")) for c in col_defs]}
+
+        analysis_res = execute_analysis_run(
+            db,
+            request=AnalysisRunRequest(
+                tool_name=tool_name,
+                query_execution_id=uuid.UUID(qe_raw),
+                investigation_id=inv.id,
+                parameters=params,
+            ),
+        )
+        if analysis_res.status != "completed":
+            raise StepExecutionError(
+                analysis_res.error_category or "analysis_error",
+                analysis_res.error_message or "Statistical analysis failed.",
+                retryable=False,
+            )
+        return {
+            "analysis_id": str(analysis_res.analysis_id),
+            "tool_name": analysis_res.tool_name,
+            "method": analysis_res.method,
+            "sample_size": analysis_res.sample_size,
+            "result": analysis_res.result,
+            "limitations": analysis_res.limitations,
+        }
+
     if stype == StepType.REPORT_GENERATION.value:
         sql_out = step_outputs.get("sql_exec")
         doc_out = step_outputs.get("doc_retrieve")
         cmp_out = step_outputs.get("compare")
+        stat_out = step_outputs.get("stat_analysis")
         limitations: list[str] = []
         cited_chunks = [c["chunk_id"] for c in (doc_out or {}).get("chunks", [])]
 
@@ -322,6 +410,13 @@ def _execute_single_step(
                 summary = rag_res.answer
                 cited_chunks = [str(c.chunk_id) for c in rag_res.citations]
                 limitations.extend(rag_res.limitations)
+        elif stat_out and sql_out:
+            summary = (
+                f"Completed {stat_out.get('tool_name')} ({stat_out.get('method')}, n={stat_out.get('sample_size')}) "
+                f"on SQL execution {sql_out.get('query_execution_id')}."
+            )
+            limitations.extend(stat_out.get("limitations", []))
+            limitations.extend(sql_out.get("limitations", []))
         elif sql_out:
             summary = sql_out.get("answer_summary") or "Completed SQL investigation."
             limitations.extend(sql_out.get("limitations", []))
@@ -332,8 +427,9 @@ def _execute_single_step(
             "summary": summary,
             "query_execution_id": (sql_out or {}).get("query_execution_id"),
             "nl_query_id": (sql_out or {}).get("nl_query_id"),
+            "analysis_id": (stat_out or {}).get("analysis_id"),
             "cited_chunk_ids": cited_chunks,
-            "limitations": limitations,
+            "limitations": list(dict.fromkeys(limitations)),
         }
 
     raise StepExecutionError("unsupported_step_type", f"Unsupported step_type '{stype}'.")
@@ -502,6 +598,7 @@ def _run_steps_with_checkpoints(
     cited_chunks = [uuid.UUID(c) for c in report_out.get("cited_chunk_ids", [])]
     qe_id = uuid.UUID(report_out["query_execution_id"]) if report_out.get("query_execution_id") else None
     nl_id = uuid.UUID(report_out["nl_query_id"]) if report_out.get("nl_query_id") else None
+    an_id = uuid.UUID(report_out["analysis_id"]) if report_out.get("analysis_id") else None
 
     return OrchestratedInvestigationResponse(
         investigation_id=inv.id,
@@ -511,6 +608,7 @@ def _run_steps_with_checkpoints(
         summary=report_out.get("summary"),
         query_execution_id=qe_id,
         nl_query_id=nl_id,
+        analysis_id=an_id,
         cited_chunk_ids=cited_chunks,
         limitations=list(report_out.get("limitations", [])),
         source_drift_warnings=source_drift_warnings or [],
@@ -561,10 +659,9 @@ def orchestrate_investigation(
     db.commit()
     db.refresh(inv)
 
-    if decision.route in (
-        InvestigationRoute.CLARIFICATION_REQUIRED,
-        InvestigationRoute.UNANSWERABLE,
-        InvestigationRoute.STATISTICAL_ANALYSIS,
+    if (
+        decision.route in (InvestigationRoute.CLARIFICATION_REQUIRED, InvestigationRoute.UNANSWERABLE)
+        or decision.capability_limitation is not None
     ):
         if decision.route == InvestigationRoute.CLARIFICATION_REQUIRED:
             inv.status = "clarification_required"

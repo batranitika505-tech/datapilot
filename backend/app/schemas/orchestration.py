@@ -21,6 +21,7 @@ class StepType(str, Enum):
     DOCUMENT_RETRIEVAL = "document_retrieval"
     COMBINED_EVIDENCE_COMPARISON = "combined_evidence_comparison"
     EVIDENCE_VALIDATION = "evidence_validation"
+    STATISTICAL_ANALYSIS = "statistical_analysis"
     REPORT_GENERATION = "report_generation"
 
 
@@ -85,7 +86,7 @@ class OrchestrateInvestigationRequest(BaseModel):
     document_version: int | None = Field(default=None, ge=1)
     top_k: int | None = Field(default=None, ge=1, le=20)
     max_rows: int | None = Field(default=None, ge=1, le=1000)
-    statistical_tool_available: bool = False
+    statistical_tool_available: bool = True
 
     @field_validator("question")
     @classmethod
@@ -147,6 +148,7 @@ class OrchestratedInvestigationResponse(BaseModel):
     combined_id: UUID | None = None
     query_execution_id: UUID | None = None
     nl_query_id: UUID | None = None
+    analysis_id: UUID | None = None
     cited_chunk_ids: list[UUID] = Field(default_factory=list)
     clarification_questions: list[str] = Field(default_factory=list)
     limitations: list[str] = Field(default_factory=list)

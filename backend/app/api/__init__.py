@@ -1,5 +1,6 @@
 from fastapi import APIRouter
 
+from app.api.analysis import router as analysis_router
 from app.api.connections import router as connections_router
 from app.api.context import router as context_router
 from app.api.datasets import router as datasets_router
@@ -22,9 +23,11 @@ api_router.include_router(nl_sql_router)
 api_router.include_router(investigations_router)
 api_router.include_router(documents_router)
 api_router.include_router(rag_router)
+api_router.include_router(analysis_router)
 
 __all__ = [
     "api_router",
+    "analysis_router",
     "system_router",
     "datasets_router",
     "connections_router",
