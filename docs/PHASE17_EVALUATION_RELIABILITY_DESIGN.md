@@ -105,3 +105,15 @@ backend/app/evaluation/
   - **Selected Strategy (`hybrid_fts_rerank_0.18`):** PostgreSQL `pgvector` cosine similarity + `ts_rank_cd` full-text search (`use_hybrid=True`) + deterministic lexical/code-token reranker (`rerank=True`) + calibrated threshold (`RAG_MIN_RELEVANCE_SCORE=0.18`):
     - `P@1=1.0000`, **`P@3=0.8611`**, `P@5=0.8611`, **`R@3=0.9056`**, `R@5=0.9056`, **`MRR=1.0000`**, `nDCG@3=0.9246`, **`No-Answer Rejection=100.0%`** (6/6), `mean_latency=5.07ms`.
 - **Saved Reports:** `docs/evaluation/benchmark_results/retrieval_baseline_36q.json` and `docs/evaluation/benchmark_results/retrieval_improved_36q.{json,md}` (preserving `baseline_mock.*` and `baseline_mock_v2.*` untouched).
+
+
+---
+
+## 8. Final Retrieval Audit Corrections (v2)
+
+- **Metric Separation (`retrieval_benchmark.py`):** Separated conventional `Precision@K` (`relevant_in_top_K / K`, fixed denominator `K`) from `PrecisionAmongReturned@K` (`relevant_in_top_K / min(K, len(retrieved))`).
+- **Dotted Version Tokenization (`document_retrieval.py`):** Updated `_TOKEN_RE` to `[a-z0-9]+(?:[._-][a-z0-9]+)*` so dotted version identifiers like `v1.2` vs `v1.3` are preserved as whole tokens during lexical reranking.
+- **Final Audit Report (`docs/evaluation/benchmark_results/retrieval_final_audit.{json,md}`):**
+  - `baseline_pure_vector`: `P@3=0.3555`, `PAR@3=0.3555`, `R@3=0.9056`, `MRR=1.0000`, `nDCG@3=0.9176`, `No-Answer Rejection=0.0%` (0/6)
+  - `hybrid_fts_rerank_0.18` (Selected): `P@3=0.3555`, `PAR@3=0.8611`, `R@3=0.9056`, `MRR=1.0000`, `nDCG@3=0.9246`, `No-Answer Rejection=100.0%` (6/6), `mean=5.09ms`, `median=4.93ms`, `p95=5.80ms`
+  - Preserved all historical files (`baseline_mock.*`, `baseline_mock_v2.*`, `retrieval_baseline_36q.json`, `retrieval_improved_36q.*`).
