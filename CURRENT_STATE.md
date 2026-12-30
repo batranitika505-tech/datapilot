@@ -2,7 +2,7 @@
 
 **Last Updated:** 2026-12-31
 **Current Branch:** `main`
-**Latest Verified Commit:** `8e79441` (Phase 17 independent audit fixes, regression tests, and `baseline_mock_v2`)
+**Latest Verified Commit:** `aeaceb7` (Phase 17 hybrid pgvector+FTS retrieval, reranker, threshold, and 36-question benchmark)
 **Uncommitted Changes:** None (clean tracked working tree; `datapilot_phase16_clean.zip` untracked; nothing pushed to GitHub)
 **Current Phase / Milestone:** Phase 17 — Evaluation, Reliability, Benchmarking and Quality Assurance (Completed; Live OpenAI Pending Billing)
 
@@ -109,7 +109,7 @@ backend/app/
   TEST_DATABASE_URL="postgresql+psycopg://postgres:<password>@localhost:5432/datapilot_test" \
   PYTHONPATH=backend .venv/bin/python -m unittest discover -s tests -v
   ```
-- **Latest Verified Result:** **Backend: 240 tests run — 238 passed, 0 failed, 2 skipped** (opt-in `RUN_LIVE_OPENAI_TESTS=1`); **Phase 17 Benchmark (`mock` mode, `baseline_mock_v2`):** 30/30 cases passed (`100%` SQL execution/exact/tolerance/AST structural match, `0.3333` Precision@3 with 1 relevant doc per query at `k=3`, `4/4` citation validity, `6/6` deterministic faithfulness, `4/4` chart correctness, `3/3` security rejection); **Frontend: 21/21 Vitest passed**, `npm run lint` (`0` warnings/errors), `tsc --noEmit` (`0` errors), and `next build` (`0` errors, 13 routes). Actual live OpenAI execution remains unverified due to API billing exhaustion; headless Playwright responsive viewport testing was not run (Playwright not installed).
+- **Latest Verified Result:** **Backend: 243 tests run — 241 passed, 0 failed, 2 skipped** (opt-in `RUN_LIVE_OPENAI_TESTS=1`); **Phase 17 30-Case Benchmark (`mock` mode, `baseline_mock_v2`):** 30/30 passed; **Phase 17 36-Question Retrieval Benchmark (`retrieval_improved_36q`):** `P@3=0.8611`, `R@3=0.9056`, `MRR=1.0000`, `nDCG@3=0.9246`, `No-Answer Rejection=100.0%` (up from `P@3=0.3555`, `No-Answer Rejection=0.0%` baseline); **Frontend: 21/21 Vitest passed**, `npm run lint` (`0` warnings/errors), `tsc --noEmit` (`0` errors), and `next build` (`0` errors, 13 routes). Actual live OpenAI execution remains unverified due to API billing exhaustion; headless Playwright responsive viewport testing was not run (Playwright not installed).
 
 ---
 

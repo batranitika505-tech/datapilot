@@ -92,3 +92,16 @@ backend/app/evaluation/
 - **Deterministic Faithfulness vs. Semantic Judge:** `deterministic_faithfulness_rate` checks non-empty answers, causal-claim safeguards, expected phrases, `allowed_numbers`, citation validity/scope, and verification contradiction flags. It is **not** a general semantic LLM judge.
 - **Mock Latency:** Measured `~24.1 ms` mean latency excludes live OpenAI network/inference time and is **not** representative of production or live LLM investigation latency.
 - **Concurrent Cleanup Isolation:** `BenchmarkRunner.run()` scopes `finding_evidence` and `document_chunks` deletions to `owner_id IN (:a, :b)`, validates `eval_bench_[0-9a-f]{10}` before `DROP SCHEMA IF EXISTS ... CASCADE`, removes temporary document directories, and disposes engines in `finally`.
+
+
+---
+
+## 7. Expanded 36-Question Retrieval Evaluation & Hybrid Improvement
+
+- **Corpus & Benchmark (`backend/app/evaluation/retrieval_benchmark.py`):** 10 multi-section documents and 36 passage-level questions (30 eligible across `exact_keyword`, `semantic_paraphrase`, `multi_passage`, `distractor_disambiguation`, `technical_terminology`, plus 6 `no_relevant_evidence` queries) using `DeterministicSemanticHashEmbedder` (zero label leakage; mock-only, not live OpenAI embeddings).
+- **Controlled Comparison Results:**
+  - `baseline_pure_vector` (`min_score=0.0`): `P@1=1.0000`, `P@3=0.3555`, `P@5=0.2133`, `R@3=0.9056`, `MRR=1.0000`, `nDCG@3=0.9176`, `No-Answer Rejection=0.0%`, `mean_latency=2.55ms`.
+  - `vector_threshold_0.22`: `P@3=0.8278`, `R@3=0.8444`, `MRR=0.9667`, `No-Answer Rejection=100.0%`, `mean_latency=2.34ms`.
+  - **Selected Strategy (`hybrid_fts_rerank_0.18`):** PostgreSQL `pgvector` cosine similarity + `ts_rank_cd` full-text search (`use_hybrid=True`) + deterministic lexical/code-token reranker (`rerank=True`) + calibrated threshold (`RAG_MIN_RELEVANCE_SCORE=0.18`):
+    - `P@1=1.0000`, **`P@3=0.8611`**, `P@5=0.8611`, **`R@3=0.9056`**, `R@5=0.9056`, **`MRR=1.0000`**, `nDCG@3=0.9246`, **`No-Answer Rejection=100.0%`** (6/6), `mean_latency=5.07ms`.
+- **Saved Reports:** `docs/evaluation/benchmark_results/retrieval_baseline_36q.json` and `docs/evaluation/benchmark_results/retrieval_improved_36q.{json,md}` (preserving `baseline_mock.*` and `baseline_mock_v2.*` untouched).
