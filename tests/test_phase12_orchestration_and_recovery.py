@@ -658,6 +658,51 @@ class TestPhase12OrchestrationAndRecovery(unittest.TestCase, DatasetAPITestBase)
         self.assertNotIn(other_chunk_id, part_body["cited_chunk_ids"])
         self.assertTrue(any("Unverified document chunk IDs" in l for l in part_body["limitations"]))
 
+    def test_plan_endpoint_preserves_report_payload_and_clarifications(self):
+        # 1. Clarification-required route persists clarification_questions & limitations in GET /plan
+        r_clar = self.client.post(
+            "/api/investigations/orchestrate",
+            json={"question": "What happened?", "connection_id": str(self.conn_id)},
+        )
+        self.assertEqual(r_clar.status_code, 200)
+        clar_id = r_clar.json()["investigation_id"]
+        p_clar = self.client.get(f"/api/investigations/{clar_id}/plan")
+        self.assertEqual(p_clar.status_code, 200)
+        p_clar_body = p_clar.json()
+        self.assertEqual(p_clar_body["status"], "clarification_required")
+        self.assertTrue(len(p_clar_body["clarification_questions"]) >= 1)
+        self.assertTrue(len(p_clar_body["limitations"]) >= 1)
+
+        # 2. Document-only route persists summary & cited_chunk_ids in GET /plan
+        class _DocOnlyLLM(_StubOrchestrationLLM):
+            def answer_from_documents(self, *, question: str, passages_json: str):
+                passages = json.loads(passages_json)
+                return LLMResult(
+                    parsed=RAGAnswerOutput(
+                        answer="Persisted doc-only summary.",
+                        insufficient_evidence=False,
+                        cited_chunk_ids=[passages[0]["chunk_id"]],
+                    ),
+                    usage=self._usage(),
+                )
+
+        fastapi_app.dependency_overrides[get_orchestration_llm_provider] = lambda: _DocOnlyLLM(sql="")
+        fastapi_app.dependency_overrides[get_orchestration_embedding_provider] = lambda: _NovaLabP12Embedder()
+        r_doc = self.client.post(
+            "/api/investigations/orchestrate",
+            json={
+                "question": "What do the uploaded documents say about the September procedure?",
+                "document_ids": [str(self.doc_id)],
+            },
+        )
+        self.assertEqual(r_doc.status_code, 200)
+        doc_inv_id = r_doc.json()["investigation_id"]
+        p_doc = self.client.get(f"/api/investigations/{doc_inv_id}/plan")
+        self.assertEqual(p_doc.status_code, 200)
+        p_doc_body = p_doc.json()
+        self.assertEqual(p_doc_body["summary"], "Persisted doc-only summary.")
+        self.assertEqual(len(p_doc_body["cited_chunk_ids"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

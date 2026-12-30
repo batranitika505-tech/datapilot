@@ -668,6 +668,11 @@ def orchestrate_investigation(
         else:
             inv.status = "unanswerable"
         limitations = [decision.capability_limitation] if decision.capability_limitation else [decision.reason]
+        inv.report_payload_json = {
+            "summary": None,
+            "clarification_questions": list(decision.clarification_questions),
+            "limitations": list(limitations),
+        }
         db.commit()
         return OrchestratedInvestigationResponse(
             investigation_id=inv.id,
@@ -708,6 +713,21 @@ def orchestrate_investigation(
     )
 
 
+def _compute_source_drift_warnings(db: Session, inv: Investigation) -> list[str]:
+    drift_warnings: list[str] = []
+    cur_fp = _current_schema_fingerprint(db, inv.connection_id)
+    if inv.schema_fingerprint and cur_fp and cur_fp != inv.schema_fingerprint:
+        drift_warnings.append("Database schema fingerprint changed since the original investigation run.")
+
+    plan_meta = inv.plan_json or {}
+    raw_doc_ids = plan_meta.get("document_ids")
+    doc_ids = [uuid.UUID(x) for x in raw_doc_ids] if raw_doc_ids is not None else None
+    cur_doc_vers = _current_document_versions(db, doc_ids)
+    if inv.document_versions_json is not None and cur_doc_vers != inv.document_versions_json:
+        drift_warnings.append("Available document versions changed since the original investigation run.")
+    return drift_warnings
+
+
 def get_investigation_plan(
     db: Session,
     investigation_id: uuid.UUID,
@@ -724,6 +744,19 @@ def get_investigation_plan(
         .scalars()
         .all()
     )
+    rep = inv.report_payload_json or {}
+    cited_chunks: list[uuid.UUID] = []
+    for raw_c in rep.get("cited_chunk_ids", []):
+        try:
+            cited_chunks.append(uuid.UUID(str(raw_c)))
+        except ValueError:
+            pass
+    drift_warnings = (
+        _compute_source_drift_warnings(db, inv)
+        if inv.status in ("completed", "partially_completed", "failed")
+        else []
+    )
+
     return InvestigationPlanResponse(
         investigation_id=inv.id,
         question=inv.original_question or inv.title,
@@ -731,6 +764,13 @@ def get_investigation_plan(
         status=inv.status,
         schema_fingerprint=inv.schema_fingerprint,
         document_versions_json=inv.document_versions_json,
+        summary=rep.get("summary"),
+        clarification_questions=list(rep.get("clarification_questions", [])),
+        limitations=list(rep.get("limitations", [])),
+        source_drift_warnings=drift_warnings,
+        cited_chunk_ids=cited_chunks,
+        error_category=inv.error_category,
+        error_message=inv.error_message,
         steps=[_to_step_response(s) for s in steps],
     )
 
@@ -750,17 +790,11 @@ def resume_investigation(
     if inv is None:
         raise InvestigationNotFoundError("not_found", "Investigation not found.")
 
-    drift_warnings: list[str] = []
-    cur_fp = _current_schema_fingerprint(db, inv.connection_id)
-    if inv.schema_fingerprint and cur_fp and cur_fp != inv.schema_fingerprint:
-        drift_warnings.append("Database schema fingerprint changed since the original investigation run.")
-
+    drift_warnings = _compute_source_drift_warnings(db, inv)
     plan_meta = inv.plan_json or {}
     raw_doc_ids = plan_meta.get("document_ids")
     doc_ids = [uuid.UUID(x) for x in raw_doc_ids] if raw_doc_ids is not None else None
     cur_doc_vers = _current_document_versions(db, doc_ids)
-    if inv.document_versions_json is not None and cur_doc_vers != inv.document_versions_json:
-        drift_warnings.append("Available document versions changed since the original investigation run.")
 
     if inv.status == "running":
         raise InvestigationConflictError(

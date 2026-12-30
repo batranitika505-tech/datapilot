@@ -471,6 +471,13 @@ export interface InvestigationPlanResponse {
   status: string;
   schema_fingerprint: string | null;
   document_versions_json: Record<string, unknown> | null;
+  summary: string | null;
+  clarification_questions: string[];
+  limitations: string[];
+  source_drift_warnings: string[];
+  cited_chunk_ids: string[];
+  error_category: string | null;
+  error_message: string | null;
   steps: InvestigationStepResponse[];
 }
 

@@ -71,6 +71,7 @@ export default function InvestigationWorkspacePage() {
   const [verifyError, setVerifyError] = useState<string | null>(null);
   const [resuming, setResuming] = useState(false);
   const [resumeError, setResumeError] = useState<string | null>(null);
+  const [resumeDriftWarnings, setResumeDriftWarnings] = useState<string[]>([]);
   const [whyFinding, setWhyFinding] = useState<FindingResponse | null>(null);
 
   const loadWorkspace = useCallback(async () => {
@@ -129,7 +130,8 @@ export default function InvestigationWorkspacePage() {
     setResuming(true);
     setResumeError(null);
     try {
-      await resumeInvestigation(investigationId);
+      const resumed = await resumeInvestigation(investigationId);
+      setResumeDriftWarnings(resumed.source_drift_warnings ?? []);
       await loadWorkspace();
     } catch (err) {
       setResumeError(err instanceof Error ? err.message : "Failed to resume investigation.");
@@ -166,6 +168,19 @@ export default function InvestigationWorkspacePage() {
 
   const activeSql = primaryQuery?.executed_sql || primaryQuery?.sql_text;
   const activeViz = primaryQuery?.visualization ?? combined?.visualization ?? null;
+  const effectiveSummary = combined?.summary || plan?.summary || null;
+  const effectiveLimitations = Array.from(
+    new Set([...(combined?.limitations ?? []), ...(plan?.limitations ?? [])])
+  );
+  const effectiveDriftWarnings = Array.from(
+    new Set([...(plan?.source_drift_warnings ?? []), ...resumeDriftWarnings])
+  );
+  const clarificationQuestions = Array.from(
+    new Set([...(combined?.clarification_questions ?? []), ...(plan?.clarification_questions ?? [])])
+  );
+  const citedChunkIds = Array.from(
+    new Set([...(combined?.cited_chunk_ids ?? []), ...(plan?.cited_chunk_ids ?? [])])
+  );
 
   return (
     <div>
@@ -196,6 +211,50 @@ export default function InvestigationWorkspacePage() {
         </div>
       ) : null}
 
+      {effectiveDriftWarnings.length > 0 ? (
+        <div
+          role="status"
+          className="mb-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900"
+        >
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
+          <div>
+            <div className="font-semibold">Source Drift Detected</div>
+            <ul className="mt-1 list-disc pl-4">
+              {effectiveDriftWarnings.map((w, idx) => (
+                <li key={idx}>{w}</li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      ) : null}
+
+      {clarificationQuestions.length > 0 || detail.status === "clarification_required" ? (
+        <div
+          role="status"
+          className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950"
+        >
+          <div className="font-semibold">Clarification Required Before Execution</div>
+          {clarificationQuestions.length > 0 ? (
+            <ul className="mt-1.5 list-disc space-y-1 pl-4">
+              {clarificationQuestions.map((q, idx) => (
+                <li key={idx}>{q}</li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-1">
+              The router requested clarification for this question before executing SQL or document
+              steps.
+            </p>
+          )}
+        </div>
+      ) : null}
+
+      {(detail.status === "unanswerable" || detail.status === "failed") && plan?.error_message ? (
+        <div className="mb-4">
+          <ErrorState title={`Investigation ${detail.status}`} message={plan.error_message} />
+        </div>
+      ) : null}
+
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Main Investigation Area */}
         <div className="min-w-0 space-y-5 lg:col-span-8">
@@ -218,16 +277,28 @@ export default function InvestigationWorkspacePage() {
 
           {tab === "findings" ? (
             <div className="space-y-4">
-              {combined?.summary ? (
+              {effectiveSummary || effectiveLimitations.length > 0 ? (
                 <div className="rounded-lg border border-slate-200 bg-white p-4">
-                  <div className="text-xs font-semibold text-slate-700 uppercase">
-                    Investigation Synthesis
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-700 uppercase">
+                      Investigation Synthesis
+                    </span>
+                    {detail.status === "partially_completed" ? (
+                      <StatusBadge status="partially_completed" />
+                    ) : null}
                   </div>
-                  <p className="mt-2 text-sm leading-relaxed text-slate-900">{combined.summary}</p>
-                  {combined.limitations.length > 0 ? (
+                  {effectiveSummary ? (
+                    <p className="mt-2 text-sm leading-relaxed text-slate-900">
+                      {effectiveSummary}
+                    </p>
+                  ) : null}
+                  {effectiveLimitations.length > 0 ? (
                     <div className="mt-3 flex items-start gap-2 rounded border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-900">
-                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden="true" />
-                      <span>{combined.limitations.join(" ")}</span>
+                      <AlertTriangle
+                        className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600"
+                        aria-hidden="true"
+                      />
+                      <span>{effectiveLimitations.join(" ")}</span>
                     </div>
                   ) : null}
                 </div>
@@ -239,7 +310,7 @@ export default function InvestigationWorkspacePage() {
                     <FindingCard key={f.id} finding={f} onInspectWhy={setWhyFinding} />
                   ))}
                 </div>
-              ) : (
+              ) : detail.status === "clarification_required" || detail.status === "unanswerable" ? null : (
                 <EmptyState
                   title="No verified findings recorded yet"
                   description="Phase 14 verification is run explicitly via the Verification tab. Inspect SQL, Data, Charts, or Evidence, or open Verification to check claims."
@@ -330,6 +401,22 @@ export default function InvestigationWorkspacePage() {
                 </div>
               ) : null}
 
+              {!combined?.document_evidence?.length && citedChunkIds.length > 0 ? (
+                <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-4">
+                  <h3 className="text-xs font-semibold text-slate-800 uppercase">
+                    Cited Document Chunks ({citedChunkIds.length})
+                  </h3>
+                  {citedChunkIds.map((cid) => (
+                    <div
+                      key={cid}
+                      className="rounded border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs text-slate-800"
+                    >
+                      chunk:{cid}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+
               {verification && verification.evidence_records.length > 0 ? (
                 <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-4">
                   <h3 className="text-xs font-semibold text-slate-800 uppercase">
@@ -353,7 +440,8 @@ export default function InvestigationWorkspacePage() {
                   ))}
                 </div>
               ) : (
-                !combined?.document_evidence?.length && (
+                !combined?.document_evidence?.length &&
+                !citedChunkIds.length && (
                   <EmptyState
                     title="No evidence records inspected yet"
                     description="Run Phase 14 verification or inspect a combined investigation with document citations."

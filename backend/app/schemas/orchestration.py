@@ -136,6 +136,13 @@ class InvestigationPlanResponse(BaseModel):
     status: str
     schema_fingerprint: str | None = None
     document_versions_json: dict[str, int] | None = None
+    summary: str | None = None
+    clarification_questions: list[str] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+    source_drift_warnings: list[str] = Field(default_factory=list)
+    cited_chunk_ids: list[UUID] = Field(default_factory=list)
+    error_category: str | None = None
+    error_message: str | None = None
     steps: list[InvestigationStepResponse] = Field(default_factory=list)
 
 
