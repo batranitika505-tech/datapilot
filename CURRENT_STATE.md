@@ -2,8 +2,8 @@
 
 **Last Updated:** 2026-12-31
 **Current Branch:** `main`
-**Latest Verified Commit:** `9e0b554` (Phase 16 follow-up: admin lockout protection, manual backup/recovery & rate-limit docs)
-**Uncommitted Changes:** None (clean tracked working tree; `datapilot_phase12_clean.zip` untracked; nothing pushed to GitHub)
+**Latest Verified Commit:** `78a6090` (Phase 16 follow-up: nested-resource isolation tests and tracking doc sync)
+**Uncommitted Changes:** None (clean tracked working tree; `datapilot_phase16_clean.zip` untracked; nothing pushed to GitHub)
 **Current Phase / Milestone:** Phase 16 — Authentication, Authorization, User Ownership & Operational Security (Completed & Audited; Live OpenAI Pending Billing)
 
 ---
