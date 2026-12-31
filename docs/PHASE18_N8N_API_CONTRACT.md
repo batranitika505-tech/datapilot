@@ -29,10 +29,10 @@ All machine endpoints enforce Redis-backed rate limiting (`429` + `Retry-After`,
 - `GET /api/automation/investigations/{investigation_id}/report`
   - **Scopes:** `investigations:read`, `reports:read`
   - **Behavior:** Returns `is_terminal`, `status`, `question`, `summary`, `verification_status`, `findings`, `evidence_count`, `limitations`, and `report_path`.
-- `POST /api/automation/documents` (`201`)
+- `POST /api/automation/documents` (`201` when `ready`, `422` when extraction/embedding/ingestion fails)
   - **Scopes:** `documents:create`
   - **Headers:** `Idempotency-Key` (optional; canonical request hash includes uploaded file **SHA-256 content hash** alongside filename and title, preventing duplicate ingestion on retry and returning `409` if different bytes reuse the same key)
-  - **Body:** `multipart/form-data` (`file` `.pdf`/`.txt`, optional `title`), delegated to Phase 10 `upload_and_ingest_document()`.
+  - **Body:** `multipart/form-data` (`file` `.pdf`/`.txt`, optional `title`), delegated to Phase 10 `upload_and_ingest_document()`. Only `Document.status == "ready"` returns `201`/`completed`; failed extraction/embedding persists `AutomationExecution(status="failed")` and returns `422`.
 - `POST /api/automation/executions/{execution_id}/polling-timeout`
   - **Scopes:** `automation:execute`
   - **Body:** `{ "poll_attempts": int, "elapsed_seconds": int, "error_message": str }` — records bounded polling exhaustion (`status="timed_out"`, `error_category="polling_timeout"`).
@@ -41,4 +41,4 @@ All machine endpoints enforce Redis-backed rate limiting (`429` + `Retry-After`,
   - **Body:** `{ "notification_status": "delivered" | "failed", "retry_count": int, "error_category": str?, "error_message": str? }` — updates notification outcome without overwriting completed investigation status.
 - `POST /api/automation/failures` (`201`)
   - **Scopes:** `automation:execute`
-  - **Behavior:** Persists sanitized n8n workflow failure records with `correlation_id`.
+  - **Behavior:** Persists sanitized n8n workflow failure records with `correlation_id` and `notification_status="pending"` (only transitions to `"delivered"` or `"failed"` via `POST /api/automation/executions/{execution_id}/notification` after external webhook delivery is attempted).

@@ -63,4 +63,12 @@ done
 docker compose exec -T n8n n8n list:workflow
 ```
 
-Set `DATAPILOT_API_URL=http://host.docker.internal:8000` (or your HTTPS production URL) and `DATAPILOT_MONITOR_ID=<uuid>` in n8n's environment, attach your HTTP Header Auth credential to the HTTP Request nodes, and activate the workflows.
+Set in n8n's environment (no `DATAPILOT_MONITOR_ID` is needed — `scheduled_metric_investigation.json` queries `GET /api/automation/monitors/due` every minute and evaluates each enabled monitor's `schedule_cron` and IANA `timezone` automatically):
+- `DATAPILOT_API_URL=http://host.docker.internal:8000` (or your HTTPS production URL)
+- `DATAPILOT_FAILURE_WEBHOOK_URL=https://your-alerts-endpoint.example/webhook`
+
+### Credential & Workflow Settings Checklist (User Configuration Required)
+1. **Outbound DataPilot Auth (`httpHeaderAuth`):** Create an HTTP Header Auth credential (`X-Automation-Token: dp_auto_...`) in n8n and attach it to every HTTP Request node targeting DataPilot.
+2. **Incoming Document Webhook Auth (`headerAuth`):** Create a **separate** HTTP Header Auth credential (e.g. `X-Webhook-Secret: <strong-random-secret>`) and assign it to the `Authenticated Document Webhook` node in `document_ingestion.json` so unauthenticated callers cannot trigger uploads.
+3. **Automatic Error Workflow Assignment:** Open `scheduled_metric_investigation.json` and `document_ingestion.json` → **Settings → Error Workflow** → select `DataPilot - Failure Notification` so genuine runtime failures automatically record sanitized errors (`notification_status="pending"`) and send the external alert webhook.
+4. **Activation:** Activate all three workflows in n8n after assigning credentials and error workflow settings.

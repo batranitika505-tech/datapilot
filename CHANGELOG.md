@@ -18,6 +18,13 @@ All notable verified changes to the project are documented in this file.
   - Hardened `document_ingestion.json` with `headerAuth` webhook authentication, `.pdf`/`.txt` validation, and client-supplied `Idempotency-Key`/`X-Request-Id` propagation.
   - Added secret redaction (`dp_auto_...` → `***`), external failure webhook delivery, and separate notification outcome tracking to `failure_notification.json`.
   - Verified actual workflow execution inside the live `n8nio/n8n:1.88.0` container (`n8n execute`), real PostgreSQL 6-worker concurrency, and restart persistence.
+- **Final Source Audit Corrections (P18-01R through P18-07R)**:
+  - Fixed `Increment Poll Counter` in `scheduled_metric_investigation.json` to use `{{ $runIndex + 1 }}` and `.first().json` so `max_polls=15` and 120s timeout are genuinely enforced.
+  - Implemented standard Vixie cron DOM/DOW OR semantics when both fields are restricted in `cron_matches_datetime()`, with DST transition tests (`America/New_York`).
+  - Added `heartbeat_idempotency()`, `_recover_existing_monitor_execution()`, and `_recover_existing_document_execution()` so stale-claim recovery reuses already-persisted executions/documents instead of duplicating side effects.
+  - Fixed `ingest_automation_document()` to return HTTP `422` and persist `AutomationExecution(status="failed")` whenever `Document.status != "ready"`.
+  - Changed `POST /api/automation/failures` to initialize `notification_status="pending"` (not `"delivered"`).
+  - Updated `docs/PHASE18_N8N_SETUP.md` (removed obsolete `DATAPILOT_MONITOR_ID`, documented incoming webhook `headerAuth` and Error Workflow assignment) and `docs/PHASE18_N8N_API_CONTRACT.md`.
 
 ---
 

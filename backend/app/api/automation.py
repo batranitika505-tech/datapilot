@@ -442,7 +442,7 @@ def record_external_workflow_failure(
         trigger_type="webhook",
         correlation_id=(correlation_id or f"fail_{uuid.uuid4().hex[:16]}")[:64],
         status="failed",
-        notification_status="delivered",
+        notification_status="pending",
         error_category=error_category[:64],
         error_message=error_message[:500],
         started_at=now,

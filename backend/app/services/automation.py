@@ -466,12 +466,18 @@ def cron_matches_datetime(schedule_cron: str, dt_utc: datetime, tz_name: str) ->
     if 7 in dows:
         dows.add(0)  # Normalize Sunday=7 -> 0
     py_dow = (local_dt.weekday() + 1) % 7  # Python Mon=0..Sun=6 -> Cron Sun=0..Sat=6
+    dom_restricted = parts[2] != "*"
+    dow_restricted = parts[4] != "*"
+    dom_match = local_dt.day in doms
+    dow_match = py_dow in dows
+    # Standard Vixie cron: if BOTH DOM and DOW are restricted, match either (OR);
+    # otherwise match both (AND).
+    day_match = (dom_match or dow_match) if (dom_restricted and dow_restricted) else (dom_match and dow_match)
     return (
         local_dt.minute in mins
         and local_dt.hour in hours
-        and local_dt.day in doms
         and local_dt.month in months
-        and py_dow in dows
+        and day_match
     )
 
 
@@ -711,6 +717,142 @@ def claim_idempotency(
     )
 
 
+def heartbeat_idempotency(
+    db: Session,
+    *,
+    owner_id: uuid.UUID,
+    operation: str,
+    idempotency_key: str | None,
+) -> None:
+    """Refresh lease timestamp so a long-running legitimate operation is never stolen."""
+    if not idempotency_key or not idempotency_key.strip():
+        return
+    clean_key = idempotency_key.strip()[:160]
+    existing = db.execute(
+        select(AutomationIdempotencyKey)
+        .where(
+            AutomationIdempotencyKey.owner_id == owner_id,
+            AutomationIdempotencyKey.operation == operation,
+            AutomationIdempotencyKey.idempotency_key == clean_key,
+            AutomationIdempotencyKey.status == "in_progress",
+        )
+        .with_for_update()
+    ).scalar_one_or_none()
+    if existing is not None:
+        existing.updated_at = datetime.now(timezone.utc)
+        db.commit()
+
+
+def _recover_existing_monitor_execution(
+    db: Session,
+    *,
+    owner_id: uuid.UUID,
+    idempotency_key: str | None,
+) -> RunMonitorResponse | None:
+    """Before re-running after a stale claim, reuse any already-persisted execution/investigation."""
+    if not idempotency_key or not idempotency_key.strip():
+        return None
+    existing_exec = db.execute(
+        select(AutomationExecution)
+        .where(
+            AutomationExecution.owner_id == owner_id,
+            AutomationExecution.idempotency_key == idempotency_key.strip()[:160],
+            AutomationExecution.monitor_id.is_not(None),
+        )
+        .order_by(AutomationExecution.started_at.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    if existing_exec is None:
+        return None
+    if existing_exec.status == "investigation_running" and existing_exec.investigation_id is None:
+        # Check if still within a reasonable active window
+        started = (
+            existing_exec.started_at
+            if existing_exec.started_at.tzinfo
+            else existing_exec.started_at.replace(tzinfo=timezone.utc)
+        )
+        if (datetime.now(timezone.utc) - started).total_seconds() < settings.AUTOMATION_POLL_TIMEOUT_SECONDS:
+            raise AutomationError(
+                409,
+                "idempotency_in_progress",
+                "An execution for this Idempotency-Key is still running.",
+            )
+        return None
+    if existing_exec.status in {"no_anomaly", "completed", "partial", "failed", "blocked", "unanswerable"} or existing_exec.investigation_id is not None:
+        ver_status = None
+        if existing_exec.investigation_id is not None:
+            latest_ver = db.execute(
+                select(VerificationRun)
+                .where(VerificationRun.investigation_id == existing_exec.investigation_id)
+                .order_by(VerificationRun.verified_at.desc())
+                .limit(1)
+            ).scalar_one_or_none()
+            ver_status = latest_ver.verification_status if latest_ver else None
+        mon = db.get(MetricMonitor, existing_exec.monitor_id) if existing_exec.monitor_id else None
+        return RunMonitorResponse(
+            execution_id=existing_exec.id,
+            monitor_id=existing_exec.monitor_id or uuid.UUID(int=0),
+            correlation_id=existing_exec.correlation_id,
+            status=existing_exec.status,
+            anomaly_detected=bool(existing_exec.anomaly_detected),
+            observed_value=existing_exec.observed_value,
+            baseline_value=existing_exec.baseline_value,
+            threshold_value=existing_exec.threshold_value or 0.0,
+            sample_count=int((existing_exec.evaluation_summary_json or {}).get("sample_count", 0)),
+            comparison_method=str((existing_exec.evaluation_summary_json or {}).get("comparison_method", "upper_threshold")),
+            investigation_id=existing_exec.investigation_id,
+            investigation_status=existing_exec.status if existing_exec.investigation_id else None,
+            verification_status=ver_status,
+            idempotent_replay=True,
+            notification_webhook_url=mon.notification_webhook_url if mon else None,
+            evaluation_summary=existing_exec.evaluation_summary_json or {},
+        )
+    return None
+
+
+def _recover_existing_document_execution(
+    db: Session,
+    *,
+    owner_id: uuid.UUID,
+    idempotency_key: str | None,
+) -> AutomationDocumentIngestResponse | None:
+    """Before re-ingesting after a stale claim, reuse any already-persisted document execution."""
+    if not idempotency_key or not idempotency_key.strip():
+        return None
+    existing_exec = db.execute(
+        select(AutomationExecution)
+        .where(
+            AutomationExecution.owner_id == owner_id,
+            AutomationExecution.idempotency_key == idempotency_key.strip()[:160],
+            AutomationExecution.document_id.is_not(None),
+        )
+        .order_by(AutomationExecution.started_at.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    if existing_exec is None or existing_exec.document_id is None:
+        return None
+    from app.models.document import Document
+
+    doc = db.get(Document, existing_exec.document_id)
+    if doc is None:
+        return None
+    if doc.status != "ready":
+        raise AutomationError(
+            422,
+            existing_exec.error_category or "document_ingestion_failed",
+            existing_exec.error_message or doc.error_message or "Document ingestion failed.",
+        )
+    return AutomationDocumentIngestResponse(
+        execution_id=existing_exec.id,
+        correlation_id=existing_exec.correlation_id,
+        status="completed",
+        document_id=doc.id,
+        filename=doc.original_filename,
+        chunk_count=doc.chunk_count,
+        idempotent_replay=True,
+    )
+
+
 def complete_idempotency(
     db: Session,
     *,
@@ -834,6 +976,23 @@ def run_metric_monitor(
     )
     if replayed is not None:
         return RunMonitorResponse.model_validate(replayed)
+
+    # Crash-safe recovery: if a prior attempt already persisted an execution/investigation
+    # before dying prior to complete_idempotency(), reuse it instead of duplicating side effects.
+    recovered_exec = _recover_existing_monitor_execution(
+        db, owner_id=owner_id, idempotency_key=idempotency_key
+    )
+    if recovered_exec is not None:
+        complete_idempotency(
+            db,
+            owner_id=owner_id,
+            operation="run_monitor",
+            idempotency_key=idempotency_key,
+            request_hash=req_hash,
+            response_status=200,
+            response_body=recovered_exec.model_dump(mode="json", exclude={"idempotent_replay"}),
+        )
+        return recovered_exec
 
     started_at = datetime.now(timezone.utc)
     correlation_id = payload.correlation_id or f"corr_{uuid.uuid4().hex[:16]}"
@@ -992,6 +1151,12 @@ def run_metric_monitor(
             .replace("{observed_value}", f"{observed:.4g}")
             .replace("{baseline_value}", f"{baseline:.4g}" if baseline is not None else "N/A")
             .replace("{threshold_value}", f"{monitor.threshold_value:.4g}")
+        )
+        heartbeat_idempotency(
+            db,
+            owner_id=owner_id,
+            operation="run_monitor",
+            idempotency_key=idempotency_key,
         )
         inv_res = orchestrate_investigation(
             db,
@@ -1173,6 +1338,22 @@ def ingest_automation_document(
     if replayed is not None:
         return AutomationDocumentIngestResponse.model_validate(replayed)
 
+    # Crash-safe recovery: reuse existing document execution if prior attempt crashed post-commit
+    recovered_doc = _recover_existing_document_execution(
+        db, owner_id=owner_id, idempotency_key=idempotency_key
+    )
+    if recovered_doc is not None:
+        complete_idempotency(
+            db,
+            owner_id=owner_id,
+            operation="ingest_document",
+            idempotency_key=idempotency_key,
+            request_hash=req_hash,
+            response_status=201,
+            response_body=recovered_doc.model_dump(mode="json", exclude={"idempotent_replay"}),
+        )
+        return recovered_doc
+
     started_at = datetime.now(timezone.utc)
     correlation_id = f"doc_{uuid.uuid4().hex[:16]}"
     try:
@@ -1183,6 +1364,38 @@ def ingest_automation_document(
             embedding_provider=embedding_provider,
             owner_id=owner_id,
         )
+        if doc.status != "ready":
+            if getattr(doc, "extraction_status", None) == "failed":
+                err_cat = "document_extraction_failed"
+            elif getattr(doc, "embedding_status", None) == "failed":
+                err_cat = "document_embedding_failed"
+            else:
+                err_cat = "document_ingestion_failed"
+            err_msg = getattr(doc, "error_message", None) or f"Document processing ended with status '{doc.status}'."
+            execution = AutomationExecution(
+                owner_id=owner_id,
+                credential_id=credential_id,
+                workflow_name="document_ingestion",
+                trigger_type="webhook",
+                idempotency_key=idempotency_key,
+                correlation_id=correlation_id,
+                status="failed",
+                document_id=doc.id,
+                notification_status="not_configured",
+                error_category=err_cat,
+                error_message=err_msg[:500],
+                started_at=started_at,
+                completed_at=datetime.now(timezone.utc),
+                duration_ms=int((datetime.now(timezone.utc) - started_at).total_seconds() * 1000),
+            )
+            db.add(execution)
+            db.commit()
+            db.refresh(execution)
+            release_idempotency(
+                db, owner_id=owner_id, operation="ingest_document", idempotency_key=idempotency_key
+            )
+            raise AutomationError(422, err_cat, err_msg)
+
         execution = AutomationExecution(
             owner_id=owner_id,
             credential_id=credential_id,
@@ -1219,6 +1432,8 @@ def ingest_automation_document(
             response_body=resp.model_dump(mode="json"),
         )
         return resp
+    except AutomationError:
+        raise
     except Exception:
         release_idempotency(db, owner_id=owner_id, operation="ingest_document", idempotency_key=idempotency_key)
         raise

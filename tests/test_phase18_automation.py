@@ -556,11 +556,25 @@ class TestPhase18AutomationAPIAndE2E(unittest.TestCase, DatasetAPITestBase):
             server.server_close()
 
     def test_cron_timezone_due_monitors_and_atomic_pg_concurrency(self):
-        # 1. Cron + timezone evaluation
+        # 1. Cron + timezone evaluation (including standard Vixie DOM/DOW OR semantics & DST)
         dt_utc = datetime(2026, 12, 31, 2, 30, tzinfo=timezone.utc)  # 08:00 Asia/Kolkata
         self.assertTrue(cron_matches_datetime("30 2 * * *", dt_utc, "UTC"))
         self.assertTrue(cron_matches_datetime("0 8 * * *", dt_utc, "Asia/Kolkata"))
         self.assertFalse(cron_matches_datetime("0 8 * * *", dt_utc, "UTC"))
+
+        # Both DOM and DOW restricted -> OR semantics (2026-12-31 is Thursday=4, day 31)
+        self.assertTrue(cron_matches_datetime("30 2 31 * 1", dt_utc, "UTC"))   # DOM matches, DOW doesn't -> True
+        self.assertTrue(cron_matches_datetime("30 2 15 * 4", dt_utc, "UTC"))   # DOW matches, DOM doesn't -> True
+        self.assertFalse(cron_matches_datetime("30 2 15 * 1", dt_utc, "UTC"))  # Neither matches -> False
+        # One wildcard -> AND semantics
+        self.assertTrue(cron_matches_datetime("30 2 31 * *", dt_utc, "UTC"))
+        self.assertFalse(cron_matches_datetime("30 2 15 * *", dt_utc, "UTC"))
+        # DST transition in America/New_York (2026-03-08 02:00 EST -> 03:00 EDT)
+        pre_dst_utc = datetime(2026, 3, 8, 6, 30, tzinfo=timezone.utc)   # 01:30 EST
+        post_dst_utc = datetime(2026, 3, 8, 7, 30, tzinfo=timezone.utc)  # 03:30 EDT
+        self.assertTrue(cron_matches_datetime("30 1 * * *", pre_dst_utc, "America/New_York"))
+        self.assertTrue(cron_matches_datetime("30 3 * * *", post_dst_utc, "America/New_York"))
+        self.assertFalse(cron_matches_datetime("30 2 * * *", post_dst_utc, "America/New_York"))
 
         # Invalid cron / timezone rejected (400)
         bad_cron = self.client.post(
@@ -645,18 +659,35 @@ class TestPhase18AutomationAPIAndE2E(unittest.TestCase, DatasetAPITestBase):
 
         self.assertEqual(outcomes.count("created"), 1, f"Expected exactly 1 creation, got {outcomes}")
 
-        # Verify stale in_progress crash recovery
-        stale_key = f"stale-{uuid.uuid4().hex[:8]}"
+        # Verify stale in_progress crash recovery returns EXISTING execution (no duplicate side effect)
+        crash_key = f"crash-{uuid.uuid4().hex[:8]}"
         with self.TestingSessionLocal() as db:
             req_hash = automation_service._canonical_request_hash(
                 {"monitor_id": str(mon_id), "trigger_type": "schedule", "workflow_name": "scheduled_metric_investigation"}
             )
             old_ts = datetime.now(timezone.utc) - timedelta(hours=1)
+            existing_exec = AutomationExecution(
+                owner_id=self.test_user_id,
+                monitor_id=mon_id,
+                workflow_name="scheduled_metric_investigation",
+                trigger_type="schedule",
+                idempotency_key=crash_key,
+                correlation_id=f"corr_{uuid.uuid4().hex[:12]}",
+                status="no_anomaly",
+                anomaly_detected=False,
+                observed_value=40.0,
+                threshold_value=99.0,
+                notification_status="not_configured",
+                started_at=old_ts,
+                completed_at=old_ts,
+                duration_ms=5,
+            )
+            db.add(existing_exec)
             db.add(
                 AutomationIdempotencyKey(
                     owner_id=self.test_user_id,
                     operation="run_monitor",
-                    idempotency_key=stale_key,
+                    idempotency_key=crash_key,
                     request_hash=req_hash,
                     status="in_progress",
                     response_status=0,
@@ -673,10 +704,76 @@ class TestPhase18AutomationAPIAndE2E(unittest.TestCase, DatasetAPITestBase):
                 owner_id=self.test_user_id,
                 credential_id=None,
                 payload=RunMonitorRequest(trigger_type="schedule"),
-                idempotency_key=stale_key,
+                idempotency_key=crash_key,
             )
             self.assertEqual(recovered.status, "no_anomaly")
-            self.assertFalse(recovered.idempotent_replay)
+            self.assertEqual(recovered.execution_id, existing_exec.id)
+            self.assertTrue(recovered.idempotent_replay)
+
+        # P18-04R: Failed document processing must return 422 and persist status='failed'
+        from app.models.document import Document
+
+        fake_doc_id = uuid.uuid4()
+        fake_failed_doc = Document(
+            id=fake_doc_id,
+            owner_id=self.test_user_id,
+            original_filename=f"broken_{fake_doc_id.hex[:8]}.pdf",
+            storage_key=f"broken_{fake_doc_id.hex[:8]}.pdf",
+            mime_type="application/pdf",
+            file_extension=".pdf",
+            file_size_bytes=128,
+            checksum_sha256="a" * 64,
+            version=1,
+            title="Broken Doc",
+            status="failed",
+            extraction_status="failed",
+            embedding_status="pending",
+            error_message="PDF extraction failed",
+        )
+        with self.TestingSessionLocal() as db:
+            db.add(fake_failed_doc)
+            db.commit()
+        try:
+            with self.TestingSessionLocal() as db:
+                bound_doc = db.get(Document, fake_doc_id)
+                with patch.object(
+                    automation_service, "upload_and_ingest_document", return_value=bound_doc
+                ):
+                    with self.assertRaises(AutomationError) as ctx:
+                        automation_service.ingest_automation_document(
+                            db,
+                            upload_file=type("F", (), {"filename": "broken.pdf", "file": BytesIO(b"%PDF-broken")})(),
+                            title="Broken Doc",
+                            owner_id=self.test_user_id,
+                            credential_id=None,
+                            idempotency_key=f"fail-doc-svc-{uuid.uuid4().hex[:6]}",
+                        )
+                    self.assertEqual(ctx.exception.status_code, 422)
+                    self.assertEqual(ctx.exception.category, "document_extraction_failed")
+        finally:
+            with self.TestingSessionLocal() as db:
+                db.query(AutomationExecution).filter(
+                    AutomationExecution.document_id == fake_doc_id
+                ).delete(synchronize_session=False)
+                db.query(Document).filter(Document.id == fake_doc_id).delete(
+                    synchronize_session=False
+                )
+                db.commit()
+
+        # P18-05R: POST /api/automation/failures initializes notification_status='pending'
+        fail_res = self.client.post(
+            "/api/automation/failures",
+            headers={"X-Automation-Token": tok},
+            data={
+                "workflow_name": "scheduled_metric_investigation",
+                "error_category": "n8n_workflow_failure",
+                "error_message": "Simulated workflow error",
+                "correlation_id": f"corr_fail_{uuid.uuid4().hex[:8]}",
+            },
+        )
+        self.assertEqual(fail_res.status_code, 201, fail_res.text)
+        self.assertEqual(fail_res.json()["status"], "failed")
+        self.assertEqual(fail_res.json()["notification_status"], "pending")
 
 
 class TestPhase18LiveN8nContainer(unittest.TestCase, DatasetAPITestBase):
@@ -748,9 +845,13 @@ class TestPhase18LiveN8nContainer(unittest.TestCase, DatasetAPITestBase):
         cls.teardown_test_database()
 
     def test_live_n8n_workflow_execution_and_restart_persistence(self):
-        # 1. Verify workflow JSON structure & import all 3 workflows into live n8n
+        # 1. Verify workflow JSON structure (including $runIndex + 1 polling counter) & import all 3 workflows
         workflow_files = sorted((ROOT_DIR / "n8n" / "workflows").glob("*.json"))
         self.assertEqual(len(workflow_files), 3)
+        sched_wf = json.loads((ROOT_DIR / "n8n" / "workflows" / "scheduled_metric_investigation.json").read_text())
+        inc_node = [n for n in sched_wf["nodes"] if n["name"] == "Increment Poll Counter"][0]
+        poll_expr = inc_node["parameters"]["assignments"]["assignments"][0]["value"]
+        self.assertIn("$runIndex + 1", poll_expr)
 
         # 2. Start local webhook receiver & live uvicorn DataPilot server reachable from container via host.docker.internal
         received_reports: list[dict] = []

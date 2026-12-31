@@ -274,25 +274,25 @@
             {
               "id": "inc-poll-count",
               "name": "poll_count",
-              "value": "={{ ($('Init Bounded Poll State').item.json.poll_count || 0) + 1 }}",
+              "value": "={{ $runIndex + 1 }}",
               "type": "number"
             },
             {
               "id": "keep-poll-start",
               "name": "poll_started_ms",
-              "value": "={{ $('Init Bounded Poll State').item.json.poll_started_ms }}",
+              "value": "={{ $('Init Bounded Poll State').first().json.poll_started_ms }}",
               "type": "number"
             },
             {
               "id": "keep-max-polls",
               "name": "max_polls",
-              "value": "={{ $('Init Bounded Poll State').item.json.max_polls }}",
+              "value": "={{ $('Init Bounded Poll State').first().json.max_polls }}",
               "type": "number"
             },
             {
               "id": "keep-max-poll-ms",
               "name": "max_poll_ms",
-              "value": "={{ $('Init Bounded Poll State').item.json.max_poll_ms }}",
+              "value": "={{ $('Init Bounded Poll State').first().json.max_poll_ms }}",
               "type": "number"
             }
           ]
