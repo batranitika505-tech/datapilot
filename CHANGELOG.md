@@ -4,6 +4,16 @@ All notable verified changes to the project are documented in this file.
 
 ---
 
+## [Phase 18 Completed — n8n Automation Integration] — 2026-12-31
+
+### Added & Verified
+- **n8n Infrastructure (`04f50ae`)**: Added pinned `n8nio/n8n:1.88.0` to `docker-compose.yml` (`127.0.0.1:5678`, persistent `n8n_data` volume, `N8N_ENCRYPTION_KEY`, `/healthz` healthcheck), `.env.example`, and `docs/PHASE18_N8N_INTEGRATION_DESIGN.md`.
+- **Machine Auth, Models, Migration & APIs (`868dc89`, `180fdd9`)**: Added `automation_credentials`, `metric_monitors`, `automation_idempotency_keys`, and `automation_executions` via Alembic `8eba7e809295_add_phase_18_automation_tables.py`; implemented SHA-256 scoped `dp_auto_...` machine credentials, rotation/revocation/expiry, `MetricMonitor` bounded read-only SQL evaluation, Phase 12+14 investigation trigger & verified report retrieval, durable PostgreSQL idempotency (`200` replay & `409` conflict), SSRF-checked webhook URLs, document ingestion, and execution history in `backend/app/services/automation.py` and `backend/app/api/automation.py`.
+- **Workflows & Frontend Console (`5b97c85`)**: Added 3 importable workflows (`n8n/workflows/{scheduled_metric_investigation,document_ingestion,failure_notification}.json`) and Next.js `/automation` console (`frontend/src/app/automation/page.tsx`, `frontend/src/lib/api/automation.ts`).
+- **Verification (`180fdd9`)**: Added `tests/test_phase18_automation.py` (unit, SSRF, credential security/IDOR, real PostgreSQL `no_anomaly` & qualifying anomaly E2E with real local HTTP webhook delivery, durable idempotency, document ingestion, and live `datapilot-n8n` container import + restart persistence). Full regression suite: `262` backend tests run (`260` passed, `0` failed, `2` optional live OpenAI skipped), `alembic check` clean, `compileall` clean, frontend `21/21` Vitest + `next lint` + `tsc --noEmit` + `next build` passed.
+
+---
+
 ## [Phase 16 Completion — Redis-Backed Distributed Rate Limiting] — 2026-12-31
 
 ### Added & Verified

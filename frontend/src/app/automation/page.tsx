@@ -139,7 +139,7 @@ export default function AutomationPage() {
       ) : null}
 
       {loading ? (
-        <LoadingState message="Loading automation credentials, monitors, and execution history..." />
+        <LoadingState label="Loading automation credentials, monitors, and execution history..." />
       ) : (
         <div className="space-y-6">
           {/* Machine Credentials */}

@@ -2,9 +2,9 @@
 
 **Project Name:** DataPilot AI
 **Product Purpose:** Evidence-driven AI data investigation platform (`Question → Plan → Query and retrieve → Analyze → Verify → Explain`)
-**Current Phase:** Phase 17 — Evaluation, Reliability, Benchmarking and Quality Assurance (Completed; Live OpenAI Pending Billing)
-**Current Milestone:** Phases 1–17 Implemented & Verified; Live OpenAI Pending Billing
-**Overall Progress:** Phases 1–17 Implemented & Verified (30-Case Benchmark + Reliability Suite + Phase 16 Auth/RBAC + Next.js Frontend + PostgreSQL/pgvector)
+**Current Phase:** Phase 18 — n8n Automation Integration (Completed; Live OpenAI Pending Billing)
+**Current Milestone:** Phases 1–18 Implemented & Verified; Live OpenAI Pending Billing
+**Overall Progress:** Phases 1–18 Implemented & Verified (PostgreSQL/pgvector + Redis Rate Limiting + n8n Automation + Next.js Frontend)
 **Last Updated:** 2026-12-31
 
 ---
@@ -30,6 +30,7 @@
 | Phase 15 | Complete Frontend | Implemented & Tested (Live OpenAI Pending Billing) | Next.js 15 + React 19 + TypeScript + Tailwind CSS + Recharts application in `frontend/` covering Overview (`/`), Investigations (`/investigations`, `/investigations/[id]` with 7 tabs & "Why do you believe this?" drawer), Data Sources (`/data-sources`), Documents (`/documents`), Query History (`/history`), and Analysis (`/analysis`). |
 | Phase 16 | Authentication, Authorization, User Ownership & Operational Security | Completed & Audited | Scrypt password hashing, HttpOnly session cookies + CSRF double-submit + Bearer auth, RBAC (`admin`, `analyst`, `viewer`), `owner_id` multi-user isolation across all 11 top-level resource tables (`3574526b3a92`), transaction-safe admin lockout protection (`692ae5e`), atomic Redis Lua sliding-window distributed rate limiting (`e63d84a`, `docker-compose.yml` `redis:7.4.2-alpine`, HTTP 503 fail-closed in production, `/health/ready`), automated backup/restore (`cef0b7e`), audit logging, `bootstrap_admin.py`, frontend login/register/reset/admin UI, and 2-user IDOR/nested-resource/RBAC/Redis/migration test suite. |
 | Phase 17 | Evaluation, Reliability, Benchmarking and Quality Assurance | Completed & Audited (Live OpenAI Pending Billing) | Versioned 30-case benchmark across 10 categories (`backend/app/evaluation/`), independent Python fixture ground truth, AST structural match/tolerance/retrieval/citation/deterministic-faithfulness/chart/latency/token-cost metrics, CLI (`app.evaluation.cli`), preserved `baseline_mock` + `baseline_mock_v2` JSON/MD reports, hybrid `pgvector`+FTS+rerank+threshold retrieval (`P@3=0.3555`, `PAR@3=0.8611`, `R@3=0.9056`, `MRR=1.0`, `No-Answer Rejection=100%` in `retrieval_final_audit`), and 17 focused Phase 17 tests. |
+| Phase 18 | n8n Automation Integration | Completed & Audited (Live OpenAI Pending Billing) | Pinned `n8nio/n8n:1.88.0` Docker Compose setup (`n8n_data` volume, `/healthz`), SHA-256 scoped machine credentials (`dp_auto_...`, rotation/revocation/expiry), `MetricMonitor` bounded SQL evaluation, Phase 12+14 investigation trigger & report retrieval, durable PostgreSQL idempotency, `AutomationExecution` observability, 3 importable workflows (`n8n/workflows/*.json`), `/automation` Next.js console, and live PostgreSQL + Redis + n8n container tests. |
 
 ---
 
