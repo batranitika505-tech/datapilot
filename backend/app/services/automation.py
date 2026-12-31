@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import logging
 import re
 import secrets
 import socket
@@ -45,7 +46,11 @@ from app.services.connection import get_connection
 from app.services.document_ingestion import upload_and_ingest_document
 from app.services.embedding_service import EmbeddingProvider
 from app.services.investigation_executor import orchestrate_investigation
-from app.services.query_execution import execute_query
+from app.services.query_execution import (
+    QueryConfigurationError,
+    QueryExecutionError,
+    execute_query,
+)
 from app.services.security import record_audit_event
 
 _IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,119}$")
@@ -59,6 +64,7 @@ _AGG_SQL = {
     "min": "MIN",
     "max": "MAX",
 }
+logger = logging.getLogger(__name__)
 
 
 class AutomationError(Exception):
@@ -682,17 +688,22 @@ def run_metric_monitor(
             original_question=f"Scheduled metric check: {monitor.metric_name}",
             owner_id=owner_id,
         )
-        if qe.status != "completed" or not qe.result_rows_json:
+        if qe.status != "completed" or not qe.rows:
             raise AutomationError(
                 502,
                 qe.error_category or "query_failed",
                 qe.error_message or "Metric evaluation query failed.",
             )
 
-        row = qe.result_rows_json[0]
-        raw_obs = row.get("observed_val")
-        sample_count = int(row.get("sample_cnt") or 0)
-        raw_base = row.get("baseline_val")
+        row = qe.rows[0]
+        if isinstance(row, dict):
+            raw_obs = row.get("observed_val")
+            sample_count = int(row.get("sample_cnt") or 0)
+            raw_base = row.get("baseline_val")
+        else:
+            raw_obs = row[0] if len(row) > 0 else None
+            sample_count = int(row[1] or 0) if len(row) > 1 else 0
+            raw_base = row[2] if len(row) > 2 else None
 
         if sample_count < monitor.min_samples or raw_obs is None:
             execution.status = "failed"
@@ -787,6 +798,13 @@ def run_metric_monitor(
         execution.duration_ms = int((execution.completed_at - started_at).total_seconds() * 1000)
         db.commit()
 
+        latest_ver = db.execute(
+            select(VerificationRun)
+            .where(VerificationRun.investigation_id == inv_res.investigation_id)
+            .order_by(VerificationRun.verified_at.desc())
+            .limit(1)
+        ).scalar_one_or_none()
+
         resp = RunMonitorResponse(
             execution_id=execution.id,
             monitor_id=monitor.id,
@@ -800,7 +818,7 @@ def run_metric_monitor(
             comparison_method=monitor.comparison_method,
             investigation_id=inv_res.investigation_id,
             investigation_status=inv_res.status,
-            verification_status=inv_res.verification_status,
+            verification_status=latest_ver.verification_status if latest_ver else None,
             notification_webhook_url=monitor.notification_webhook_url,
             evaluation_summary=execution.evaluation_summary_json,
         )
@@ -814,6 +832,14 @@ def run_metric_monitor(
             response_body=resp.model_dump(mode="json"),
         )
         return resp
+    except (QueryConfigurationError, QueryExecutionError) as exc:
+        execution.status = "failed"
+        execution.error_category = exc.category
+        execution.error_message = exc.message
+        execution.completed_at = datetime.now(timezone.utc)
+        execution.duration_ms = int((execution.completed_at - started_at).total_seconds() * 1000)
+        db.commit()
+        raise AutomationError(422, exc.category, exc.message) from exc
     except AutomationError as exc:
         if execution.status == "investigation_running":
             execution.status = "failed"
@@ -824,6 +850,7 @@ def run_metric_monitor(
             db.commit()
         raise
     except Exception as exc:
+        logger.exception("Automation execution failed correlation_id=%s", correlation_id)
         execution.status = "failed"
         execution.error_category = "internal_error"
         execution.error_message = "Automation execution failed."
@@ -846,7 +873,7 @@ def get_automation_investigation_report(
     latest_ver = db.execute(
         select(VerificationRun)
         .where(VerificationRun.investigation_id == inv.id)
-        .order_by(VerificationRun.created_at.desc())
+        .order_by(VerificationRun.verified_at.desc())
         .limit(1)
     ).scalar_one_or_none()
 
@@ -862,24 +889,28 @@ def get_automation_investigation_report(
         ).scalars().all()
     )
 
+    report_data = inv.report_payload_json or {}
+    summary = report_data.get("summary") or report_data.get("answer") or report_data.get("explanation")
+    limitations = list(report_data.get("limitations") or [])
+
     return AutomationReportResponse(
         investigation_id=inv.id,
         status=inv.status,
         is_terminal=inv.status in _TERMINAL_INVESTIGATION_STATUSES,
-        question=inv.original_question,
-        summary=inv.final_summary,
-        verification_status=latest_ver.overall_status if latest_ver else None,
+        question=inv.original_question or inv.title,
+        summary=summary,
+        verification_status=latest_ver.verification_status if latest_ver else None,
         findings=[
             {
                 "id": str(f.id),
-                "claim": f.claim_text,
+                "claim": f.finding_text,
                 "verification_status": f.verification_status,
-                "confidence": f.confidence_level,
+                "confidence": f.confidence,
             }
             for f in findings
         ],
         evidence_count=evidence_count,
-        limitations=list(inv.limitations_json or []),
+        limitations=limitations,
         report_path=f"/investigations/{inv.id}",
     )
 
