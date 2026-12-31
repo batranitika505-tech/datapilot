@@ -19,17 +19,23 @@
 
 All machine endpoints enforce Redis-backed rate limiting (`429` + `Retry-After`, `503` fail-closed when Redis unavailable), constant-time SHA-256 token verification, expiry/revocation checks, required scopes, and strict `owner_id` ownership.
 
+- `GET /api/automation/monitors/due`
+  - **Scopes:** `automation:execute`, `investigations:create`
+  - **Behavior:** Evaluates each enabled `MetricMonitor`'s 5-field `schedule_cron` in its configured IANA `timezone`, skips monitors already run in the current minute, and returns deterministic `idempotency_key` (`sched:<monitor_id>:<YYYYMMDDTHHMM>`).
 - `POST /api/automation/run-monitor/{monitor_id}`
   - **Scopes:** `automation:execute`, `investigations:create`
-  - **Headers:** `Idempotency-Key` (optional; replays identical `request_hash` with `idempotent_replay=true`, rejects mismatched payload with `409`)
+  - **Headers:** `Idempotency-Key` (optional; atomic PostgreSQL claim via `INSERT ... ON CONFLICT DO NOTHING` + `FOR UPDATE`, `status="in_progress"|"completed"`, stale claim recovery; replays identical `request_hash` with `idempotent_replay=true`, rejects mismatched payload or in-progress duplicate with `409`)
   - **Behavior:** Evaluates bounded read-only SQL aggregation via Phase 5 `execute_query`. Returns `status="no_anomaly"` (`anomaly_detected=false`) if normal, or triggers Phase 12 `orchestrate_investigation()` + Phase 14 verification and returns `investigation_id`, `investigation_status`, and `verification_status`.
 - `GET /api/automation/investigations/{investigation_id}/report`
   - **Scopes:** `investigations:read`, `reports:read`
   - **Behavior:** Returns `is_terminal`, `status`, `question`, `summary`, `verification_status`, `findings`, `evidence_count`, `limitations`, and `report_path`.
 - `POST /api/automation/documents` (`201`)
   - **Scopes:** `documents:create`
-  - **Headers:** `Idempotency-Key` (optional)
+  - **Headers:** `Idempotency-Key` (optional; canonical request hash includes uploaded file **SHA-256 content hash** alongside filename and title, preventing duplicate ingestion on retry and returning `409` if different bytes reuse the same key)
   - **Body:** `multipart/form-data` (`file` `.pdf`/`.txt`, optional `title`), delegated to Phase 10 `upload_and_ingest_document()`.
+- `POST /api/automation/executions/{execution_id}/polling-timeout`
+  - **Scopes:** `automation:execute`
+  - **Body:** `{ "poll_attempts": int, "elapsed_seconds": int, "error_message": str }` — records bounded polling exhaustion (`status="timed_out"`, `error_category="polling_timeout"`).
 - `POST /api/automation/executions/{execution_id}/notification`
   - **Scopes:** `automation:execute`
   - **Body:** `{ "notification_status": "delivered" | "failed", "retry_count": int, "error_category": str?, "error_message": str? }` — updates notification outcome without overwriting completed investigation status.
