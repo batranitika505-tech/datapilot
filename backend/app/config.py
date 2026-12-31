@@ -94,6 +94,11 @@ class Settings(BaseSettings):
     # Phase 12 Investigation Lease & Crash Recovery
     INVESTIGATION_LEASE_TTL_SECONDS: int = Field(default=60, ge=5, le=3600)
 
+    # Phase 18 n8n Automation Integration
+    AUTOMATION_IDEMPOTENCY_TTL_HOURS: int = Field(default=24, ge=1, le=720)
+    AUTOMATION_POLL_TIMEOUT_SECONDS: int = Field(default=120, ge=5, le=1800)
+    AUTOMATION_ALLOW_LOCALHOST_WEBHOOKS: bool = False
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

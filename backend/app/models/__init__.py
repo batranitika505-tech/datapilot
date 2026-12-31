@@ -1,5 +1,11 @@
 from app.models.analysis_run import AnalysisRun
 from app.models.auth import PasswordResetToken, SecurityAuditLog, User, UserSession
+from app.models.automation import (
+    AutomationCredential,
+    AutomationExecution,
+    AutomationIdempotencyKey,
+    MetricMonitor,
+)
 from app.models.combined_investigation import CombinedInvestigation
 from app.models.connection import DatabaseConnection
 from app.models.dataset import Dataset
@@ -33,6 +39,10 @@ from app.models.semantic import (
 )
 
 __all__ = [
+    "AutomationCredential",
+    "AutomationExecution",
+    "AutomationIdempotencyKey",
+    "MetricMonitor",
     "AnalysisRun",
     "CombinedInvestigation",
     "PasswordResetToken",
