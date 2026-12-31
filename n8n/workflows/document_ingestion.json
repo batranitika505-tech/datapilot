@@ -6,14 +6,44 @@
       "parameters": {
         "httpMethod": "POST",
         "path": "datapilot-document-ingest",
+        "authentication": "headerAuth",
         "responseMode": "lastNode",
         "options": {}
       },
       "id": "doc-webhook-trigger",
-      "name": "Document Webhook Trigger",
+      "name": "Authenticated Document Webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
       "position": [200, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-doc-ext",
+              "leftValue": "={{ String($binary?.data?.fileName || '').toLowerCase().endsWith('.pdf') || String($binary?.data?.fileName || '').toLowerCase().endsWith('.txt') }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "validate-doc-input",
+      "name": "Validate PDF or TXT Input",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [420, 300]
     },
     {
       "parameters": {
@@ -26,7 +56,7 @@
           "parameters": [
             {
               "name": "Idempotency-Key",
-              "value": "=doc-{{ $execution.id }}"
+              "value": "={{ $json.headers?.['idempotency-key'] || $json.headers?.['x-request-id'] || ('doc-' + $execution.id) }}"
             }
           ]
         },
@@ -53,15 +83,31 @@
       "name": "Upload & Index in DataPilot",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [460, 300],
+      "position": [680, 220],
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "errorMessage": "Unsupported or missing document file; only .pdf and .txt uploads are permitted."
+      },
+      "id": "reject-invalid-doc",
+      "name": "Reject Unsupported Document",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [680, 420]
     }
   ],
   "connections": {
-    "Document Webhook Trigger": {
-      "main": [[{ "node": "Upload & Index in DataPilot", "type": "main", "index": 0 }]]
+    "Authenticated Document Webhook": {
+      "main": [[{ "node": "Validate PDF or TXT Input", "type": "main", "index": 0 }]]
+    },
+    "Validate PDF or TXT Input": {
+      "main": [
+        [{ "node": "Upload & Index in DataPilot", "type": "main", "index": 0 }],
+        [{ "node": "Reject Unsupported Document", "type": "main", "index": 0 }]
+      ]
     }
   },
   "settings": {

@@ -228,3 +228,27 @@ class AutomationDocumentIngestResponse(BaseModel):
     filename: str
     chunk_count: int
     idempotent_replay: bool = False
+
+
+class DueMonitorItem(BaseModel):
+    monitor_id: uuid.UUID
+    name: str
+    metric_name: str
+    schedule_cron: str
+    timezone: str
+    idempotency_key: str
+    notification_webhook_url: str | None = None
+
+
+class DueMonitorListResponse(BaseModel):
+    checked_at_utc: datetime
+    items: list[DueMonitorItem]
+
+
+class PollingTimeoutRequest(BaseModel):
+    poll_attempts: int = Field(default=1, ge=1, le=500)
+    elapsed_seconds: int = Field(default=0, ge=0, le=86400)
+    error_message: str = Field(
+        default="Investigation polling exceeded maximum attempts or timeout.",
+        max_length=500,
+    )

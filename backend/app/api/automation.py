@@ -22,10 +22,12 @@ from app.schemas.automation import (
     AutomationExecutionListResponse,
     AutomationExecutionResponse,
     AutomationReportResponse,
+    DueMonitorListResponse,
     MetricMonitorCreateRequest,
     MetricMonitorResponse,
     MetricMonitorUpdateRequest,
     NotificationOutcomeRequest,
+    PollingTimeoutRequest,
     RunMonitorRequest,
     RunMonitorResponse,
 )
@@ -279,6 +281,18 @@ def get_execution(
 # ---------------------------------------------------------------------------
 
 
+@router.get("/monitors/due", response_model=DueMonitorListResponse)
+def list_due_monitors(
+    auth: tuple[User, AutomationCredential] = Depends(
+        _require_machine_credential(["automation:execute", "investigations:create"])
+    ),
+    db: Session = Depends(get_db),
+):
+    user, _ = auth
+    checked_at, items = automation_service.get_due_metric_monitors(db, owner_id=user.id)
+    return DueMonitorListResponse(checked_at_utc=checked_at, items=items)
+
+
 @router.post("/run-monitor/{monitor_id}", response_model=RunMonitorResponse)
 def run_monitor(
     monitor_id: uuid.UUID,
@@ -374,6 +388,28 @@ def record_notification_outcome(
     user, _ = auth
     try:
         rec = automation_service.record_notification_outcome(
+            db,
+            execution_id=execution_id,
+            owner_id=user.id,
+            payload=payload,
+        )
+        return AutomationExecutionResponse.model_validate(rec)
+    except AutomationError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
+
+@router.post("/executions/{execution_id}/polling-timeout", response_model=AutomationExecutionResponse)
+def record_polling_timeout_endpoint(
+    execution_id: uuid.UUID,
+    payload: PollingTimeoutRequest,
+    auth: tuple[User, AutomationCredential] = Depends(
+        _require_machine_credential(["automation:execute"])
+    ),
+    db: Session = Depends(get_db),
+):
+    user, _ = auth
+    try:
+        rec = automation_service.record_polling_timeout(
             db,
             execution_id=execution_id,
             owner_id=user.id,

@@ -16,8 +16,10 @@ from urllib.parse import urlparse
 import uuid
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.config import settings
 from app.models.auth import User
@@ -35,9 +37,11 @@ from app.schemas.automation import (
     AutomationCredentialCreateRequest,
     AutomationDocumentIngestResponse,
     AutomationReportResponse,
+    DueMonitorItem,
     MetricMonitorCreateRequest,
     MetricMonitorUpdateRequest,
     NotificationOutcomeRequest,
+    PollingTimeoutRequest,
     RunMonitorRequest,
     RunMonitorResponse,
 )
@@ -391,6 +395,86 @@ def _validate_monitor_target(
             raise AutomationError(400, "invalid_metric", f"Time column '{time_column}' not found in '{schema_name}.{table_name}'.")
 
 
+def _parse_cron_field(expr: str, min_val: int, max_val: int, field_name: str) -> set[int]:
+    values: set[int] = set()
+    for part in expr.split(","):
+        part = part.strip()
+        if not part:
+            raise AutomationError(400, "invalid_schedule", f"Empty segment in cron {field_name} field.")
+        step = 1
+        if "/" in part:
+            base, step_str = part.split("/", 1)
+            if not step_str.isdigit() or int(step_str) < 1:
+                raise AutomationError(400, "invalid_schedule", f"Invalid cron step in {field_name}: '{part}'.")
+            step = int(step_str)
+        else:
+            base = part
+
+        if base == "*":
+            start, end = min_val, max_val
+        elif "-" in base:
+            s_str, e_str = base.split("-", 1)
+            if not s_str.isdigit() or not e_str.isdigit():
+                raise AutomationError(400, "invalid_schedule", f"Invalid cron range in {field_name}: '{part}'.")
+            start, end = int(s_str), int(e_str)
+        elif base.isdigit():
+            val = int(base)
+            start, end = (val, max_val) if "/" in part else (val, val)
+        else:
+            raise AutomationError(400, "invalid_schedule", f"Invalid cron token in {field_name}: '{part}'.")
+
+        if start < min_val or end > max_val or start > end:
+            raise AutomationError(400, "invalid_schedule", f"Cron {field_name} out of range [{min_val}..{max_val}].")
+        values.update(range(start, end + 1, step))
+    return values
+
+
+def _validate_cron_and_timezone(schedule_cron: str, tz_name: str) -> tuple[str, str]:
+    cleaned_cron = " ".join((schedule_cron or "").split())
+    parts = cleaned_cron.split(" ")
+    if len(parts) != 5:
+        raise AutomationError(
+            400,
+            "invalid_schedule",
+            "schedule_cron must be a standard 5-field cron expression (minute hour dom month dow).",
+        )
+    _parse_cron_field(parts[0], 0, 59, "minute")
+    _parse_cron_field(parts[1], 0, 23, "hour")
+    _parse_cron_field(parts[2], 1, 31, "day_of_month")
+    _parse_cron_field(parts[3], 1, 12, "month")
+    _parse_cron_field(parts[4], 0, 7, "day_of_week")
+
+    cleaned_tz = (tz_name or "UTC").strip()
+    try:
+        ZoneInfo(cleaned_tz)
+    except ZoneInfoNotFoundError as exc:
+        raise AutomationError(400, "invalid_timezone", f"Unknown IANA timezone '{cleaned_tz}'.") from exc
+    return cleaned_cron, cleaned_tz
+
+
+def cron_matches_datetime(schedule_cron: str, dt_utc: datetime, tz_name: str) -> bool:
+    tz = ZoneInfo(tz_name)
+    local_dt = dt_utc.astimezone(tz)
+    parts = schedule_cron.split(" ")
+    if len(parts) != 5:
+        return False
+    mins = _parse_cron_field(parts[0], 0, 59, "minute")
+    hours = _parse_cron_field(parts[1], 0, 23, "hour")
+    doms = _parse_cron_field(parts[2], 1, 31, "day_of_month")
+    months = _parse_cron_field(parts[3], 1, 12, "month")
+    dows = _parse_cron_field(parts[4], 0, 7, "day_of_week")
+    if 7 in dows:
+        dows.add(0)  # Normalize Sunday=7 -> 0
+    py_dow = (local_dt.weekday() + 1) % 7  # Python Mon=0..Sun=6 -> Cron Sun=0..Sat=6
+    return (
+        local_dt.minute in mins
+        and local_dt.hour in hours
+        and local_dt.day in doms
+        and local_dt.month in months
+        and py_dow in dows
+    )
+
+
 def create_metric_monitor(
     db: Session,
     *,
@@ -407,6 +491,7 @@ def create_metric_monitor(
         time_column=payload.time_column,
     )
     webhook_url = _validate_webhook_url(payload.notification_webhook_url)
+    clean_cron, clean_tz = _validate_cron_and_timezone(payload.schedule_cron, payload.timezone)
     monitor = MetricMonitor(
         owner_id=owner_id,
         connection_id=payload.connection_id,
@@ -424,8 +509,8 @@ def create_metric_monitor(
         direction=payload.direction,
         min_samples=payload.min_samples,
         question_template=payload.question_template.strip(),
-        schedule_cron=payload.schedule_cron.strip(),
-        timezone=payload.timezone.strip(),
+        schedule_cron=clean_cron,
+        timezone=clean_tz,
         notification_webhook_url=webhook_url,
         is_enabled=payload.is_enabled,
     )
@@ -457,11 +542,56 @@ def update_metric_monitor(
     data = payload.model_dump(exclude_unset=True)
     if "notification_webhook_url" in data:
         data["notification_webhook_url"] = _validate_webhook_url(data["notification_webhook_url"])
+    if "schedule_cron" in data or "timezone" in data:
+        next_cron = data.get("schedule_cron", monitor.schedule_cron)
+        next_tz = data.get("timezone", monitor.timezone)
+        clean_cron, clean_tz = _validate_cron_and_timezone(next_cron, next_tz)
+        data["schedule_cron"] = clean_cron
+        data["timezone"] = clean_tz
     for k, v in data.items():
         setattr(monitor, k, v.strip() if isinstance(v, str) else v)
     db.commit()
     db.refresh(monitor)
     return monitor
+
+
+def get_due_metric_monitors(
+    db: Session,
+    *,
+    owner_id: uuid.UUID,
+    now_utc: datetime | None = None,
+) -> tuple[datetime, list[DueMonitorItem]]:
+    ref_utc = (now_utc or datetime.now(timezone.utc)).replace(second=0, microsecond=0)
+    monitors = db.execute(
+        select(MetricMonitor)
+        .where(
+            MetricMonitor.owner_id == owner_id,
+            MetricMonitor.is_enabled.is_(True),
+        )
+        .order_by(MetricMonitor.created_at.asc())
+    ).scalars().all()
+
+    due: list[DueMonitorItem] = []
+    for m in monitors:
+        if not cron_matches_datetime(m.schedule_cron, ref_utc, m.timezone):
+            continue
+        if m.last_run_at is not None:
+            last_min = m.last_run_at.astimezone(timezone.utc).replace(second=0, microsecond=0)
+            if last_min >= ref_utc:
+                continue
+        window_tag = ref_utc.astimezone(ZoneInfo(m.timezone)).strftime("%Y%m%dT%H%M")
+        due.append(
+            DueMonitorItem(
+                monitor_id=m.id,
+                name=m.name,
+                metric_name=m.metric_name,
+                schedule_cron=m.schedule_cron,
+                timezone=m.timezone,
+                idempotency_key=f"sched:{m.id}:{window_tag}",
+                notification_webhook_url=m.notification_webhook_url,
+            )
+        )
+    return ref_utc, due
 
 
 def delete_metric_monitor(
@@ -482,7 +612,7 @@ def delete_metric_monitor(
 # ---------------------------------------------------------------------------
 
 
-def check_idempotency(
+def claim_idempotency(
     db: Session,
     *,
     owner_id: uuid.UUID,
@@ -490,40 +620,98 @@ def check_idempotency(
     idempotency_key: str | None,
     request_payload: dict[str, Any],
 ) -> tuple[str | None, dict[str, Any] | None]:
+    """Atomically reserve an idempotency key in PostgreSQL or return a completed replay."""
     if not idempotency_key or not idempotency_key.strip():
         return None, None
     clean_key = idempotency_key.strip()[:160]
     req_hash = _canonical_request_hash(request_payload)
     now = datetime.now(timezone.utc)
+    expires_at = now + timedelta(hours=settings.AUTOMATION_IDEMPOTENCY_TTL_HOURS)
+    stale_cutoff = now - timedelta(seconds=settings.AUTOMATION_POLL_TIMEOUT_SECONDS + 30)
 
+    ins = (
+        pg_insert(AutomationIdempotencyKey)
+        .values(
+            id=uuid.uuid4(),
+            owner_id=owner_id,
+            operation=operation,
+            idempotency_key=clean_key,
+            request_hash=req_hash,
+            status="in_progress",
+            response_status=0,
+            response_body_json={},
+            expires_at=expires_at,
+            created_at=now,
+            updated_at=now,
+        )
+        .on_conflict_do_nothing(
+            index_elements=["owner_id", "operation", "idempotency_key"]
+        )
+        .returning(AutomationIdempotencyKey.id)
+    )
+    claimed_id = db.execute(ins).scalar_one_or_none()
+    if claimed_id is not None:
+        db.commit()
+        return req_hash, None
+
+    # Conflict: lock existing row with FOR UPDATE so concurrent callers serialize safely
     existing = db.execute(
-        select(AutomationIdempotencyKey).where(
+        select(AutomationIdempotencyKey)
+        .where(
             AutomationIdempotencyKey.owner_id == owner_id,
             AutomationIdempotencyKey.operation == operation,
             AutomationIdempotencyKey.idempotency_key == clean_key,
         )
+        .with_for_update()
     ).scalar_one_or_none()
 
-    if existing is not None:
-        exp = existing.expires_at if existing.expires_at.tzinfo else existing.expires_at.replace(tzinfo=timezone.utc)
-        if exp > now:
-            if existing.request_hash != req_hash:
-                raise AutomationError(
-                    409,
-                    "idempotency_conflict",
-                    "Idempotency-Key was already used with a different request payload.",
-                )
-            replayed = dict(existing.response_body_json)
-            replayed["idempotent_replay"] = True
-            return req_hash, replayed
-        # Expired key can be replaced
-        db.delete(existing)
+    if existing is None:
+        db.rollback()
+        return claim_idempotency(
+            db,
+            owner_id=owner_id,
+            operation=operation,
+            idempotency_key=clean_key,
+            request_payload=request_payload,
+        )
+
+    exp = existing.expires_at if existing.expires_at.tzinfo else existing.expires_at.replace(tzinfo=timezone.utc)
+    upd = existing.updated_at if existing.updated_at.tzinfo else existing.updated_at.replace(tzinfo=timezone.utc)
+
+    # Reclaim expired keys or stale crashed in-progress claims
+    if exp <= now or (existing.status == "in_progress" and upd <= stale_cutoff):
+        existing.request_hash = req_hash
+        existing.status = "in_progress"
+        existing.response_status = 0
+        existing.response_body_json = {}
+        existing.expires_at = expires_at
+        existing.updated_at = now
         db.commit()
+        return req_hash, None
 
-    return req_hash, None
+    if existing.request_hash != req_hash:
+        db.rollback()
+        raise AutomationError(
+            409,
+            "idempotency_conflict",
+            "Idempotency-Key was already used with a different request payload.",
+        )
+
+    if existing.status == "completed":
+        replayed = dict(existing.response_body_json)
+        replayed["idempotent_replay"] = True
+        db.rollback()
+        return req_hash, replayed
+
+    db.rollback()
+    raise AutomationError(
+        409,
+        "idempotency_in_progress",
+        "A request with this Idempotency-Key is currently in progress.",
+    )
 
 
-def persist_idempotency(
+def complete_idempotency(
     db: Session,
     *,
     owner_id: uuid.UUID,
@@ -536,21 +724,46 @@ def persist_idempotency(
     if not idempotency_key or not request_hash:
         return
     clean_key = idempotency_key.strip()[:160]
-    expires_at = datetime.now(timezone.utc) + timedelta(hours=settings.AUTOMATION_IDEMPOTENCY_TTL_HOURS)
-    rec = AutomationIdempotencyKey(
-        owner_id=owner_id,
-        operation=operation,
-        idempotency_key=clean_key,
-        request_hash=request_hash,
-        response_status=response_status,
-        response_body_json=response_body,
-        expires_at=expires_at,
-    )
-    db.add(rec)
-    try:
+    existing = db.execute(
+        select(AutomationIdempotencyKey)
+        .where(
+            AutomationIdempotencyKey.owner_id == owner_id,
+            AutomationIdempotencyKey.operation == operation,
+            AutomationIdempotencyKey.idempotency_key == clean_key,
+        )
+        .with_for_update()
+    ).scalar_one_or_none()
+    if existing is not None:
+        existing.status = "completed"
+        existing.response_status = response_status
+        existing.response_body_json = response_body
+        existing.updated_at = datetime.now(timezone.utc)
         db.commit()
-    except IntegrityError:
-        db.rollback()
+
+
+def release_idempotency(
+    db: Session,
+    *,
+    owner_id: uuid.UUID,
+    operation: str,
+    idempotency_key: str | None,
+) -> None:
+    if not idempotency_key or not idempotency_key.strip():
+        return
+    clean_key = idempotency_key.strip()[:160]
+    existing = db.execute(
+        select(AutomationIdempotencyKey)
+        .where(
+            AutomationIdempotencyKey.owner_id == owner_id,
+            AutomationIdempotencyKey.operation == operation,
+            AutomationIdempotencyKey.idempotency_key == clean_key,
+            AutomationIdempotencyKey.status == "in_progress",
+        )
+        .with_for_update()
+    ).scalar_one_or_none()
+    if existing is not None:
+        db.delete(existing)
+        db.commit()
 
 
 # ---------------------------------------------------------------------------
@@ -612,7 +825,7 @@ def run_metric_monitor(
         "trigger_type": payload.trigger_type,
         "workflow_name": payload.workflow_name,
     }
-    req_hash, replayed = check_idempotency(
+    req_hash, replayed = claim_idempotency(
         db,
         owner_id=owner_id,
         operation="run_monitor",
@@ -762,7 +975,7 @@ def run_metric_monitor(
                 notification_webhook_url=monitor.notification_webhook_url,
                 evaluation_summary=execution.evaluation_summary_json,
             )
-            persist_idempotency(
+            complete_idempotency(
                 db,
                 owner_id=owner_id,
                 operation="run_monitor",
@@ -822,7 +1035,7 @@ def run_metric_monitor(
             notification_webhook_url=monitor.notification_webhook_url,
             evaluation_summary=execution.evaluation_summary_json,
         )
-        persist_idempotency(
+        complete_idempotency(
             db,
             owner_id=owner_id,
             operation="run_monitor",
@@ -833,6 +1046,7 @@ def run_metric_monitor(
         )
         return resp
     except (QueryConfigurationError, QueryExecutionError) as exc:
+        release_idempotency(db, owner_id=owner_id, operation="run_monitor", idempotency_key=idempotency_key)
         execution.status = "failed"
         execution.error_category = exc.category
         execution.error_message = exc.message
@@ -841,6 +1055,7 @@ def run_metric_monitor(
         db.commit()
         raise AutomationError(422, exc.category, exc.message) from exc
     except AutomationError as exc:
+        release_idempotency(db, owner_id=owner_id, operation="run_monitor", idempotency_key=idempotency_key)
         if execution.status == "investigation_running":
             execution.status = "failed"
             execution.error_category = exc.category
@@ -850,6 +1065,7 @@ def run_metric_monitor(
             db.commit()
         raise
     except Exception as exc:
+        release_idempotency(db, owner_id=owner_id, operation="run_monitor", idempotency_key=idempotency_key)
         logger.exception("Automation execution failed correlation_id=%s", correlation_id)
         execution.status = "failed"
         execution.error_category = "internal_error"
@@ -915,6 +1131,22 @@ def get_automation_investigation_report(
     )
 
 
+def _hash_upload_file_content(upload_file: Any) -> str:
+    fobj = getattr(upload_file, "file", None)
+    if fobj is None:
+        return ""
+    pos = fobj.tell()
+    fobj.seek(0)
+    h = hashlib.sha256()
+    while True:
+        chunk = fobj.read(65536)
+        if not chunk:
+            break
+        h.update(chunk)
+    fobj.seek(pos)
+    return h.hexdigest()
+
+
 def ingest_automation_document(
     db: Session,
     *,
@@ -925,11 +1157,13 @@ def ingest_automation_document(
     idempotency_key: str | None = None,
     embedding_provider: EmbeddingProvider | None = None,
 ) -> AutomationDocumentIngestResponse:
+    content_sha256 = _hash_upload_file_content(upload_file)
     req_payload = {
         "filename": getattr(upload_file, "filename", "unknown"),
         "title": title,
+        "content_sha256": content_sha256,
     }
-    req_hash, replayed = check_idempotency(
+    req_hash, replayed = claim_idempotency(
         db,
         owner_id=owner_id,
         operation="ingest_document",
@@ -941,49 +1175,75 @@ def ingest_automation_document(
 
     started_at = datetime.now(timezone.utc)
     correlation_id = f"doc_{uuid.uuid4().hex[:16]}"
-    doc = upload_and_ingest_document(
-        db,
-        upload_file=upload_file,
-        title=title,
-        embedding_provider=embedding_provider,
-        owner_id=owner_id,
-    )
-    execution = AutomationExecution(
-        owner_id=owner_id,
-        credential_id=credential_id,
-        workflow_name="document_ingestion",
-        trigger_type="webhook",
-        idempotency_key=idempotency_key,
-        correlation_id=correlation_id,
-        status="completed",
-        document_id=doc.id,
-        notification_status="not_configured",
-        started_at=started_at,
-        completed_at=datetime.now(timezone.utc),
-        duration_ms=int((datetime.now(timezone.utc) - started_at).total_seconds() * 1000),
-    )
-    db.add(execution)
+    try:
+        doc = upload_and_ingest_document(
+            db,
+            upload_file=upload_file,
+            title=title,
+            embedding_provider=embedding_provider,
+            owner_id=owner_id,
+        )
+        execution = AutomationExecution(
+            owner_id=owner_id,
+            credential_id=credential_id,
+            workflow_name="document_ingestion",
+            trigger_type="webhook",
+            idempotency_key=idempotency_key,
+            correlation_id=correlation_id,
+            status="completed",
+            document_id=doc.id,
+            notification_status="not_configured",
+            started_at=started_at,
+            completed_at=datetime.now(timezone.utc),
+            duration_ms=int((datetime.now(timezone.utc) - started_at).total_seconds() * 1000),
+        )
+        db.add(execution)
+        db.commit()
+        db.refresh(execution)
+
+        resp = AutomationDocumentIngestResponse(
+            execution_id=execution.id,
+            correlation_id=correlation_id,
+            status="completed",
+            document_id=doc.id,
+            filename=doc.original_filename,
+            chunk_count=doc.chunk_count,
+        )
+        complete_idempotency(
+            db,
+            owner_id=owner_id,
+            operation="ingest_document",
+            idempotency_key=idempotency_key,
+            request_hash=req_hash,
+            response_status=201,
+            response_body=resp.model_dump(mode="json"),
+        )
+        return resp
+    except Exception:
+        release_idempotency(db, owner_id=owner_id, operation="ingest_document", idempotency_key=idempotency_key)
+        raise
+
+
+def record_polling_timeout(
+    db: Session,
+    *,
+    execution_id: uuid.UUID,
+    owner_id: uuid.UUID,
+    payload: PollingTimeoutRequest,
+) -> AutomationExecution:
+    execution = db.get(AutomationExecution, execution_id)
+    if execution is None or execution.owner_id != owner_id:
+        raise AutomationError(404, "not_found", "Automation execution not found.")
+    execution.status = "timed_out"
+    execution.error_category = "polling_timeout"
+    execution.error_message = payload.error_message
+    execution.retry_count = max(execution.retry_count, payload.poll_attempts)
+    execution.completed_at = datetime.now(timezone.utc)
+    if payload.elapsed_seconds > 0:
+        execution.duration_ms = payload.elapsed_seconds * 1000
     db.commit()
     db.refresh(execution)
-
-    resp = AutomationDocumentIngestResponse(
-        execution_id=execution.id,
-        correlation_id=correlation_id,
-        status="completed",
-        document_id=doc.id,
-        filename=doc.original_filename,
-        chunk_count=doc.chunk_count,
-    )
-    persist_idempotency(
-        db,
-        owner_id=owner_id,
-        operation="ingest_document",
-        idempotency_key=idempotency_key,
-        request_hash=req_hash,
-        response_status=201,
-        response_body=resp.model_dump(mode="json"),
-    )
-    return resp
+    return execution
 
 
 def record_notification_outcome(

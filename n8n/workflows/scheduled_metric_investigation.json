@@ -7,54 +7,52 @@
         "rule": {
           "interval": [
             {
-              "field": "hours",
-              "hoursInterval": 24
+              "field": "minutes",
+              "minutesInterval": 1
             }
           ]
         }
       },
       "id": "sched-trigger",
-      "name": "Schedule Trigger",
+      "name": "Schedule Trigger (Every Minute)",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
-      "position": [200, 300]
+      "position": [160, 300]
     },
     {
       "parameters": {
-        "assignments": {
-          "assignments": [
-            {
-              "id": "assign-base-url",
-              "name": "datapilot_base_url",
-              "value": "={{ $env.DATAPILOT_API_URL || 'http://host.docker.internal:8000' }}",
-              "type": "string"
-            },
-            {
-              "id": "assign-monitor-id",
-              "name": "monitor_id",
-              "value": "={{ $env.DATAPILOT_MONITOR_ID || '' }}",
-              "type": "string"
-            },
-            {
-              "id": "assign-poll-count",
-              "name": "poll_count",
-              "value": 0,
-              "type": "number"
-            }
-          ]
-        },
+        "method": "GET",
+        "url": "={{ ($env.DATAPILOT_API_URL || 'http://host.docker.internal:8000') + '/api/automation/monitors/due' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "fetch-due-monitors",
+      "name": "Fetch Due Monitors (Cron & TZ)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [380, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "items",
         "options": {}
       },
-      "id": "load-config",
-      "name": "Load Approved Monitor Config",
-      "type": "n8n-nodes-base.set",
-      "typeVersion": 3.4,
-      "position": [420, 300]
+      "id": "split-due-monitors",
+      "name": "Split Due Monitors",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [600, 300]
     },
     {
       "parameters": {
         "method": "POST",
-        "url": "={{ $json.datapilot_base_url }}/api/automation/run-monitor/{{ $json.monitor_id }}",
+        "url": "={{ ($env.DATAPILOT_API_URL || 'http://host.docker.internal:8000') + '/api/automation/run-monitor/' + $json.monitor_id }}",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendHeaders": true,
@@ -62,7 +60,7 @@
           "parameters": [
             {
               "name": "Idempotency-Key",
-              "value": "=sched-{{ $json.monitor_id }}-{{ $execution.id }}"
+              "value": "={{ $json.idempotency_key }}"
             }
           ]
         },
@@ -77,7 +75,7 @@
       "name": "Run DataPilot Metric Check",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [660, 300],
+      "position": [820, 300],
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 2000
@@ -109,12 +107,51 @@
       "name": "Anomaly Detected?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
-      "position": [900, 300]
+      "position": [1040, 300]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "init-poll-count",
+              "name": "poll_count",
+              "value": 0,
+              "type": "number"
+            },
+            {
+              "id": "init-poll-start",
+              "name": "poll_started_ms",
+              "value": "={{ Date.now() }}",
+              "type": "number"
+            },
+            {
+              "id": "init-max-polls",
+              "name": "max_polls",
+              "value": 15,
+              "type": "number"
+            },
+            {
+              "id": "init-max-poll-ms",
+              "name": "max_poll_ms",
+              "value": 120000,
+              "type": "number"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "init-poll-state",
+      "name": "Init Bounded Poll State",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [1260, 200]
     },
     {
       "parameters": {
         "method": "GET",
-        "url": "={{ $('Load Approved Monitor Config').item.json.datapilot_base_url }}/api/automation/investigations/{{ $json.investigation_id }}/report",
+        "url": "={{ ($env.DATAPILOT_API_URL || 'http://host.docker.internal:8000') + '/api/automation/investigations/' + $('Run DataPilot Metric Check').item.json.investigation_id + '/report' }}",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "options": {
@@ -125,7 +162,7 @@
       "name": "Retrieve Verified Report",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1140, 200],
+      "position": [1480, 200],
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 2000
@@ -157,7 +194,36 @@
       "name": "Investigation Terminal?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
-      "position": [1360, 200]
+      "position": [1700, 200]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-report-ok",
+              "leftValue": "={{ ['completed', 'partial'].includes($json.status) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-report-deliverable",
+      "name": "Completed or Partial?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1940, 120]
     },
     {
       "parameters": {
@@ -174,7 +240,7 @@
       "name": "Deliver Report Webhook",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1600, 140],
+      "position": [2180, 60],
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 2000,
@@ -183,7 +249,125 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "={{ $('Load Approved Monitor Config').item.json.datapilot_base_url }}/api/automation/executions/{{ $('Run DataPilot Metric Check').item.json.execution_id }}/notification",
+        "url": "={{ $('Run DataPilot Metric Check').item.json.notification_webhook_url || $env.DATAPILOT_FAILURE_WEBHOOK_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ event: 'datapilot_investigation_failed_or_blocked', investigation_id: $json.investigation_id, status: $json.status, question: $json.question, limitations: $json.limitations, correlation_id: $('Run DataPilot Metric Check').item.json.correlation_id }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "deliver-terminal-failure",
+      "name": "Deliver Terminal Failure Alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2180, 200],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "inc-poll-count",
+              "name": "poll_count",
+              "value": "={{ ($('Init Bounded Poll State').item.json.poll_count || 0) + 1 }}",
+              "type": "number"
+            },
+            {
+              "id": "keep-poll-start",
+              "name": "poll_started_ms",
+              "value": "={{ $('Init Bounded Poll State').item.json.poll_started_ms }}",
+              "type": "number"
+            },
+            {
+              "id": "keep-max-polls",
+              "name": "max_polls",
+              "value": "={{ $('Init Bounded Poll State').item.json.max_polls }}",
+              "type": "number"
+            },
+            {
+              "id": "keep-max-poll-ms",
+              "name": "max_poll_ms",
+              "value": "={{ $('Init Bounded Poll State').item.json.max_poll_ms }}",
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "inc-poll-state",
+      "name": "Increment Poll Counter",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [1700, 380]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-poll-budget",
+              "leftValue": "={{ $json.poll_count < $json.max_polls && (Date.now() - $json.poll_started_ms) < $json.max_poll_ms }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-poll-budget",
+      "name": "Within Poll Budget?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1940, 380]
+    },
+    {
+      "parameters": {
+        "amount": 2,
+        "unit": "seconds"
+      },
+      "id": "wait-poll",
+      "name": "Wait 2s Before Repoll",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [1940, 540]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.DATAPILOT_API_URL || 'http://host.docker.internal:8000') + '/api/automation/executions/' + $('Run DataPilot Metric Check').item.json.execution_id + '/polling-timeout' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ poll_attempts: $json.poll_count, elapsed_seconds: Math.round((Date.now() - $json.poll_started_ms) / 1000), error_message: 'Investigation did not reach terminal status within bounded polling budget.' }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "record-poll-timeout",
+      "name": "Record Polling Timeout",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2180, 380]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.DATAPILOT_API_URL || 'http://host.docker.internal:8000') + '/api/automation/executions/' + $('Run DataPilot Metric Check').item.json.execution_id + '/notification' }}",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
@@ -197,12 +381,12 @@
       "name": "Record Notification Delivered",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1840, 100]
+      "position": [2440, 60]
     },
     {
       "parameters": {
         "method": "POST",
-        "url": "={{ $('Load Approved Monitor Config').item.json.datapilot_base_url }}/api/automation/executions/{{ $('Run DataPilot Metric Check').item.json.execution_id }}/notification",
+        "url": "={{ ($env.DATAPILOT_API_URL || 'http://host.docker.internal:8000') + '/api/automation/executions/' + $('Run DataPilot Metric Check').item.json.execution_id + '/notification' }}",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
@@ -216,7 +400,7 @@
       "name": "Record Notification Failed",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1840, 240]
+      "position": [2440, 200]
     },
     {
       "parameters": {},
@@ -224,14 +408,17 @@
       "name": "Normal Condition (No Anomaly)",
       "type": "n8n-nodes-base.noOp",
       "typeVersion": 1,
-      "position": [1140, 420]
+      "position": [1260, 420]
     }
   ],
   "connections": {
-    "Schedule Trigger": {
-      "main": [[{ "node": "Load Approved Monitor Config", "type": "main", "index": 0 }]]
+    "Schedule Trigger (Every Minute)": {
+      "main": [[{ "node": "Fetch Due Monitors (Cron & TZ)", "type": "main", "index": 0 }]]
     },
-    "Load Approved Monitor Config": {
+    "Fetch Due Monitors (Cron & TZ)": {
+      "main": [[{ "node": "Split Due Monitors", "type": "main", "index": 0 }]]
+    },
+    "Split Due Monitors": {
       "main": [[{ "node": "Run DataPilot Metric Check", "type": "main", "index": 0 }]]
     },
     "Run DataPilot Metric Check": {
@@ -239,17 +426,26 @@
     },
     "Anomaly Detected?": {
       "main": [
-        [{ "node": "Retrieve Verified Report", "type": "main", "index": 0 }],
+        [{ "node": "Init Bounded Poll State", "type": "main", "index": 0 }],
         [{ "node": "Normal Condition (No Anomaly)", "type": "main", "index": 0 }]
       ]
+    },
+    "Init Bounded Poll State": {
+      "main": [[{ "node": "Retrieve Verified Report", "type": "main", "index": 0 }]]
     },
     "Retrieve Verified Report": {
       "main": [[{ "node": "Investigation Terminal?", "type": "main", "index": 0 }]]
     },
     "Investigation Terminal?": {
       "main": [
+        [{ "node": "Completed or Partial?", "type": "main", "index": 0 }],
+        [{ "node": "Increment Poll Counter", "type": "main", "index": 0 }]
+      ]
+    },
+    "Completed or Partial?": {
+      "main": [
         [{ "node": "Deliver Report Webhook", "type": "main", "index": 0 }],
-        []
+        [{ "node": "Deliver Terminal Failure Alert", "type": "main", "index": 0 }]
       ]
     },
     "Deliver Report Webhook": {
@@ -257,6 +453,24 @@
         [{ "node": "Record Notification Delivered", "type": "main", "index": 0 }],
         [{ "node": "Record Notification Failed", "type": "main", "index": 0 }]
       ]
+    },
+    "Deliver Terminal Failure Alert": {
+      "main": [
+        [{ "node": "Record Notification Delivered", "type": "main", "index": 0 }],
+        [{ "node": "Record Notification Failed", "type": "main", "index": 0 }]
+      ]
+    },
+    "Increment Poll Counter": {
+      "main": [[{ "node": "Within Poll Budget?", "type": "main", "index": 0 }]]
+    },
+    "Within Poll Budget?": {
+      "main": [
+        [{ "node": "Wait 2s Before Repoll", "type": "main", "index": 0 }],
+        [{ "node": "Record Polling Timeout", "type": "main", "index": 0 }]
+      ]
+    },
+    "Wait 2s Before Repoll": {
+      "main": [[{ "node": "Retrieve Verified Report", "type": "main", "index": 0 }]]
     }
   },
   "settings": {

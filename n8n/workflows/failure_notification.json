@@ -8,7 +8,45 @@
       "name": "Workflow Error Trigger",
       "type": "n8n-nodes-base.errorTrigger",
       "typeVersion": 1,
-      "position": [200, 300]
+      "position": [180, 300]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "san-wf",
+              "name": "workflow_name",
+              "value": "={{ $json.workflow?.name || 'unknown_workflow' }}",
+              "type": "string"
+            },
+            {
+              "id": "san-exec",
+              "name": "n8n_execution_id",
+              "value": "={{ String($json.execution?.id || '') }}",
+              "type": "string"
+            },
+            {
+              "id": "san-corr",
+              "name": "correlation_id",
+              "value": "={{ 'fail_' + String($json.execution?.id || $execution.id) }}",
+              "type": "string"
+            },
+            {
+              "id": "san-msg",
+              "name": "error_message",
+              "value": "={{ String($json.execution?.error?.message || 'Workflow execution failed').replace(/dp_auto_[A-Za-z0-9_-]+/g, '***').slice(0, 400) }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "sanitize-failure",
+      "name": "Sanitize Failure Details",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [400, 300]
     },
     {
       "parameters": {
@@ -22,7 +60,7 @@
           "parameters": [
             {
               "name": "workflow_name",
-              "value": "={{ $json.workflow?.name || 'unknown_workflow' }}"
+              "value": "={{ $json.workflow_name }}"
             },
             {
               "name": "error_category",
@@ -30,11 +68,15 @@
             },
             {
               "name": "error_message",
-              "value": "={{ String($json.execution?.error?.message || 'Workflow execution failed').slice(0, 400) }}"
+              "value": "={{ $json.error_message }}"
+            },
+            {
+              "name": "correlation_id",
+              "value": "={{ $json.correlation_id }}"
             },
             {
               "name": "n8n_execution_id",
-              "value": "={{ String($json.execution?.id || '') }}"
+              "value": "={{ $json.n8n_execution_id }}"
             }
           ]
         },
@@ -46,15 +88,86 @@
       "name": "Record Sanitized Failure in DataPilot",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [460, 300],
+      "position": [640, 300],
       "retryOnFail": true,
       "maxTries": 2,
       "waitBetweenTries": 1500
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.DATAPILOT_FAILURE_WEBHOOK_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ event: 'datapilot_automation_failure', execution_id: $json.id, correlation_id: $json.correlation_id, workflow_name: $json.workflow_name, n8n_execution_id: $json.n8n_execution_id, error_category: $json.error_category, error_message: $json.error_message }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "send-failure-webhook",
+      "name": "Send External Failure Notification",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [880, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.DATAPILOT_API_URL || 'http://host.docker.internal:8000') + '/api/automation/executions/' + $('Record Sanitized Failure in DataPilot').item.json.id + '/notification' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ notification_status: 'delivered', retry_count: 0 }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "record-fail-notif-ok",
+      "name": "Record Failure Alert Delivered",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1120, 220]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.DATAPILOT_API_URL || 'http://host.docker.internal:8000') + '/api/automation/executions/' + $('Record Sanitized Failure in DataPilot').item.json.id + '/notification' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ notification_status: 'failed', retry_count: 3, error_category: 'failure_notification_delivery_failed', error_message: 'External failure webhook delivery failed' }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "record-fail-notif-err",
+      "name": "Record Failure Alert Failed",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1120, 380]
     }
   ],
   "connections": {
     "Workflow Error Trigger": {
+      "main": [[{ "node": "Sanitize Failure Details", "type": "main", "index": 0 }]]
+    },
+    "Sanitize Failure Details": {
       "main": [[{ "node": "Record Sanitized Failure in DataPilot", "type": "main", "index": 0 }]]
+    },
+    "Record Sanitized Failure in DataPilot": {
+      "main": [[{ "node": "Send External Failure Notification", "type": "main", "index": 0 }]]
+    },
+    "Send External Failure Notification": {
+      "main": [
+        [{ "node": "Record Failure Alert Delivered", "type": "main", "index": 0 }],
+        [{ "node": "Record Failure Alert Failed", "type": "main", "index": 0 }]
+      ]
     }
   },
   "settings": {
