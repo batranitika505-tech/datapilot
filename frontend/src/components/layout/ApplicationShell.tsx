@@ -14,6 +14,7 @@ import {
   Menu,
   ShieldAlert,
   ShieldCheck,
+  Workflow,
   X,
 } from "lucide-react";
 import { PUBLIC_AUTH_ROUTES, useAuth } from "@/components/auth/AuthProvider";
@@ -25,6 +26,7 @@ const NAV_ITEMS = [
   { href: "/documents", label: "Documents", icon: FileText },
   { href: "/history", label: "Query History", icon: Clock },
   { href: "/analysis", label: "Analysis", icon: BarChart3 },
+  { href: "/automation", label: "Automation", icon: Workflow },
 ];
 
 export function ApplicationShell({ children }: { children: ReactNode }) {

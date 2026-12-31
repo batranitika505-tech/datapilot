@@ -1,0 +1,266 @@
+{
+  "name": "DataPilot - Scheduled Metric Investigation",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 24
+            }
+          ]
+        }
+      },
+      "id": "sched-trigger",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [200, 300]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "assign-base-url",
+              "name": "datapilot_base_url",
+              "value": "={{ $env.DATAPILOT_API_URL || 'http://host.docker.internal:8000' }}",
+              "type": "string"
+            },
+            {
+              "id": "assign-monitor-id",
+              "name": "monitor_id",
+              "value": "={{ $env.DATAPILOT_MONITOR_ID || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "assign-poll-count",
+              "name": "poll_count",
+              "value": 0,
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "load-config",
+      "name": "Load Approved Monitor Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [420, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.datapilot_base_url }}/api/automation/run-monitor/{{ $json.monitor_id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Idempotency-Key",
+              "value": "=sched-{{ $json.monitor_id }}-{{ $execution.id }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ workflow_name: 'scheduled_metric_investigation', n8n_execution_id: $execution.id, trigger_type: 'schedule' }) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "run-monitor-http",
+      "name": "Run DataPilot Metric Check",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [660, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-anomaly",
+              "leftValue": "={{ $json.anomaly_detected }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-anomaly",
+      "name": "Anomaly Detected?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Load Approved Monitor Config').item.json.datapilot_base_url }}/api/automation/investigations/{{ $json.investigation_id }}/report",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "fetch-report",
+      "name": "Retrieve Verified Report",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1140, 200],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-terminal",
+              "leftValue": "={{ $json.is_terminal }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-terminal",
+      "name": "Investigation Terminal?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1360, 200]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Run DataPilot Metric Check').item.json.notification_webhook_url }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ event: 'datapilot_investigation_report', investigation_id: $json.investigation_id, status: $json.status, verification_status: $json.verification_status, question: $json.question, summary: $json.summary, findings: $json.findings, evidence_count: $json.evidence_count, limitations: $json.limitations, report_path: $json.report_path }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "deliver-report",
+      "name": "Deliver Report Webhook",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1600, 140],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Load Approved Monitor Config').item.json.datapilot_base_url }}/api/automation/executions/{{ $('Run DataPilot Metric Check').item.json.execution_id }}/notification",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ notification_status: 'delivered', retry_count: 0 }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "record-notif-ok",
+      "name": "Record Notification Delivered",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1840, 100]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Load Approved Monitor Config').item.json.datapilot_base_url }}/api/automation/executions/{{ $('Run DataPilot Metric Check').item.json.execution_id }}/notification",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ notification_status: 'failed', retry_count: 3, error_category: 'notification_delivery_failed', error_message: 'Webhook delivery failed after bounded retries' }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "record-notif-fail",
+      "name": "Record Notification Failed",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1840, 240]
+    },
+    {
+      "parameters": {},
+      "id": "no-anomaly-done",
+      "name": "Normal Condition (No Anomaly)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [1140, 420]
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [[{ "node": "Load Approved Monitor Config", "type": "main", "index": 0 }]]
+    },
+    "Load Approved Monitor Config": {
+      "main": [[{ "node": "Run DataPilot Metric Check", "type": "main", "index": 0 }]]
+    },
+    "Run DataPilot Metric Check": {
+      "main": [[{ "node": "Anomaly Detected?", "type": "main", "index": 0 }]]
+    },
+    "Anomaly Detected?": {
+      "main": [
+        [{ "node": "Retrieve Verified Report", "type": "main", "index": 0 }],
+        [{ "node": "Normal Condition (No Anomaly)", "type": "main", "index": 0 }]
+      ]
+    },
+    "Retrieve Verified Report": {
+      "main": [[{ "node": "Investigation Terminal?", "type": "main", "index": 0 }]]
+    },
+    "Investigation Terminal?": {
+      "main": [
+        [{ "node": "Deliver Report Webhook", "type": "main", "index": 0 }],
+        []
+      ]
+    },
+    "Deliver Report Webhook": {
+      "main": [
+        [{ "node": "Record Notification Delivered", "type": "main", "index": 0 }],
+        [{ "node": "Record Notification Failed", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC"
+  }
+}

@@ -1,0 +1,64 @@
+{
+  "name": "DataPilot - Failure Notification",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "err-trigger",
+      "name": "Workflow Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [200, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.DATAPILOT_API_URL || 'http://host.docker.internal:8000') + '/api/automation/failures' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "form-urlencoded",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "workflow_name",
+              "value": "={{ $json.workflow?.name || 'unknown_workflow' }}"
+            },
+            {
+              "name": "error_category",
+              "value": "n8n_workflow_failure"
+            },
+            {
+              "name": "error_message",
+              "value": "={{ String($json.execution?.error?.message || 'Workflow execution failed').slice(0, 400) }}"
+            },
+            {
+              "name": "n8n_execution_id",
+              "value": "={{ String($json.execution?.id || '') }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "record-failure-api",
+      "name": "Record Sanitized Failure in DataPilot",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [460, 300],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1500
+    }
+  ],
+  "connections": {
+    "Workflow Error Trigger": {
+      "main": [[{ "node": "Record Sanitized Failure in DataPilot", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC"
+  }
+}
