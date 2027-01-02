@@ -775,6 +775,105 @@ class TestPhase18AutomationAPIAndE2E(unittest.TestCase, DatasetAPITestBase):
         self.assertEqual(fail_res.json()["status"], "failed")
         self.assertEqual(fail_res.json()["notification_status"], "pending")
 
+    def test_polling_timeout_notification_failure_and_multi_monitor_isolation(self):
+        from app.schemas.automation import NotificationOutcomeRequest, PollingTimeoutRequest
+        from app.services import automation as auto_svc
+
+        cred_res = self.client.post(
+            "/api/automation/credentials",
+            json={
+                "name": "multi-monitor-cred",
+                "scopes": ["automation:execute", "investigations:create", "investigations:read"],
+            },
+        )
+        self.assertEqual(cred_res.status_code, 201)
+        tok = cred_res.json()["plaintext_token"]
+
+        # Monitor A: table exists at creation, then dropped before scheduled execution -> fails at runtime
+        with self.engine.begin() as conn:
+            conn.execute(text(f"CREATE TABLE {self.schema}.temp_drop_tbl (id SERIAL PRIMARY KEY, error_rate DOUBLE PRECISION)"))
+        from app.services.schema_metadata import refresh_connection_schema
+        with self.TestingSessionLocal() as db:
+            refresh_connection_schema(db, self.conn_id)
+
+        mon_bad = self.client.post(
+            "/api/automation/monitors",
+            json={
+                "connection_id": str(self.conn_id),
+                "name": "Dropped Table Monitor",
+                "metric_name": "missing_metric",
+                "schema_name": self.schema,
+                "table_name": "temp_drop_tbl",
+                "value_column": "error_rate",
+                "threshold_value": 50.0,
+                "question_template": "Check {metric_name}",
+            },
+        )
+        self.assertEqual(mon_bad.status_code, 201, mon_bad.text)
+        mon_bad_id = mon_bad.json()["id"]
+        with self.engine.begin() as conn:
+            conn.execute(text(f"DROP TABLE {self.schema}.temp_drop_tbl"))
+
+        # Monitor B: valid table, no anomaly -> succeeds independently
+        mon_good = self.client.post(
+            "/api/automation/monitors",
+            json={
+                "connection_id": str(self.conn_id),
+                "name": "Healthy Monitor",
+                "metric_name": "avg_error_rate",
+                "schema_name": self.schema,
+                "table_name": "metrics",
+                "value_column": "error_rate",
+                "threshold_value": 95.0,
+                "question_template": "Check {metric_name}",
+            },
+        )
+        self.assertEqual(mon_good.status_code, 201)
+        mon_good_id = mon_good.json()["id"]
+
+        res_bad = self.client.post(
+            f"/api/automation/run-monitor/{mon_bad_id}",
+            headers={"X-Automation-Token": tok, "Idempotency-Key": f"iso-bad-{uuid.uuid4().hex[:6]}"},
+            json={"trigger_type": "schedule"},
+        )
+        self.assertGreaterEqual(res_bad.status_code, 400)
+
+        res_good = self.client.post(
+            f"/api/automation/run-monitor/{mon_good_id}",
+            headers={"X-Automation-Token": tok, "Idempotency-Key": f"iso-good-{uuid.uuid4().hex[:6]}"},
+            json={"trigger_type": "schedule"},
+        )
+        self.assertEqual(res_good.status_code, 200, res_good.text)
+        self.assertEqual(res_good.json()["status"], "no_anomaly")
+        exec_id = uuid.UUID(res_good.json()["execution_id"])
+
+        # Verify record_polling_timeout and record_notification_outcome (failed notification)
+        with self.TestingSessionLocal() as db:
+            timed = auto_svc.record_polling_timeout(
+                db,
+                execution_id=exec_id,
+                owner_id=self.test_user_id,
+                payload=PollingTimeoutRequest(
+                    poll_attempts=15,
+                    elapsed_seconds=120,
+                    error_message="Polling budget exhausted after 15 attempts.",
+                ),
+            )
+            self.assertEqual(timed.status, "timed_out")
+            self.assertEqual(timed.error_category, "polling_timeout")
+            self.assertEqual(timed.retry_count, 15)
+
+            notif = auto_svc.record_notification_outcome(
+                db,
+                execution_id=exec_id,
+                owner_id=self.test_user_id,
+                payload=NotificationOutcomeRequest(
+                    notification_status="failed",
+                    retry_count=15,
+                ),
+            )
+            self.assertEqual(notif.notification_status, "failed")
+
 
 class TestPhase18LiveN8nContainer(unittest.TestCase, DatasetAPITestBase):
     @classmethod
