@@ -51,6 +51,13 @@ Chronological record of engineering audit, hardening, and validation milestones.
 
 ---
 
+## CI `backend-non-live` Fix for Commit `494346a` (2027-01-02)
+- **Task ID:** `CI-FIX-01`
+- **Status:** `VERIFIED` (Local Docker CI Reproduction; Remote Re-run Pending Push)
+- **Files Modified:** `.github/workflows/ci.yml`, `tests/test_datasets_api.py`
+- **Problem Identified:** GitHub Actions run `53293637194` (`494346a`) failed `backend-non-live` Step 8 (`Run non-live backend pytest suite`), while `docker-build-check` and `frontend-ci` passed. Local isolated Docker CI reproduction (`dp_ci_pg` + `dp_ci_rd`) revealed `test_backup_and_recovery.py` failed with `UndefinedTable: relation "alembic_version" does not exist` because `alembic upgrade head` in `.github/workflows/ci.yml` ran only on `DATABASE_URL` (`datapilot`), not on `TEST_DATABASE_URL` (`datapilot_test`). Also normalized port `{dev_url.port or 5432}` in `tests/test_datasets_api.py` (`test_dev_database_url_rejected_for_safety`).
+- **Tests Executed:** Full isolated Docker CI reproduction (`279 passed, 2 skipped, 1 deselected` after migrating `datapilot_test`, with only the non-5432 port test in `test_datasets_api.py` failing prior to the port fix) followed by targeted CI reproduction of `test_backup_and_recovery.py` + `test_datasets_api.py` (`27 passed, 9 subtests passed in 5.86s`, `RC=0`).
+
 ## Final Completion Execution Order (2027-01-02 @ `fd7147b`)
 - **Task ID:** `FINAL-ORDER-01`
 - **Status:** `VERIFIED` (Local)

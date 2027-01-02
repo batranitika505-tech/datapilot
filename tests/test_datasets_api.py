@@ -607,7 +607,7 @@ class TestDatasetTestDatabaseSafety(unittest.TestCase):
         dev_url = make_url(DATABASE_URL)
         test_url = dev_url.set(database=f"{dev_url.database}_test")
         with patch.object(test_fixtures, "DATABASE_URL", test_url):
-            alt_dev_test_url = f"postgresql://{dev_url.username}:hiddenpass@127.0.0.1:5432/{dev_url.database}_test"
+            alt_dev_test_url = f"postgresql://{dev_url.username}:hiddenpass@127.0.0.1:{dev_url.port or 5432}/{dev_url.database}_test"
             with patch.dict(os.environ, {"TEST_DATABASE_URL": alt_dev_test_url}):
                 with self.assertRaises(RuntimeError) as ctx:
                     get_test_database_url()
@@ -616,7 +616,7 @@ class TestDatasetTestDatabaseSafety(unittest.TestCase):
                 self.assertNotIn("hiddenpass", str(ctx.exception))
 
             # 4. Matching host + port + database rejected even with different username
-            alt_dev_test_diff_user = f"postgresql://different_user:hiddenpass@127.0.0.1:5432/{dev_url.database}_test"
+            alt_dev_test_diff_user = f"postgresql://different_user:hiddenpass@127.0.0.1:{dev_url.port or 5432}/{dev_url.database}_test"
             with patch.dict(os.environ, {"TEST_DATABASE_URL": alt_dev_test_diff_user}):
                 with self.assertRaises(RuntimeError) as ctx:
                     get_test_database_url()
