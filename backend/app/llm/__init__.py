@@ -12,7 +12,7 @@ from app.llm.base import (
     SQLGenerationOutput,
     SQLParameterValue,
 )
-from app.llm.openai_provider import OpenAIProvider
+from app.llm.gemini_provider import GeminiProvider
 
 __all__ = [
     "ClaimSemanticOutput",
@@ -21,7 +21,7 @@ __all__ = [
     "LLMProviderError",
     "LLMResult",
     "LLMUsage",
-    "OpenAIProvider",
+    "GeminiProvider",
     "QuestionInterpretationOutput",
     "QuestionRouteOutput",
     "RAGAnswerOutput",

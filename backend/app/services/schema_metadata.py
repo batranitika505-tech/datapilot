@@ -449,6 +449,7 @@ def refresh_connection_schema(
     db: Session,
     connection_id: uuid.UUID,
     include_system_schemas: bool = False,
+    schema_names: list[str] | None = None,
 ) -> SchemaRefreshResult:
     """
     Discover external PostgreSQL schema and update stored metadata atomically:
@@ -469,6 +470,7 @@ def refresh_connection_schema(
         discovery = discover_postgres_schema(
             ext_engine,
             include_system_schemas=include_system_schemas,
+            schema_names=schema_names,
         )
     except SchemaDiscoveryError as exc:
         conn.status = "failed"

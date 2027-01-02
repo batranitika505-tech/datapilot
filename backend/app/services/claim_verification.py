@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.llm import LLMProvider, LLMProviderError, OpenAIProvider
+from app.llm import LLMProvider, LLMProviderError, GeminiProvider
 from app.models.analysis_run import AnalysisRun
 from app.models.combined_investigation import CombinedInvestigation
 from app.models.document import Document
@@ -470,9 +470,9 @@ def verify_investigation_findings(
         # 8. Optional Bounded LLM Semantic Verification (cannot override deterministic failures)
         semantic_result_dict: dict[str, Any] | None = None
         active_llm = llm_provider
-        if active_llm is None and request.include_semantic_verification and settings.OPENAI_API_KEY:
+        if active_llm is None and request.include_semantic_verification and settings.GEMINI_API_KEY:
             try:
-                active_llm = OpenAIProvider()
+                active_llm = GeminiProvider()
             except LLMProviderError as exc:
                 semantic_result_dict = {"status": "unavailable", "reason": str(exc)}
                 finding_lims.append("Semantic verification unavailable; deterministic checks preserved.")

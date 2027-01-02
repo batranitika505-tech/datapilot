@@ -5,7 +5,8 @@ import unittest
 from unittest.mock import MagicMock, patch
 import uuid
 
-from openai import APITimeoutError, RateLimitError
+from google.genai import errors as genai_errors
+import httpx2
 from sqlalchemy import text
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -20,7 +21,7 @@ from app.services.embedding_service import (
     EmbeddingBatchResult,
     EmbeddingProvider,
     EmbeddingProviderError,
-    OpenAIEmbeddingProvider,
+    GeminiEmbeddingProvider,
     validate_embedding_vectors,
 )
 
@@ -38,7 +39,7 @@ def _unit_vec(index: int, dims: int = 1536) -> list[float]:
 
 class _DeterministicEmbedder(EmbeddingProvider):
     provider_name = "deterministic-test"
-    model_name = "text-embedding-3-small"
+    model_name = "gemini-embedding-2"
     dimensions = 1536
 
     def __init__(self, target_index: int = 0):
@@ -68,21 +69,25 @@ class TestEmbeddingProviderUnit(unittest.TestCase):
         self.assertEqual(ctx_nan.exception.category, "invalid_embedding_vector")
 
     @patch("app.services.embedding_service.time.sleep", return_value=None)
-    def test_openai_embedding_batching_retries_and_billing_error(self, _mock_sleep):
+    def test_gemini_embedding_batching_task_types_retries_and_billing_error(self, _mock_sleep):
         client = MagicMock()
-        client.embeddings.create.side_effect = [
+        client.models.embed_content.side_effect = [
             SimpleNamespace(
-                data=[SimpleNamespace(index=0, embedding=[0.1, 0.2]), SimpleNamespace(index=1, embedding=[0.3, 0.4])],
-                usage=SimpleNamespace(total_tokens=10),
+                embeddings=[SimpleNamespace(values=[0.1, 0.2]), SimpleNamespace(values=[0.3, 0.4])],
+                metadata=SimpleNamespace(billable_character_count=10),
             ),
             SimpleNamespace(
-                data=[SimpleNamespace(index=0, embedding=[0.5, 0.6])],
-                usage=SimpleNamespace(total_tokens=5),
+                embeddings=[SimpleNamespace(values=[0.5, 0.6])],
+                metadata=SimpleNamespace(billable_character_count=5),
+            ),
+            SimpleNamespace(
+                embeddings=[SimpleNamespace(values=[0.7, 0.8])],
+                metadata=SimpleNamespace(billable_character_count=4),
             ),
         ]
-        provider = OpenAIEmbeddingProvider(
-            api_key="sk-test",
-            model="text-embedding-3-small",
+        provider = GeminiEmbeddingProvider(
+            api_key="gm-test",
+            model="gemini-embedding-2",
             dimensions=2,
             batch_size=2,
             max_retries=1,
@@ -91,29 +96,38 @@ class TestEmbeddingProviderUnit(unittest.TestCase):
         res = provider.embed_texts(["a", "b", "c"])
         self.assertEqual(len(res.vectors), 3)
         self.assertEqual(res.total_tokens, 15)
-        self.assertEqual(client.embeddings.create.call_count, 2)
+        self.assertEqual(client.models.embed_content.call_count, 2)
+        self.assertEqual(
+            client.models.embed_content.call_args_list[0].kwargs["config"].task_type,
+            "RETRIEVAL_DOCUMENT",
+        )
+
+        # Query embedding uses RETRIEVAL_QUERY task formatting
+        qres = provider.embed_query("find metric")
+        self.assertEqual(len(qres.vectors), 1)
+        self.assertEqual(
+            client.models.embed_content.call_args_list[2].kwargs["config"].task_type,
+            "RETRIEVAL_QUERY",
+        )
 
         # Billing quota error is not retried
-        client.embeddings.create.reset_mock()
-        req = SimpleNamespace(method="POST", url="https://api.openai.com/v1/embeddings", headers={})
-        resp = SimpleNamespace(status_code=429, headers={}, history=[], next_request=None, request=req)
-        client.embeddings.create.side_effect = RateLimitError(
-            message="Quota exhausted",
-            response=resp,
-            body={"code": "insufficient_quota"},
+        client.models.embed_content.reset_mock()
+        client.models.embed_content.side_effect = genai_errors.APIError(
+            429,
+            {"error": {"code": 429, "message": "Quota exceeded for billing plan"}},
         )
         with self.assertRaises(EmbeddingProviderError) as ctx:
             provider.embed_texts(["a"])
         self.assertEqual(ctx.exception.category, "billing_quota_exceeded")
-        self.assertEqual(client.embeddings.create.call_count, 1)
+        self.assertEqual(client.models.embed_content.call_count, 1)
 
         # Timeout is retried
-        client.embeddings.create.reset_mock()
-        client.embeddings.create.side_effect = APITimeoutError(request=req)
+        client.models.embed_content.reset_mock()
+        client.models.embed_content.side_effect = httpx2.TimeoutException("timed out")
         with self.assertRaises(EmbeddingProviderError) as ctx2:
             provider.embed_texts(["a"])
         self.assertEqual(ctx2.exception.category, "timeout")
-        self.assertEqual(client.embeddings.create.call_count, 2)
+        self.assertEqual(client.models.embed_content.call_count, 2)
 
 
 class TestPgVectorRetrievalIntegration(unittest.TestCase, DatasetAPITestBase):
@@ -146,7 +160,7 @@ class TestPgVectorRetrievalIntegration(unittest.TestCase, DatasetAPITestBase):
                 extraction_status="completed",
                 embedding_status="completed",
                 chunk_count=2,
-                embedding_model="text-embedding-3-small",
+                embedding_model="gemini-embedding-2",
                 embedding_dimensions=1536,
             )
             ready_doc_2 = Document(
@@ -162,7 +176,7 @@ class TestPgVectorRetrievalIntegration(unittest.TestCase, DatasetAPITestBase):
                 extraction_status="completed",
                 embedding_status="completed",
                 chunk_count=1,
-                embedding_model="text-embedding-3-small",
+                embedding_model="gemini-embedding-2",
                 embedding_dimensions=1536,
             )
             failed_doc = Document(
@@ -178,7 +192,7 @@ class TestPgVectorRetrievalIntegration(unittest.TestCase, DatasetAPITestBase):
                 extraction_status="completed",
                 embedding_status="failed",
                 chunk_count=1,
-                embedding_model="text-embedding-3-small",
+                embedding_model="gemini-embedding-2",
                 embedding_dimensions=1536,
             )
             db.add_all([ready_doc_1, ready_doc_2, failed_doc])
@@ -194,7 +208,7 @@ class TestPgVectorRetrievalIntegration(unittest.TestCase, DatasetAPITestBase):
                         char_start=0,
                         char_end=20,
                         content="Exact match alpha.",
-                        embedding_model="text-embedding-3-small",
+                        embedding_model="gemini-embedding-2",
                         embedding_dimensions=1536,
                         embedding=_unit_vec(0),
                     ),
@@ -205,7 +219,7 @@ class TestPgVectorRetrievalIntegration(unittest.TestCase, DatasetAPITestBase):
                         char_start=20,
                         char_end=40,
                         content="Unrelated alpha.",
-                        embedding_model="text-embedding-3-small",
+                        embedding_model="gemini-embedding-2",
                         embedding_dimensions=1536,
                         embedding=_unit_vec(1),
                     ),
@@ -216,7 +230,7 @@ class TestPgVectorRetrievalIntegration(unittest.TestCase, DatasetAPITestBase):
                         char_start=0,
                         char_end=20,
                         content="Exact match beta.",
-                        embedding_model="text-embedding-3-small",
+                        embedding_model="gemini-embedding-2",
                         embedding_dimensions=1536,
                         embedding=_unit_vec(0),
                     ),
@@ -227,7 +241,7 @@ class TestPgVectorRetrievalIntegration(unittest.TestCase, DatasetAPITestBase):
                         char_start=0,
                         char_end=20,
                         content="Must not leak from failed doc.",
-                        embedding_model="text-embedding-3-small",
+                        embedding_model="gemini-embedding-2",
                         embedding_dimensions=1536,
                         embedding=_unit_vec(0),
                     ),
@@ -277,7 +291,7 @@ class TestPgVectorRetrievalIntegration(unittest.TestCase, DatasetAPITestBase):
             # Query embedding dimension mismatch is rejected safely
             class _BadDimEmbedder(EmbeddingProvider):
                 provider_name = "bad-dim"
-                model_name = "text-embedding-3-small"
+                model_name = "gemini-embedding-2"
                 dimensions = 512
 
                 def embed_texts(self, texts: list[str]) -> EmbeddingBatchResult:
@@ -290,7 +304,7 @@ class TestPgVectorRetrievalIntegration(unittest.TestCase, DatasetAPITestBase):
             # NaN query vector is rejected safely even if provider claims 1536 dims
             class _NaNEmbedder(EmbeddingProvider):
                 provider_name = "nan-embedder"
-                model_name = "text-embedding-3-small"
+                model_name = "gemini-embedding-2"
                 dimensions = 1536
 
                 def embed_texts(self, texts: list[str]) -> EmbeddingBatchResult:

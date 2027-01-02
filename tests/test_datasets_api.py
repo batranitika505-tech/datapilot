@@ -14,6 +14,7 @@ from app.database import DATABASE_URL
 from app.models import Dataset
 
 try:
+    from tests import fixtures as test_fixtures
     from tests.fixtures import (
         DatasetAPITestBase,
         create_corrupt_csv_content,
@@ -24,6 +25,7 @@ try:
         get_test_database_url,
     )
 except ImportError:
+    import fixtures as test_fixtures
     from fixtures import (
         DatasetAPITestBase,
         create_corrupt_csv_content,
@@ -163,6 +165,55 @@ class TestCSVUploadAPI(unittest.TestCase, DatasetAPITestBase):
                     self.assertEqual(dataset.filename, "outside.csv")
                     self.assertEqual(dataset.storage_path, str(stored_file_path.resolve()))
                     self.assertTrue(Path(dataset.storage_path).is_absolute())
+
+    def test_delete_owned_dataset_and_cross_user_isolation(self):
+        from app.models.auth import User
+        csv_content = create_valid_csv_content()
+        up = self.client.post(
+            "/api/datasets/upload",
+            files={"file": ("to_delete.csv", csv_content, "text/csv")},
+        )
+        self.assertEqual(up.status_code, 201)
+        dataset_id = up.json()["id"]
+        stored_file = self.temp_upload_dir / f"{dataset_id}.csv"
+        self.assertTrue(stored_file.exists())
+
+        # Different user cannot delete or view another user's dataset
+        with self.TestingSessionLocal() as db:
+            other_user_id = uuid.uuid4()
+            other_user = User(
+                id=other_user_id,
+                email=f"other_{uuid.uuid4().hex[:6]}@datapilot.local",
+                password_hash="not_used",
+                display_name="Other Analyst",
+                role="analyst",
+                is_active=True,
+            )
+            db.add(other_user)
+            db.commit()
+
+        from types import SimpleNamespace
+        from app.api.deps import get_current_user
+        from app.main import app as fastapi_app
+
+        orig_override = fastapi_app.dependency_overrides.get(get_current_user)
+        try:
+            fastapi_app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
+                id=other_user_id, role="analyst", is_active=True
+            )
+            forbidden_del = self.client.delete(f"/api/datasets/{dataset_id}")
+            self.assertEqual(forbidden_del.status_code, 404)
+        finally:
+            if orig_override is not None:
+                fastapi_app.dependency_overrides[get_current_user] = orig_override
+            else:
+                fastapi_app.dependency_overrides.pop(get_current_user, None)
+
+        # Owner can delete and file is removed
+        ok_del = self.client.delete(f"/api/datasets/{dataset_id}")
+        self.assertEqual(ok_del.status_code, 204)
+        self.assertFalse(stored_file.exists())
+        self.assertEqual(self.client.get(f"/api/datasets/{dataset_id}").status_code, 404)
 
     def test_upload_streams_incrementally_to_disk_without_full_memory_buffer(self):
         """Verify upload_csv streams chunks directly to a temporary file on disk before service processing."""
@@ -555,7 +606,7 @@ class TestDatasetTestDatabaseSafety(unittest.TestCase):
         # 3. Development database ending in _test rejected via normalized identity comparison
         dev_url = make_url(DATABASE_URL)
         test_url = dev_url.set(database=f"{dev_url.database}_test")
-        with patch("tests.fixtures.DATABASE_URL", test_url):
+        with patch.object(test_fixtures, "DATABASE_URL", test_url):
             alt_dev_test_url = f"postgresql://{dev_url.username}:hiddenpass@127.0.0.1:5432/{dev_url.database}_test"
             with patch.dict(os.environ, {"TEST_DATABASE_URL": alt_dev_test_url}):
                 with self.assertRaises(RuntimeError) as ctx:
@@ -574,7 +625,7 @@ class TestDatasetTestDatabaseSafety(unittest.TestCase):
                 self.assertNotIn("hiddenpass", str(ctx.exception))
 
         # 5. Unparseable development DATABASE_URL raises sanitized error with suppressed chaining
-        with patch("tests.fixtures.DATABASE_URL", ":::invalid-url:::"):
+        with patch.object(test_fixtures, "DATABASE_URL", ":::invalid-url:::"):
             with patch.dict(os.environ, {"TEST_DATABASE_URL": "postgresql+psycopg://user:pass@localhost:5432/valid_test"}):
                 with self.assertRaises(RuntimeError) as ctx:
                     get_test_database_url()

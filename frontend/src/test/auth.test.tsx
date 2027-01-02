@@ -1,5 +1,6 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import AdminSecurityPage from "@/app/admin/page";
 import LoginPage from "@/app/login/page";
 import RegisterPage from "@/app/register/page";
 import { AuthProvider } from "@/components/auth/AuthProvider";
@@ -230,5 +231,77 @@ describe("Phase 16 Frontend Authentication, CSRF & Protected Routes", () => {
     await waitFor(() => {
       expect(replaceMock).toHaveBeenCalledWith("/login");
     });
+  });
+
+  it("disables self role change and self deactivation in AdminSecurityPage while keeping other users editable", async () => {
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/auth/admin/users")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify([
+              {
+                id: "admin-1",
+                email: "admin@datapilot.local",
+                display_name: "Admin User",
+                role: "admin",
+                is_active: true,
+                created_at: "2026-12-30T00:00:00Z",
+              },
+              {
+                id: "analyst-2",
+                email: "analyst@datapilot.local",
+                display_name: "Analyst User",
+                role: "analyst",
+                is_active: true,
+                created_at: "2026-12-30T00:00:00Z",
+              },
+            ]),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          )
+        );
+      }
+      if (url.includes("/api/auth/admin/audit-logs")) {
+        return Promise.resolve(
+          new Response(JSON.stringify([]), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          })
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify([]), { status: 200 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <AuthProvider
+        skipInitialFetch
+        initialUser={{
+          id: "admin-1",
+          email: "admin@datapilot.local",
+          display_name: "Admin User",
+          role: "admin",
+          is_active: true,
+          created_at: "2026-12-30T00:00:00Z",
+        }}
+      >
+        <AdminSecurityPage />
+      </AuthProvider>
+    );
+
+    const selfSelect = await screen.findByLabelText("Role for admin@datapilot.local");
+    const otherSelect = await screen.findByLabelText("Role for analyst@datapilot.local");
+    expect(selfSelect).toBeDisabled();
+    expect(otherSelect).not.toBeDisabled();
+
+    const selfRow = selfSelect.closest("tr")!;
+    const otherRow = otherSelect.closest("tr")!;
+    expect(within(selfRow).getByRole("button", { name: "Disable" })).toBeDisabled();
+    expect(within(otherRow).getByRole("button", { name: "Disable" })).not.toBeDisabled();
+    expect(
+      within(selfRow).getByText(
+        "You cannot change your own administrator role or deactivate your own account."
+      )
+    ).toBeInTheDocument();
   });
 });

@@ -46,3 +46,9 @@ export function executeDatasetImport(
 export function listDatasetImports(datasetId: string): Promise<DatasetImportResponse[]> {
   return apiFetch<DatasetImportResponse[]>(`/api/datasets/${datasetId}/imports`);
 }
+
+export function deleteDataset(datasetId: string): Promise<void> {
+  return apiFetch<void>(`/api/datasets/${datasetId}`, {
+    method: "DELETE",
+  });
+}

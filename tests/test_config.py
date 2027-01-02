@@ -136,14 +136,14 @@ class TestConfiguration(unittest.TestCase):
             os.environ,
             {
                 "DATABASE_URL": "postgresql+psycopg://u:p@localhost:5432/d",
-                "OPENAI_API_KEY": "sk-secret-do-not-leak",
-                "OPENAI_EMBEDDING_DIMENSIONS": "1536",
+                "GEMINI_API_KEY": "gm-secret-do-not-leak",
+                "GEMINI_EMBEDDING_DIMENSIONS": "1536",
             },
             clear=False,
         ):
             s_ok = Settings(_env_file=None)
-            self.assertEqual(s_ok.OPENAI_EMBEDDING_DIMENSIONS, 1536)
-            self.assertEqual(s_ok.OPENAI_EMBEDDING_MODEL, "text-embedding-3-small")
+            self.assertEqual(s_ok.GEMINI_EMBEDDING_DIMENSIONS, 1536)
+            self.assertEqual(s_ok.GEMINI_EMBEDDING_MODEL, "gemini-embedding-2")
 
         # Incompatible positive dimensions (512, 3072), zero, negative, and malformed values fail at Settings init
         for bad_dim in ("512", "3072", "0", "-1536", "not-an-int"):
@@ -151,21 +151,21 @@ class TestConfiguration(unittest.TestCase):
                 os.environ,
                 {
                     "DATABASE_URL": "postgresql+psycopg://u:p@localhost:5432/d",
-                    "OPENAI_API_KEY": "sk-secret-do-not-leak",
-                    "OPENAI_EMBEDDING_DIMENSIONS": bad_dim,
+                    "GEMINI_API_KEY": "gm-secret-do-not-leak",
+                    "GEMINI_EMBEDDING_DIMENSIONS": bad_dim,
                 },
                 clear=False,
             ):
                 with self.assertRaises(ValidationError) as ctx:
                     Settings(_env_file=None)
-                self.assertNotIn("sk-secret-do-not-leak", str(ctx.exception))
+                self.assertNotIn("gm-secret-do-not-leak", str(ctx.exception))
 
         # Blank embedding model fails
         with patch.dict(
             os.environ,
             {
                 "DATABASE_URL": "postgresql+psycopg://u:p@localhost:5432/d",
-                "OPENAI_EMBEDDING_MODEL": "   ",
+                "GEMINI_EMBEDDING_MODEL": "   ",
             },
             clear=False,
         ):

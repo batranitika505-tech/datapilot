@@ -143,7 +143,7 @@ def gt_customer_completed_order_stats() -> list[list]:
 
 
 def gt_orders_with_null_notes() -> list[list]:
-    return [[o[0], o[3]] for o in ORDERS if o[4] is None]
+    return [[o[0], o[4]] for o in ORDERS if o[4] is None]
 
 
 def gt_completed_orders_2025_q3() -> list[list]:
@@ -160,7 +160,7 @@ def gt_monthly_completed_revenue_2025() -> list[list]:
     for item in ORDER_ITEMS:
         o = omap[item[1]]
         if o[3] == "completed" and o[2].year == 2025:
-            ym = f"{o[2].year:04d}-{o[2].month:02d}"
+            ym = f"{o[2].year:04d}-{o[2].month:02d}-01"
             by_month[ym] += item[4]
     return [[m, round(by_month[m], 2)] for m in sorted(by_month)]
 

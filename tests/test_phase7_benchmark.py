@@ -668,9 +668,9 @@ class TestPhase7NovaLabBenchmark(unittest.TestCase, DatasetAPITestBase):
             )
 
         cls.orig_enc_key = settings.DATAPILOT_ENCRYPTION_KEY
-        cls.orig_openai_key = settings.OPENAI_API_KEY
+        cls.orig_gemini_key = settings.GEMINI_API_KEY
         settings.DATAPILOT_ENCRYPTION_KEY = Fernet.generate_key().decode("ascii")
-        settings.OPENAI_API_KEY = "sk-bench-dummy"
+        settings.GEMINI_API_KEY = "gm-bench-dummy"
 
         with cls.TestingSessionLocal() as db:
             db.execute(text("DELETE FROM natural_language_queries"))
@@ -744,11 +744,31 @@ class TestPhase7NovaLabBenchmark(unittest.TestCase, DatasetAPITestBase):
     def tearDownClass(cls):
         fastapi_app.dependency_overrides.pop(get_nl_sql_provider, None)
         settings.DATAPILOT_ENCRYPTION_KEY = cls.orig_enc_key
-        settings.OPENAI_API_KEY = cls.orig_openai_key
+        settings.GEMINI_API_KEY = cls.orig_gemini_key
         query_engine_pool.dispose_all()
         with cls.engine.begin() as conn:
             conn.execute(text(f"DROP SCHEMA IF EXISTS {cls.schema} CASCADE"))
         cls.teardown_test_database()
+
+    def test_novalab_context_retrieval_ranks_schema_tables_above_public(self):
+        from app.schemas.context import ContextRetrieveRequest
+        from app.services.context_retrieval import retrieve_context_for_question
+
+        with self.TestingSessionLocal() as db:
+            ctx = retrieve_context_for_question(
+                db,
+                self.connection_id,
+                ContextRetrieveRequest(
+                    question="What is the average metric_value for each treatment_name in novalab_bench?"
+                ),
+            )
+            table_names = [t.full_name for t in ctx.tables]
+            self.assertIn(f"{self.schema}.observations", table_names)
+            self.assertIn(f"{self.schema}.groups", table_names)
+            obs = next(t for t in ctx.tables if t.full_name == f"{self.schema}.observations")
+            grp = next(t for t in ctx.tables if t.full_name == f"{self.schema}.groups")
+            self.assertIn("metric_value", [c.column_name for c in obs.columns])
+            self.assertIn("treatment_name", [c.column_name for c in grp.columns])
 
     def test_novalab_benchmark_29_cases(self):
         cases = _build_benchmark_cases(self.schema)
@@ -775,17 +795,17 @@ class TestPhase7NovaLabBenchmark(unittest.TestCase, DatasetAPITestBase):
 
     @unittest.skipUnless(
         bool(
-            (os.getenv("OPENAI_API_KEY") or "").strip()
-            or (settings.OPENAI_API_KEY or "").strip()
+            (os.getenv("GEMINI_API_KEY") or "").strip()
+            or (settings.GEMINI_API_KEY or "").strip()
         )
-        and os.getenv("RUN_LIVE_OPENAI_TESTS") == "1",
-        "Optional live OpenAI E2E test requires OPENAI_API_KEY and RUN_LIVE_OPENAI_TESTS=1",
+        and os.getenv("RUN_LIVE_GEMINI_TESTS") == "1",
+        "Optional live Gemini E2E test requires GEMINI_API_KEY and RUN_LIVE_GEMINI_TESTS=1",
     )
-    def test_optional_live_openai_end_to_end_novalab(self):
+    def test_optional_live_gemini_end_to_end_novalab(self):
         fastapi_app.dependency_overrides.pop(get_nl_sql_provider, None)
-        prev_key = settings.OPENAI_API_KEY
-        real_key = (self.orig_openai_key or "").strip() or (os.getenv("OPENAI_API_KEY") or "").strip()
-        settings.OPENAI_API_KEY = real_key
+        prev_key = settings.GEMINI_API_KEY
+        real_key = (self.orig_gemini_key or "").strip() or (os.getenv("GEMINI_API_KEY") or "").strip()
+        settings.GEMINI_API_KEY = real_key
         try:
             resp = self.client.post(
                 "/api/nl-sql/ask",
@@ -795,7 +815,7 @@ class TestPhase7NovaLabBenchmark(unittest.TestCase, DatasetAPITestBase):
                 },
             )
         finally:
-            settings.OPENAI_API_KEY = prev_key
+            settings.GEMINI_API_KEY = prev_key
 
         self.assertEqual(resp.status_code, 200, resp.text)
         data = resp.json()
@@ -806,10 +826,10 @@ class TestPhase7NovaLabBenchmark(unittest.TestCase, DatasetAPITestBase):
                 self.assertEqual(saved.status, "failed")
                 self.assertEqual(saved.error_category, "billing_quota_exceeded")
             self.skipTest(
-                "OpenAI API billing credits are unavailable (billing_quota_exceeded)."
+                "Gemini API quota is unavailable (billing_quota_exceeded)."
             )
         self.assertEqual(data["status"], "completed", data)
-        self.assertEqual(data["llm_provider"], "openai")
+        self.assertEqual(data["llm_provider"], "gemini")
         self.assertIsNotNone(data["query_execution_id"])
         self.assertGreater(data["row_count"], 0)
         self.assertTrue(bool(data["answer_summary"]))

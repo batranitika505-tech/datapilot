@@ -126,7 +126,7 @@ from app.services.document_storage import DocumentStorageError
 from app.services.embedding_service import (
     EmbeddingProvider,
     EmbeddingProviderError,
-    OpenAIEmbeddingProvider,
+    GeminiEmbeddingProvider,
 )
 from app.services.rag_service import ask_documents
 from app.services.schema_metadata import (

@@ -296,3 +296,39 @@ def get_dataset(
         return ds
     except SQLAlchemyError as exc:
         raise DatasetDatabaseError("Failed to retrieve dataset") from exc
+
+
+def delete_dataset(
+    db: Session,
+    dataset_id: uuid.UUID,
+    *,
+    owner_id: uuid.UUID | None = None,
+    project_root: Path | None = None,
+) -> bool:
+    """Delete an owned dataset record and its stored CSV file on disk."""
+    ds = get_dataset(db, dataset_id, owner_id=owner_id)
+    if ds is None:
+        return False
+
+    target_root = project_root if project_root is not None else PROJECT_ROOT
+    storage_rel = ds.storage_path
+    try:
+        db.delete(ds)
+        db.commit()
+    except SQLAlchemyError as exc:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        raise DatasetDatabaseError("Failed to delete dataset") from exc
+
+    if storage_rel:
+        candidate = Path(storage_rel)
+        if not candidate.is_absolute():
+            candidate = target_root / candidate
+        try:
+            if candidate.exists():
+                candidate.unlink()
+        except OSError:
+            pass
+    return True

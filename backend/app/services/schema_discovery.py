@@ -105,6 +105,7 @@ class DiscoveryResult:
 def discover_postgres_schema(
     engine: Engine,
     include_system_schemas: bool = False,
+    schema_names: list[str] | None = None,
 ) -> DiscoveryResult:
     """
     Discover schemas, tables, views, materialized views, columns, primary/foreign keys,
@@ -130,10 +131,15 @@ def discover_postgres_schema(
                         obj_description(n.oid, 'pg_namespace') AS description
                     FROM pg_catalog.pg_namespace n
                     WHERE (:include_system OR (n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'))
+                      AND (:filter_schemas IS FALSE OR n.nspname = ANY(:schema_names))
                     ORDER BY n.nspname
                     """
                 ),
-                {"include_system": include_system_schemas},
+                {
+                    "include_system": include_system_schemas,
+                    "filter_schemas": bool(schema_names),
+                    "schema_names": list(schema_names or []),
+                },
             ).mappings().all()
 
             schemas_by_name: dict[str, DiscoveredSchemaData] = {}

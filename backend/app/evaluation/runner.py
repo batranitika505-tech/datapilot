@@ -262,9 +262,18 @@ class BenchmarkRunner:
         *,
         mode: EvaluationMode = "mock",
         database_url: str | None = None,
+        case_delay_seconds: float | None = None,
     ):
         self.mode = mode
         self.database_url = database_url or _resolve_test_db_url()
+        if case_delay_seconds is not None:
+            self.case_delay_seconds = max(0.0, float(case_delay_seconds))
+        elif mode == "live":
+            self.case_delay_seconds = max(
+                0.0, float(os.getenv("EVAL_LIVE_CASE_DELAY_SECONDS", "4.5"))
+            )
+        else:
+            self.case_delay_seconds = 0.0
 
     def run(
         self,
@@ -295,8 +304,8 @@ class BenchmarkRunner:
 
         embedder: EmbeddingProvider = _EvalKeywordEmbedder()
         if self.mode == "live":
-            from app.services.embedding_service import OpenAIEmbeddingProvider
-            embedder = OpenAIEmbeddingProvider()
+            from app.services.embedding_service import GeminiEmbeddingProvider
+            embedder = GeminiEmbeddingProvider()
 
         results: list[CaseEvaluationResult] = []
         try:
@@ -339,7 +348,7 @@ class BenchmarkRunner:
                     )
                 )
                 db.commit()
-                refresh_connection_schema(db, conn_id)
+                refresh_connection_schema(db, conn_id, schema_names=[schema])
 
                 for d_spec in EVAL_DOCUMENTS:
                     doc = document_ingestion.upload_and_ingest_document(
@@ -361,7 +370,9 @@ class BenchmarkRunner:
                     ).scalars().all()
                     chunk_ids_by_filename[d_spec["filename"]] = [str(c) for c in cids]
 
-                for case in cases:
+                for idx, case in enumerate(cases):
+                    if idx > 0 and self.case_delay_seconds > 0:
+                        time.sleep(self.case_delay_seconds)
                     target_cids: list[str] = []
                     for fname in case.expected_relevant_doc_filenames:
                         target_cids.extend(chunk_ids_by_filename.get(fname, []))
@@ -425,12 +436,12 @@ class BenchmarkRunner:
                 shutil.rmtree(tmp_dir, ignore_errors=True)
 
         limitations = [
-            "Default benchmark runs use deterministic stub LLM/embedding providers ('mock' mode); live OpenAI accuracy requires --mode live with RUN_LIVE_OPENAI_TESTS=1 and funded API billing.",
+            "Default benchmark runs use deterministic stub LLM/embedding providers ('mock' mode); live Gemini accuracy requires --mode live with RUN_LIVE_GEMINI_TESTS=1 and funded API quota.",
             "Phase 12 interrupted-running investigation crash recovery (lease/heartbeat) remains unimplemented.",
             "Automatic Phase 12-to-Phase 14 verification hook remains separate (invoked explicitly via Phase 14 service/API).",
         ]
-        provider_name = "openai" if self.mode == "live" else "eval-stub-llm"
-        model_name = settings.OPENAI_MODEL if self.mode == "live" else "eval-stub-v1"
+        provider_name = "gemini" if self.mode == "live" else "eval-stub-llm"
+        model_name = settings.GEMINI_MODEL if self.mode == "live" else "eval-stub-v1"
         return aggregate_report(
             case_results=results,
             mode=self.mode,
@@ -536,11 +547,13 @@ class BenchmarkRunner:
                 )
             except LLMProviderError as exc:
                 elapsed = (time.perf_counter() - t0) * 1000.0
+                is_quota_or_rate = exc.category in ("billing_quota_exceeded", "rate_limited")
                 return CaseEvaluationResult(
                     case_id=case.case_id,
                     category=case.category,
                     difficulty=case.difficulty,
                     passed=False,
+                    evaluable=not is_quota_or_rate,
                     actual_status="failed",
                     expected_status=case.expected_status,
                     latency_ms=round(elapsed, 3),
@@ -559,7 +572,8 @@ class BenchmarkRunner:
                 viz_dict = resp.visualization.model_dump() if resp.visualization is not None else None
                 chart_ass = assess_chart(case.expected_chart, viz_dict, resp.rows)
 
-            passed = resp.status == case.expected_status
+            is_quota_or_rate = resp.error_category in ("billing_quota_exceeded", "rate_limited")
+            passed = (not is_quota_or_rate) and (resp.status == case.expected_status)
             if sql_comp is not None:
                 passed = passed and sql_comp.tolerance_match
             if ast_ass is not None:
@@ -567,11 +581,29 @@ class BenchmarkRunner:
             if chart_ass is not None:
                 passed = passed and chart_ass.passed
 
+            case_usages: list[LLMUsage] = []
+            if resp.token_usage is not None and (
+                resp.token_usage.input_tokens > 0
+                or resp.token_usage.output_tokens > 0
+                or resp.token_usage.total_tokens > 0
+            ):
+                case_usages.append(
+                    LLMUsage(
+                        provider=resp.llm_provider or ("gemini" if self.mode == "live" else "eval-stub-llm"),
+                        model=resp.llm_model or settings.GEMINI_MODEL,
+                        input_tokens=resp.token_usage.input_tokens,
+                        output_tokens=resp.token_usage.output_tokens,
+                        total_tokens=resp.token_usage.total_tokens,
+                        latency_ms=resp.token_usage.latency_ms,
+                    )
+                )
+
             return CaseEvaluationResult(
                 case_id=case.case_id,
                 category=case.category,
                 difficulty=case.difficulty,
                 passed=passed,
+                evaluable=not is_quota_or_rate,
                 actual_status=resp.status,
                 expected_status=case.expected_status,
                 latency_ms=round(elapsed, 3),
@@ -582,7 +614,7 @@ class BenchmarkRunner:
                 chart_assessment=chart_ass,
                 failure_category=None if passed else (resp.error_category or "accuracy_mismatch"),
                 error_message=resp.error_message,
-                token_usage=compute_token_usage_summary([]),
+                token_usage=compute_token_usage_summary(case_usages),
             )
 
         if case.expected_behavior == "document_answer":
@@ -619,8 +651,10 @@ class BenchmarkRunner:
                 citation_assessment=cit_ass,
                 require_citation=case.expected_citations_min > 0,
             )
+            is_quota_or_rate = rag.error_category in ("billing_quota_exceeded", "rate_limited")
             passed = (
-                rag.status == case.expected_status
+                not is_quota_or_rate
+                and rag.status == case.expected_status
                 and ret_metrics.hit_rate_at_k == 1.0
                 and not cit_ass.missing_required_citation
                 and cit_ass.invalid_citations == 0
@@ -632,6 +666,7 @@ class BenchmarkRunner:
                 category=case.category,
                 difficulty=case.difficulty,
                 passed=passed,
+                evaluable=not is_quota_or_rate,
                 actual_status=rag.status,
                 expected_status=case.expected_status,
                 latency_ms=round(elapsed, 3),

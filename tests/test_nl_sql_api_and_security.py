@@ -275,9 +275,9 @@ class TestNLSQLAPIAndSecurityIntegration(unittest.TestCase, DatasetAPITestBase):
 
     def setUp(self):
         self.orig_enc_key = settings.DATAPILOT_ENCRYPTION_KEY
-        self.orig_openai_key = settings.OPENAI_API_KEY
+        self.orig_gemini_key = settings.GEMINI_API_KEY
         settings.DATAPILOT_ENCRYPTION_KEY = Fernet.generate_key().decode("ascii")
-        settings.OPENAI_API_KEY = "sk-test-dummy"
+        settings.GEMINI_API_KEY = "gm-test-dummy"
 
         with self.TestingSessionLocal() as db:
             db.execute(text("DELETE FROM natural_language_queries"))
@@ -308,7 +308,7 @@ class TestNLSQLAPIAndSecurityIntegration(unittest.TestCase, DatasetAPITestBase):
     def tearDown(self):
         fastapi_app.dependency_overrides.pop(get_nl_sql_provider, None)
         settings.DATAPILOT_ENCRYPTION_KEY = self.orig_enc_key
-        settings.OPENAI_API_KEY = self.orig_openai_key
+        settings.GEMINI_API_KEY = self.orig_gemini_key
         query_engine_pool.dispose_all()
 
     def test_parameterized_query_execute_endpoint(self):
@@ -759,6 +759,59 @@ class TestNLSQLAPIAndSecurityIntegration(unittest.TestCase, DatasetAPITestBase):
             self.assertIsNotNone(saved)
             self.assertEqual(saved.status, "failed")
             self.assertEqual(saved.error_category, "billing_quota_exceeded")
+
+    def test_long_intent_and_long_question_persist_without_truncation(self):
+        long_intent = (
+            "calculate the average metric_value for each treatment_name in novalab_bench "
+            "excluding failed status observations across all recorded experiments"
+        )
+        self.assertGreater(len(long_intent), 120)
+        long_question = (
+            "Please compute the total order revenue and count by status across all valid "
+            "completed orders in the primary schema without truncating this long question."
+        )
+
+        schema_name = self.schema_a
+
+        class _LongIntentStub(_StubLLMProvider):
+            def __init__(self):
+                super().__init__(
+                    sql_outputs=[
+                        SQLGenerationOutput(
+                            status="generated",
+                            sql=f"SELECT COUNT(*) AS cnt FROM {schema_name}.orders",
+                            parameters=[],
+                            used_tables=[f"{schema_name}.orders"],
+                            used_columns=[],
+                        )
+                    ],
+                )
+
+            def interpret_question(self, *, question: str, context_summary: str | None = None):
+                return LLMResult(
+                    parsed=QuestionInterpretationOutput(
+                        intent=long_intent,
+                        aggregation="sum",
+                        is_ambiguous=False,
+                        is_answerable=True,
+                    ),
+                    usage=LLMUsage(provider="gemini", model="gemini-3.5-flash-lite", total_tokens=15),
+                )
+
+        fastapi_app.dependency_overrides[get_nl_sql_provider] = lambda: _LongIntentStub()
+        resp = self.client.post(
+            "/api/nl-sql/ask",
+            json={"connection_id": str(self.connection_id), "question": long_question},
+        )
+        self.assertEqual(resp.status_code, 200, resp.text)
+        data = resp.json()
+        self.assertEqual(data["status"], "completed")
+        self.assertEqual(data["interpretation"]["intent"], long_intent)
+        with self.TestingSessionLocal() as db:
+            saved = db.get(NaturalLanguageQuery, uuid.UUID(data["nl_query_id"]))
+            self.assertIsNotNone(saved)
+            self.assertEqual(saved.intent, long_intent)
+            self.assertEqual(saved.question, long_question)
 
 
 if __name__ == "__main__":

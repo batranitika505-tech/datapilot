@@ -42,12 +42,12 @@ class Settings(BaseSettings):
     CONTEXT_MAX_JOIN_DEPTH: int = Field(default=3, ge=1, le=6)
     CONTEXT_MAX_RESPONSE_BYTES: int = Field(default=256 * 1024, ge=4096, le=2 * 1024 * 1024)
 
-    # Phase 7 LLM / NL-to-SQL settings
-    OPENAI_API_KEY: str | None = None
-    OPENAI_MODEL: str = "gpt-4o-mini"
-    OPENAI_TIMEOUT_SECONDS: int = Field(default=30, ge=1, le=120)
-    OPENAI_MAX_RETRIES: int = Field(default=2, ge=0, le=5)
-    OPENAI_MAX_OUTPUT_TOKENS: int = Field(default=4000, ge=256, le=16000)
+    # Phase 7 LLM / NL-to-SQL settings (Google Gemini)
+    GEMINI_API_KEY: str | None = None
+    GEMINI_MODEL: str = "gemini-3.5-flash-lite"
+    GEMINI_TIMEOUT_SECONDS: int = Field(default=30, ge=1, le=120)
+    GEMINI_MAX_RETRIES: int = Field(default=2, ge=0, le=5)
+    GEMINI_MAX_OUTPUT_TOKENS: int = Field(default=4000, ge=256, le=16000)
     NL_SQL_MAX_CORRECTION_ATTEMPTS: int = Field(default=2, ge=0, le=5)
     NL_SQL_MAX_QUESTION_LENGTH: int = Field(default=2000, ge=50, le=10000)
 
@@ -56,8 +56,8 @@ class Settings(BaseSettings):
     DOCUMENT_CHUNK_SIZE: int = Field(default=1200, ge=200, le=8000)
     DOCUMENT_CHUNK_OVERLAP: int = Field(default=200, ge=0, le=2000)
     DOCUMENT_MAX_CHUNKS: int = Field(default=500, ge=1, le=5000)
-    OPENAI_EMBEDDING_MODEL: str = Field(default="text-embedding-3-small", min_length=1)
-    OPENAI_EMBEDDING_DIMENSIONS: int = Field(default=1536, ge=1, le=3072)
+    GEMINI_EMBEDDING_MODEL: str = Field(default="gemini-embedding-2", min_length=1)
+    GEMINI_EMBEDDING_DIMENSIONS: int = Field(default=1536, ge=1, le=3072)
     DOCUMENT_EMBEDDING_BATCH_SIZE: int = Field(default=64, ge=1, le=512)
     RAG_DEFAULT_TOP_K: int = Field(default=5, ge=1, le=20)
     RAG_MAX_CONTEXT_CHARS: int = Field(default=12000, ge=1000, le=50000)
@@ -111,11 +111,11 @@ class Settings(BaseSettings):
             raise ValueError(
                 "Either DATABASE_URL or both DB_USER and DB_PASSWORD must be configured."
             )
-        if not self.OPENAI_EMBEDDING_MODEL or not self.OPENAI_EMBEDDING_MODEL.strip():
-            raise ValueError("OPENAI_EMBEDDING_MODEL must not be empty.")
-        if self.OPENAI_EMBEDDING_DIMENSIONS != 1536:
+        if not self.GEMINI_EMBEDDING_MODEL or not self.GEMINI_EMBEDDING_MODEL.strip():
+            raise ValueError("GEMINI_EMBEDDING_MODEL must not be empty.")
+        if self.GEMINI_EMBEDDING_DIMENSIONS != 1536:
             raise ValueError(
-                "OPENAI_EMBEDDING_DIMENSIONS must be 1536 to match the pgvector Vector(1536) storage column."
+                "GEMINI_EMBEDDING_DIMENSIONS must be 1536 to match the pgvector Vector(1536) storage column."
             )
         if self.DOCUMENT_CHUNK_OVERLAP >= self.DOCUMENT_CHUNK_SIZE:
             raise ValueError(

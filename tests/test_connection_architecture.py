@@ -15,7 +15,7 @@ from app.services.connection import (
     delete_connection,
     get_connection,
     list_connections,
-    test_connection,
+    test_connection as run_test_connection,
     update_connection,
 )
 from app.services.connection_manager import (
@@ -236,7 +236,7 @@ class TestConnectionServiceIntegration(unittest.TestCase, DatasetAPITestBase):
                 username=self.test_url.username or "postgres",
                 password=raw_pw,
             )
-            res = test_connection(session, valid_conn.id)
+            res = run_test_connection(session, valid_conn.id)
             self.assertTrue(res.success)
             self.assertEqual(res.status, "connected")
             self.assertIsNone(res.error_category)
@@ -256,7 +256,7 @@ class TestConnectionServiceIntegration(unittest.TestCase, DatasetAPITestBase):
                 username=self.test_url.username or "postgres",
                 password="definitely_wrong_password_123",
             )
-            res_bad_pw = test_connection(session, bad_pw_conn.id)
+            res_bad_pw = run_test_connection(session, bad_pw_conn.id)
             self.assertFalse(res_bad_pw.success)
             self.assertEqual(res_bad_pw.status, "failed")
             self.assertEqual(res_bad_pw.error_category, "authentication_failed")
@@ -272,7 +272,7 @@ class TestConnectionServiceIntegration(unittest.TestCase, DatasetAPITestBase):
                 username=self.test_url.username or "postgres",
                 password=raw_pw,
             )
-            res_bad_db = test_connection(session, bad_db_conn.id)
+            res_bad_db = run_test_connection(session, bad_db_conn.id)
             self.assertFalse(res_bad_db.success)
             self.assertEqual(res_bad_db.error_category, "unknown_database")
 
@@ -286,14 +286,14 @@ class TestConnectionServiceIntegration(unittest.TestCase, DatasetAPITestBase):
                 username=self.test_url.username or "postgres",
                 password=raw_pw,
             )
-            res_bad_port = test_connection(session, bad_port_conn.id, connect_timeout=2)
+            res_bad_port = run_test_connection(session, bad_port_conn.id, connect_timeout=2)
             self.assertFalse(res_bad_port.success)
             self.assertIn(res_bad_port.error_category, ("server_unavailable", "connection_failed"))
 
             # 5. Corrupt encrypted password
             valid_conn.encrypted_password = "corrupted-ciphertext"
             session.commit()
-            res_corrupt = test_connection(session, valid_conn.id)
+            res_corrupt = run_test_connection(session, valid_conn.id)
             self.assertFalse(res_corrupt.success)
             self.assertEqual(res_corrupt.error_category, "credential_decryption_failed")
 
@@ -309,7 +309,7 @@ class TestConnectionServiceIntegration(unittest.TestCase, DatasetAPITestBase):
                 username=self.test_url.username or "postgres",
                 password="initial_wrong_password",
             )
-            res1 = test_connection(session, conn.id)
+            res1 = run_test_connection(session, conn.id)
             self.assertFalse(res1.success)
             self.assertEqual(conn.status, "failed")
 
@@ -320,7 +320,7 @@ class TestConnectionServiceIntegration(unittest.TestCase, DatasetAPITestBase):
             self.assertEqual(updated.status, "untested")
             self.assertIsNone(updated.last_error_category)
 
-            res2 = test_connection(session, conn.id)
+            res2 = run_test_connection(session, conn.id)
             self.assertTrue(res2.success)
             self.assertEqual(res2.status, "connected")
 

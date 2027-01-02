@@ -334,6 +334,22 @@ class TestPhase4MigrationDowngradeSafety(unittest.TestCase):
         self._run_alembic("upgrade", "head")
         self._run_alembic("check")
 
+    def test_nl_query_intent_text_migration_upgrade_downgrade(self):
+        self._run_alembic("upgrade", "head")
+        insp = inspect(self.scratch_engine)
+        nlq_cols = {c["name"]: c for c in insp.get_columns("natural_language_queries")}
+        self.assertIn("intent", nlq_cols)
+        self.assertEqual(str(nlq_cols["intent"]["type"]).upper(), "TEXT")
+
+        # Downgrade 9c4f2a1d8b3e -> e07be28e2bad reverts intent to VARCHAR(64)
+        self._run_alembic("downgrade", "e07be28e2bad")
+        insp_down = inspect(self.scratch_engine)
+        nlq_cols_down = {c["name"]: c for c in insp_down.get_columns("natural_language_queries")}
+        self.assertIn("VARCHAR", str(nlq_cols_down["intent"]["type"]).upper())
+
+        self._run_alembic("upgrade", "head")
+        self._run_alembic("check")
+
 
 if __name__ == "__main__":
     unittest.main()

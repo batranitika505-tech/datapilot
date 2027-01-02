@@ -4,6 +4,7 @@ import unittest
 
 from app.evaluation.benchmark_registry import get_benchmark_cases
 from app.evaluation.metrics import (
+    aggregate_report,
     assess_answer_faithfulness,
     assess_chart,
     assess_citations,
@@ -318,6 +319,92 @@ class TestPhase17EvaluationMetrics(unittest.TestCase):
         self.assertEqual(comp.improved_cases, ["c2"])
         self.assertEqual(comp.unchanged_passed, ["c1"])
         self.assertEqual(comp.regressed_cases, [])
+
+    def test_aggregate_report_mixed_token_usage_preserves_available_counts_and_cost(self):
+        from app.evaluation.metrics import aggregate_report
+
+        avail_tok = compute_token_usage_summary(
+            [LLMUsage(provider="gemini", model="gemini-3.5-flash-lite", input_tokens=1000, output_tokens=500, total_tokens=1500)]
+        )
+        unavail_tok = compute_token_usage_summary([])
+        rep = aggregate_report(
+            case_results=[
+                CaseEvaluationResult(
+                    case_id="c1",
+                    category="sql_aggregation",
+                    difficulty="easy",
+                    passed=True,
+                    actual_status="completed",
+                    expected_status="completed",
+                    latency_ms=10.0,
+                    token_usage=avail_tok,
+                ),
+                CaseEvaluationResult(
+                    case_id="c2",
+                    category="security_rejection",
+                    difficulty="easy",
+                    passed=True,
+                    actual_status="rejected",
+                    expected_status="rejected",
+                    latency_ms=5.0,
+                    security_rejected_properly=True,
+                    token_usage=unavail_tok,
+                ),
+            ],
+            mode="live",
+            provider="gemini",
+            model="gemini-3.5-flash-lite",
+            commit_sha="test",
+            environment="postgres:datapilot_test",
+            known_limitations=[],
+        )
+        self.assertTrue(rep.token_usage.available)
+        self.assertEqual(rep.token_usage.input_tokens, 1000)
+        self.assertEqual(rep.token_usage.output_tokens, 500)
+        self.assertEqual(rep.token_usage.total_tokens, 1500)
+        self.assertIsNotNone(rep.token_usage.estimated_cost_usd)
+
+    def test_quota_and_rate_limit_errors_excluded_from_model_failures(self):
+        rep = aggregate_report(
+            case_results=[
+                CaseEvaluationResult(
+                    case_id="agg_01",
+                    category="sql_aggregation",
+                    difficulty="easy",
+                    passed=True,
+                    evaluable=True,
+                    actual_status="completed",
+                    expected_status="completed",
+                    latency_ms=10.0,
+                ),
+                CaseEvaluationResult(
+                    case_id="agg_02",
+                    category="sql_aggregation",
+                    difficulty="medium",
+                    passed=False,
+                    evaluable=False,
+                    actual_status="failed",
+                    expected_status="completed",
+                    latency_ms=5.0,
+                    failure_category="billing_quota_exceeded",
+                    error_message="Gemini API quota exhausted",
+                ),
+            ],
+            mode="live",
+            provider="gemini",
+            model="gemini-3.5-flash-lite",
+            commit_sha="test",
+            environment="postgres:datapilot_test",
+            known_limitations=[],
+        )
+        self.assertEqual(rep.total_cases, 2)
+        self.assertEqual(rep.passed_cases, 1)
+        self.assertEqual(rep.unevaluable_cases, 1)
+        self.assertEqual(rep.failed_cases, 0)
+        self.assertEqual(rep.failure_breakdown.get("billing_quota_exceeded"), 1)
+        self.assertEqual(rep.investigation_completion_rate.numerator, 1)
+        self.assertEqual(rep.investigation_completion_rate.denominator, 1)
+        self.assertEqual(rep.investigation_completion_rate.percentage, 100.0)
 
 
 if __name__ == "__main__":

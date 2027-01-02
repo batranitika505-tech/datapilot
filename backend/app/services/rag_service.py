@@ -6,14 +6,14 @@ import uuid
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.llm import LLMProvider, LLMProviderError, OpenAIProvider
+from app.llm import LLMProvider, LLMProviderError, GeminiProvider
 from app.schemas.rag import RAGAskRequest, RAGAskResponse, RAGCitationItem
 from app.services.document_retrieval import RetrievedChunk, retrieve_relevant_chunks
 from app.services.embedding_service import EmbeddingProvider, EmbeddingProviderError
 
 
 def get_rag_llm_provider() -> LLMProvider:
-    return OpenAIProvider()
+    return GeminiProvider()
 
 
 def _build_bounded_passages(

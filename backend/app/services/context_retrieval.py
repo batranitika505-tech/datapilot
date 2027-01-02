@@ -92,6 +92,12 @@ def retrieve_context_for_question(
 
     q_lower = " ".join(request.question.strip().lower().split())
     q_tokens = tokenize_text(request.question)
+    if q_tokens & {"revenue", "sales", "spend", "spent"}:
+        q_tokens.update({"line", "total", "amt", "amount"})
+    if q_tokens & {"price", "priced", "cost"}:
+        q_tokens.update({"unit", "price"})
+    if q_tokens & {"completed", "pending", "cancelled", "canceled"}:
+        q_tokens.update({"status"})
     has_numeric_intent = bool(q_tokens & _NUMERIC_INTENT_TOKENS)
     has_time_intent = bool(q_tokens & _TIME_INTENT_TOKENS)
 
@@ -273,6 +279,15 @@ def retrieve_context_for_question(
         raw_t_score = 0.0
         reasons: list[str] = []
 
+        if t.schema_name.lower() in q_lower:
+            raw_t_score += 6.0
+            reasons.append(f"matched schema: {t.schema_name}")
+        else:
+            schema_ov = q_tokens & tokenize_text(t.schema_name)
+            if schema_ov:
+                raw_t_score += 2.5 * len(schema_ov)
+                reasons.append(f"matched schema tokens: {', '.join(sorted(schema_ov))}")
+
         if t.table_name.lower() in q_lower or fq.lower() in q_lower:
             raw_t_score += 5.0
             reasons.append(f"matched table: {fq}")
@@ -386,21 +401,56 @@ def retrieve_context_for_question(
         table_reasons[fq] = list(dict.fromkeys(reasons))
         col_scored_by_table[fq] = scored_cols
 
-    # FK connectivity bonus for tables directly linked to strong candidates
+    # FK connectivity expansion:
+    # - 1-hop parent lookup (any matched child -> parent) across schemas
+    # - 1-hop same-schema child lookup (parent in strong_tables <- child)
+    # - 2-hop same-schema parent lookup from hop1_added (e.g. products <- order_items -> orders)
     strong_tables = {fq for fq, sc in table_raw_scores.items() if sc >= 2.0}
+    matched_tables = {fq for fq, sc in table_raw_scores.items() if sc > 0.0}
+    hop1_added: set[str] = set()
     for r in rels:
         src = f"{r.source_schema}.{r.source_table}"
         tgt = f"{r.target_schema}.{r.target_table}"
-        if src in strong_tables and tgt in table_raw_scores and table_raw_scores[tgt] > 0:
-            table_raw_scores[tgt] += 1.0
+        if src in matched_tables and tgt in table_raw_scores:
+            if table_raw_scores[tgt] > 0:
+                if src in strong_tables:
+                    table_raw_scores[tgt] += 1.0
+            else:
+                table_raw_scores[tgt] += 0.8
+                hop1_added.add(tgt)
             if f"connected via FK to {src}" not in table_reasons[tgt]:
                 table_reasons[tgt].append(f"connected via FK to {src}")
-        if tgt in strong_tables and src in table_raw_scores and table_raw_scores[src] > 0:
-            table_raw_scores[src] += 1.0
-            if f"connected via FK to {tgt}" not in table_reasons[src]:
-                table_reasons[src].append(f"connected via FK to {tgt}")
+        if tgt in strong_tables and src in table_raw_scores:
+            if table_raw_scores[src] > 0:
+                table_raw_scores[src] += 1.0
+                if f"connected via FK to {tgt}" not in table_reasons[src]:
+                    table_reasons[src].append(f"connected via FK to {tgt}")
+            elif r.source_schema == r.target_schema:
+                table_raw_scores[src] += 0.8
+                hop1_added.add(src)
+                if f"connected via FK to {tgt}" not in table_reasons[src]:
+                    table_reasons[src].append(f"connected via FK to {tgt}")
+
+    if hop1_added:
+        for r in rels:
+            src = f"{r.source_schema}.{r.source_table}"
+            tgt = f"{r.target_schema}.{r.target_table}"
+            if (
+                src in hop1_added
+                and r.source_schema == r.target_schema
+                and tgt in table_raw_scores
+                and table_raw_scores[tgt] == 0.0
+            ):
+                table_raw_scores[tgt] += 0.5
+                if f"connected via 2-hop FK to {src}" not in table_reasons[tgt]:
+                    table_reasons[tgt].append(f"connected via 2-hop FK to {src}")
 
     candidate_tables = [t for t in tables if table_raw_scores.get(f"{t.schema_name}.{t.table_name}", 0.0) > 0]
+    if not candidate_tables and tables:
+        candidate_tables = list(tables)
+        for t in candidate_tables:
+            fq = f"{t.schema_name}.{t.table_name}"
+            table_reasons[fq] = ["discovered schema fallback (no direct lexical match)"]
     max_raw = max((table_raw_scores[f"{t.schema_name}.{t.table_name}"] for t in candidate_tables), default=1.0)
     max_raw = max(max_raw, 1.0)
 

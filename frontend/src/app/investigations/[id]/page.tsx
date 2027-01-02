@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, ArrowLeft, FileText } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Download, FileText } from "lucide-react";
 import { ResultsTable } from "@/components/data/ResultsTable";
 import { SQLViewer } from "@/components/data/SQLViewer";
 import { StatisticalAnalysisPanel } from "@/components/data/StatisticalAnalysisPanel";
@@ -156,6 +156,44 @@ export default function InvestigationWorkspacePage() {
     }
   };
 
+  const handleExportReport = () => {
+    if (!detail) return;
+    const payload = {
+      exported_at: new Date().toISOString(),
+      investigation_id: detail.id,
+      title: detail.title,
+      original_question: detail.original_question,
+      status: detail.status,
+      verification_status:
+        verification && verification.findings.length > 0
+          ? verification.overall_status
+          : "awaiting_verification",
+      summary: combined?.summary || plan?.summary || null,
+      sql: primaryQuery?.executed_sql || primaryQuery?.sql_text || null,
+      columns: primaryQuery?.columns ?? [],
+      rows: primaryQuery?.rows ?? [],
+      visualization: primaryQuery?.visualization ?? combined?.visualization ?? null,
+      citations: combined?.document_evidence ?? [],
+      cited_chunk_ids: Array.from(
+        new Set([...(combined?.cited_chunk_ids ?? []), ...(plan?.cited_chunk_ids ?? [])])
+      ),
+      findings: verification?.findings ?? [],
+      verification: verification ?? null,
+      limitations: Array.from(
+        new Set([...(combined?.limitations ?? []), ...(plan?.limitations ?? [])])
+      ),
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `datapilot-investigation-${detail.id.slice(0, 8)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
   if (loading) return <LoadingState label="Loading investigation workspace…" />;
   if (error || !detail) {
     return <ErrorState message={error ?? "Investigation not found."} onRetry={loadWorkspace} />;
@@ -201,6 +239,14 @@ export default function InvestigationWorkspacePage() {
           <div className="flex flex-wrap items-center gap-2">
             <StatusBadge status={detail.status} />
             <StatusBadge status={verificationStatus} />
+            <button
+              type="button"
+              onClick={handleExportReport}
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              Export Report
+            </button>
           </div>
         }
       />

@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 from pathlib import Path
@@ -5,14 +6,9 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
 
-from openai import (
-    APIConnectionError,
-    APITimeoutError,
-    AuthenticationError,
-    BadRequestError,
-    NotFoundError,
-    RateLimitError,
-)
+from google.genai import errors as genai_errors, types
+import httpx2
+from pydantic import BaseModel, ConfigDict
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 BACKEND_DIR = ROOT_DIR / "backend"
@@ -21,69 +17,85 @@ if str(BACKEND_DIR) not in sys.path:
 
 from app.config import settings
 from app.llm import (
+    ClaimSemanticOutput,
+    CombinedSynthesisOutput,
+    GeminiProvider,
     LLMProviderError,
-    OpenAIProvider,
     QuestionInterpretationOutput,
+    QuestionRouteOutput,
+    RAGAnswerOutput,
     ResultExplanationOutput,
     SQLGenerationOutput,
 )
 from app.services.sql_validation import validate_read_only_sql
 
 
-def _live_openai_enabled() -> bool:
+def _live_gemini_enabled() -> bool:
     has_key = bool(
-        (os.getenv("OPENAI_API_KEY") or "").strip()
-        or (settings.OPENAI_API_KEY or "").strip()
+        (os.getenv("GEMINI_API_KEY") or "").strip()
+        or (settings.GEMINI_API_KEY or "").strip()
     )
-    return has_key and os.getenv("RUN_LIVE_OPENAI_TESTS") == "1"
+    return has_key and os.getenv("RUN_LIVE_GEMINI_TESTS") == "1"
 
 
-def _dummy_httpx_request():
-    return SimpleNamespace(
-        method="POST",
-        url="https://api.openai.com/v1/responses",
-        headers={},
-    )
-
-
-def _dummy_httpx_response(status_code: int):
-    return SimpleNamespace(
-        status_code=status_code,
-        headers={},
-        history=[],
-        next_request=None,
-        request=_dummy_httpx_request(),
+def _api_error(code: int, message: str, status: str = "") -> genai_errors.APIError:
+    return genai_errors.APIError(
+        code,
+        {"error": {"code": code, "message": message, "status": status}},
     )
 
 
-def _mock_parsed_response(parsed, *, status="completed", model="gpt-4o-mini", tokens=(10, 20, 30), refusal=None):
-    output = []
-    if refusal is not None:
-        output = [
-            SimpleNamespace(
-                content=[SimpleNamespace(type="refusal", refusal=refusal)]
-            )
-        ]
+def _mock_gemini_response(
+    parsed,
+    *,
+    text: str | None = None,
+    model: str = "gemini-3.5-flash-lite",
+    tokens: tuple[int, int, int] = (10, 20, 30),
+    finish_reason: str = "STOP",
+    block_reason: str | None = None,
+    function_calls: list | None = None,
+):
     return SimpleNamespace(
-        status=status,
-        model=model,
-        output=output,
-        output_parsed=parsed,
-        usage=SimpleNamespace(
-            input_tokens=tokens[0],
-            output_tokens=tokens[1],
-            total_tokens=tokens[2],
+        model_version=model,
+        parsed=parsed,
+        text=text,
+        candidates=[SimpleNamespace(finish_reason=finish_reason)],
+        prompt_feedback=SimpleNamespace(block_reason=block_reason) if block_reason else None,
+        function_calls=function_calls,
+        usage_metadata=SimpleNamespace(
+            prompt_token_count=tokens[0],
+            candidates_token_count=tokens[1],
+            total_token_count=tokens[2],
         ),
     )
 
 
-class TestOpenAIProvider(unittest.TestCase):
+class TestGeminiProvider(unittest.TestCase):
     def test_missing_api_key_raises_configuration_error(self):
-        provider = OpenAIProvider(api_key="", model="gpt-4o-mini")
+        provider = GeminiProvider(api_key="", model="gemini-3.5-flash-lite")
         with self.assertRaises(LLMProviderError) as ctx:
             provider.interpret_question(question="How many observations?")
         self.assertEqual(ctx.exception.category, "configuration_error")
-        self.assertIn("OPENAI_API_KEY", ctx.exception.message)
+        self.assertIn("GEMINI_API_KEY", ctx.exception.message)
+
+    def test_generate_text_and_function_call_inspection_without_auto_execution(self):
+        client = MagicMock()
+        fc = SimpleNamespace(name="run_sql", args={"sql": "SELECT 1"})
+        client.models.generate_content.return_value = _mock_gemini_response(
+            None,
+            text="Proposed a read-only check.",
+            function_calls=[fc],
+            tokens=(50, 15, 65),
+        )
+        provider = GeminiProvider(api_key="gm-test-secret", client=client, max_retries=0)
+        text, calls, usage = provider.generate_text(
+            instructions="Be concise.",
+            user_input="Check observations.",
+        )
+        self.assertEqual(text, "Proposed a read-only check.")
+        self.assertEqual(calls, [{"name": "run_sql", "args": {"sql": "SELECT 1"}}])
+        self.assertEqual(usage.provider, "gemini")
+        self.assertEqual(usage.total_tokens, 65)
 
     def test_interpret_question_valid_structured_output_and_usage(self):
         client = MagicMock()
@@ -93,19 +105,67 @@ class TestOpenAIProvider(unittest.TestCase):
             is_ambiguous=False,
             is_answerable=True,
         )
-        client.responses.parse.return_value = _mock_parsed_response(
+        client.models.generate_content.return_value = _mock_gemini_response(
             parsed, tokens=(120, 35, 155)
         )
-        provider = OpenAIProvider(api_key="sk-test-secret", client=client, max_retries=1)
+        provider = GeminiProvider(api_key="gm-test-secret", client=client, max_retries=1)
 
         res = provider.interpret_question(question="How many observations?")
         self.assertEqual(res.parsed.intent, "count observations")
-        self.assertEqual(res.usage.provider, "openai")
-        self.assertEqual(res.usage.model, "gpt-4o-mini")
+        self.assertEqual(res.usage.provider, "gemini")
+        self.assertEqual(res.usage.model, "gemini-3.5-flash-lite")
         self.assertEqual(res.usage.input_tokens, 120)
         self.assertEqual(res.usage.output_tokens, 35)
         self.assertEqual(res.usage.total_tokens, 155)
         self.assertGreaterEqual(res.usage.latency_ms, 0)
+
+    def test_structured_response_schema_omits_additional_properties_including_nested(self):
+        class _NestedChild(BaseModel):
+            model_config = ConfigDict(extra="forbid")
+            name: str
+
+        class _NestedParent(BaseModel):
+            model_config = ConfigDict(extra="forbid")
+            items: list[_NestedChild]
+
+        for model_cls in (
+            QuestionInterpretationOutput,
+            SQLGenerationOutput,
+            ResultExplanationOutput,
+            RAGAnswerOutput,
+            CombinedSynthesisOutput,
+            QuestionRouteOutput,
+            ClaimSemanticOutput,
+            _NestedParent,
+        ):
+            schema = GeminiProvider._build_response_schema(model_cls)
+            self.assertIsInstance(schema, types.Schema)
+            dumped = json.dumps(schema.model_dump(exclude_none=True))
+            self.assertNotIn("additional_properties", dumped)
+            self.assertNotIn("additionalProperties", dumped)
+
+        client = MagicMock()
+        parsed = QuestionInterpretationOutput(intent="count rows")
+        client.models.generate_content.return_value = _mock_gemini_response(parsed)
+        provider = GeminiProvider(api_key="gm-test-secret", client=client, max_retries=0)
+        provider.interpret_question(question="Count rows")
+
+        sent_config = client.models.generate_content.call_args.kwargs["config"]
+        self.assertEqual(sent_config.response_mime_type, "application/json")
+        self.assertIsInstance(sent_config.response_schema, types.Schema)
+        sent_dumped = json.dumps(sent_config.response_schema.model_dump(exclude_none=True))
+        self.assertNotIn("additional_properties", sent_dumped)
+
+    def test_local_pydantic_validation_still_rejects_extra_fields(self):
+        client = MagicMock()
+        raw_with_extra = json.dumps({"intent": "count rows", "unexpected_field": 123})
+        client.models.generate_content.return_value = _mock_gemini_response(
+            None, text=raw_with_extra
+        )
+        provider = GeminiProvider(api_key="gm-test-secret", client=client, max_retries=0)
+        with self.assertRaises(LLMProviderError) as ctx:
+            provider.interpret_question(question="Count rows")
+        self.assertEqual(ctx.exception.category, "invalid_response")
 
     def test_generate_sql_and_explain_results_valid(self):
         client = MagicMock()
@@ -120,11 +180,11 @@ class TestOpenAIProvider(unittest.TestCase):
             explanation="There are 5 active observations.",
             assumptions=["Filtered status = active"],
         )
-        client.responses.parse.side_effect = [
-            _mock_parsed_response(sql_out),
-            _mock_parsed_response(explain_out),
+        client.models.generate_content.side_effect = [
+            _mock_gemini_response(sql_out),
+            _mock_gemini_response(explain_out),
         ]
-        provider = OpenAIProvider(api_key="sk-test-secret", client=client, max_retries=0)
+        provider = GeminiProvider(api_key="gm-test-secret", client=client, max_retries=0)
 
         gen_res = provider.generate_sql(
             question="Count active observations",
@@ -148,127 +208,134 @@ class TestOpenAIProvider(unittest.TestCase):
 
     def test_refusal_not_retried(self):
         client = MagicMock()
-        client.responses.parse.return_value = _mock_parsed_response(
-            None, refusal="I cannot comply with that request."
+        client.models.generate_content.return_value = _mock_gemini_response(
+            None, finish_reason="SAFETY"
         )
-        provider = OpenAIProvider(api_key="sk-test-secret", client=client, max_retries=2)
+        provider = GeminiProvider(api_key="gm-test-secret", client=client, max_retries=2)
         with self.assertRaises(LLMProviderError) as ctx:
             provider.interpret_question(question="Test")
         self.assertEqual(ctx.exception.category, "refusal")
-        self.assertEqual(client.responses.parse.call_count, 1)
+        self.assertEqual(client.models.generate_content.call_count, 1)
 
     def test_incomplete_response_not_retried(self):
         client = MagicMock()
-        client.responses.parse.return_value = _mock_parsed_response(
-            None, status="incomplete"
+        client.models.generate_content.return_value = _mock_gemini_response(
+            None, finish_reason="MAX_TOKENS"
         )
-        provider = OpenAIProvider(api_key="sk-test-secret", client=client, max_retries=2)
+        provider = GeminiProvider(api_key="gm-test-secret", client=client, max_retries=2)
         with self.assertRaises(LLMProviderError) as ctx:
             provider.interpret_question(question="Test")
         self.assertEqual(ctx.exception.category, "incomplete_response")
-        self.assertEqual(client.responses.parse.call_count, 1)
+        self.assertEqual(client.models.generate_content.call_count, 1)
 
     def test_invalid_schema_or_none_parsed_not_retried(self):
         client = MagicMock()
-        client.responses.parse.return_value = _mock_parsed_response({"bad": "shape"})
-        provider = OpenAIProvider(api_key="sk-test-secret", client=client, max_retries=2)
+        client.models.generate_content.return_value = _mock_gemini_response({"bad": "shape"})
+        provider = GeminiProvider(api_key="gm-test-secret", client=client, max_retries=2)
         with self.assertRaises(LLMProviderError) as ctx:
             provider.interpret_question(question="Test")
         self.assertEqual(ctx.exception.category, "invalid_response")
-        self.assertEqual(client.responses.parse.call_count, 1)
+        self.assertEqual(client.models.generate_content.call_count, 1)
 
     def test_authentication_error_never_leaks_key_and_not_retried(self):
         client = MagicMock()
-        secret = "sk-super-secret-api-key-12345"
-        client.responses.parse.side_effect = AuthenticationError(
-            message=f"Invalid key {secret}",
-            response=_dummy_httpx_response(401),
-            body=None,
+        secret = "gm-super-secret-api-key-12345"
+        client.models.generate_content.side_effect = _api_error(
+            403, f"API_KEY_INVALID for key {secret}", status="PERMISSION_DENIED"
         )
-        provider = OpenAIProvider(api_key=secret, client=client, max_retries=2)
+        provider = GeminiProvider(api_key=secret, client=client, max_retries=2)
         with self.assertRaises(LLMProviderError) as ctx:
             provider.interpret_question(question="Test")
         self.assertEqual(ctx.exception.category, "authentication_error")
         self.assertNotIn(secret, ctx.exception.message)
-        self.assertEqual(client.responses.parse.call_count, 1)
+        self.assertEqual(client.models.generate_content.call_count, 1)
 
     def test_model_unavailable_and_bad_request_not_retried(self):
         client = MagicMock()
-        client.responses.parse.side_effect = NotFoundError(
-            message="Model not found",
-            response=_dummy_httpx_response(404),
-            body=None,
+        client.models.generate_content.side_effect = _api_error(
+            404, "Model not found", status="NOT_FOUND"
         )
-        provider = OpenAIProvider(api_key="sk-test", client=client, max_retries=2)
+        provider = GeminiProvider(api_key="gm-test", client=client, max_retries=2)
         with self.assertRaises(LLMProviderError) as ctx:
             provider.interpret_question(question="Test")
         self.assertEqual(ctx.exception.category, "model_unavailable")
-        self.assertEqual(client.responses.parse.call_count, 1)
+        self.assertEqual(client.models.generate_content.call_count, 1)
 
-        client.responses.parse.reset_mock()
-        client.responses.parse.side_effect = BadRequestError(
-            message="Bad request",
-            response=_dummy_httpx_response(400),
-            body=None,
+        client.models.generate_content.reset_mock()
+        client.models.generate_content.side_effect = _api_error(
+            400, "Invalid argument", status="INVALID_ARGUMENT"
         )
         with self.assertRaises(LLMProviderError) as ctx2:
             provider.interpret_question(question="Test")
         self.assertEqual(ctx2.exception.category, "invalid_request")
-        self.assertEqual(client.responses.parse.call_count, 1)
+        self.assertEqual(client.models.generate_content.call_count, 1)
 
-    @patch("app.llm.openai_provider.time.sleep", return_value=None)
+    @patch("app.llm.gemini_provider.time.sleep", return_value=None)
     def test_transient_errors_retried_and_exhausted(self, _mock_sleep):
         client = MagicMock()
-        client.responses.parse.side_effect = APITimeoutError(request=_dummy_httpx_request())
-        provider = OpenAIProvider(api_key="sk-test", client=client, max_retries=2)
+        client.models.generate_content.side_effect = httpx2.TimeoutException("timed out")
+        provider = GeminiProvider(api_key="gm-test", client=client, max_retries=2)
         with self.assertRaises(LLMProviderError) as ctx:
             provider.interpret_question(question="Test")
         self.assertEqual(ctx.exception.category, "timeout")
-        self.assertEqual(client.responses.parse.call_count, 3)
+        self.assertEqual(client.models.generate_content.call_count, 3)
 
-        client.responses.parse.reset_mock()
-        client.responses.parse.side_effect = APIConnectionError(request=_dummy_httpx_request())
+        client.models.generate_content.reset_mock()
+        client.models.generate_content.side_effect = httpx2.ConnectError("connection failed")
         with self.assertRaises(LLMProviderError) as ctx2:
             provider.interpret_question(question="Test")
         self.assertEqual(ctx2.exception.category, "network_error")
-        self.assertEqual(client.responses.parse.call_count, 3)
+        self.assertEqual(client.models.generate_content.call_count, 3)
 
-    @patch("app.llm.openai_provider.time.sleep", return_value=None)
+    @patch("app.llm.gemini_provider.time.sleep", return_value=None)
     def test_rate_limit_retries_then_succeeds(self, _mock_sleep):
         client = MagicMock()
         parsed = QuestionInterpretationOutput(intent="list items")
-        client.responses.parse.side_effect = [
-            RateLimitError(
-                message="Rate limit",
-                response=_dummy_httpx_response(429),
-                body=None,
-            ),
-            _mock_parsed_response(parsed),
+        client.models.generate_content.side_effect = [
+            _api_error(429, "Rate limit exceeded", status="RESOURCE_EXHAUSTED"),
+            _mock_gemini_response(parsed),
         ]
-        provider = OpenAIProvider(api_key="sk-test", client=client, max_retries=1)
+        provider = GeminiProvider(api_key="gm-test", client=client, max_retries=1)
         res = provider.interpret_question(question="List items")
         self.assertEqual(res.parsed.intent, "list items")
-        self.assertEqual(client.responses.parse.call_count, 2)
+        self.assertEqual(client.models.generate_content.call_count, 2)
 
     def test_billing_quota_exhausted_not_retried_and_not_auth_error(self):
         client = MagicMock()
-        client.responses.parse.side_effect = RateLimitError(
-            message="Credit balance exhausted",
-            response=_dummy_httpx_response(429),
-            body={"code": "credit_balance_exhausted", "message": "Credit balance exhausted"},
+        client.models.generate_content.side_effect = _api_error(
+            429, "Billing hard limit reached: insufficient credit on plan", status="RESOURCE_EXHAUSTED"
         )
-        provider = OpenAIProvider(api_key="sk-test", client=client, max_retries=2)
+        provider = GeminiProvider(api_key="gm-test", client=client, max_retries=2)
         with self.assertRaises(LLMProviderError) as ctx:
             provider.interpret_question(question="List items")
         self.assertEqual(ctx.exception.category, "billing_quota_exceeded")
-        self.assertEqual(client.responses.parse.call_count, 1)
+        self.assertEqual(client.models.generate_content.call_count, 1)
+
+    @patch("app.llm.gemini_provider.random.uniform", return_value=0.0)
+    @patch("app.llm.gemini_provider.time.sleep", return_value=None)
+    def test_temporary_rpm_quota_exceeded_retries_with_retry_after_hint(self, mock_sleep, _mock_rand):
+        client = MagicMock()
+        parsed = QuestionInterpretationOutput(intent="list items")
+        client.models.generate_content.side_effect = [
+            _api_error(
+                429,
+                "Quota exceeded for metric: generate_content_free_tier_requests. Please retry in 1.2s.",
+                status="RESOURCE_EXHAUSTED",
+            ),
+            _mock_gemini_response(parsed),
+        ]
+        provider = GeminiProvider(api_key="gm-test", client=client, max_retries=1)
+        res = provider.interpret_question(question="List items")
+        self.assertEqual(res.parsed.intent, "list items")
+        self.assertEqual(client.models.generate_content.call_count, 2)
+        mock_sleep.assert_called_once_with(1.2)
 
     @unittest.skipUnless(
-        _live_openai_enabled(),
-        "Optional live OpenAI smoke test requires OPENAI_API_KEY and RUN_LIVE_OPENAI_TESTS=1",
+        _live_gemini_enabled(),
+        "Optional live Gemini smoke test requires GEMINI_API_KEY and RUN_LIVE_GEMINI_TESTS=1",
     )
-    def test_optional_live_openai_smoke(self):
-        provider = OpenAIProvider()
+    def test_optional_live_gemini_smoke(self):
+        provider = GeminiProvider()
 
         try:
             # 1. Question interpretation
@@ -277,7 +344,7 @@ class TestOpenAIProvider(unittest.TestCase):
             )
             self.assertIsInstance(interp.parsed, QuestionInterpretationOutput)
             self.assertTrue(bool(interp.parsed.intent))
-            self.assertEqual(interp.usage.provider, "openai")
+            self.assertEqual(interp.usage.provider, "gemini")
 
             # 2. SQL generation + Phase 5 AST validation
             context_json = (
@@ -316,7 +383,7 @@ class TestOpenAIProvider(unittest.TestCase):
         except LLMProviderError as exc:
             if exc.category == "billing_quota_exceeded":
                 self.skipTest(
-                    "OpenAI API billing credits are unavailable (billing_quota_exceeded)."
+                    "Gemini API quota is unavailable (billing_quota_exceeded)."
                 )
             raise
 

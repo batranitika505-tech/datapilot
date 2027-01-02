@@ -146,51 +146,72 @@ export default function AdminSecurityPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {users.map((u) => (
-                <tr key={u.id}>
-                  <td className="py-2.5 pr-4 font-medium text-slate-900">{u.email}</td>
-                  <td className="py-2.5 pr-4">
-                    <select
-                      aria-label={`Role for ${u.email}`}
-                      value={u.role}
-                      onChange={(e) => void handleRoleChange(u.id, e.target.value as UserRole)}
-                      className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
-                    >
-                      <option value="admin">admin</option>
-                      <option value="analyst">analyst</option>
-                      <option value="viewer">viewer</option>
-                    </select>
-                  </td>
-                  <td className="py-2.5 pr-4">
-                    <span
-                      className={`rounded px-2 py-0.5 font-medium ${
-                        u.is_active
-                          ? "bg-emerald-100 text-emerald-800"
-                          : "bg-slate-200 text-slate-700"
-                      }`}
-                    >
-                      {u.is_active ? "active" : "disabled"}
-                    </span>
-                  </td>
-                  <td className="py-2.5 text-right space-x-2">
-                    <button
-                      type="button"
-                      onClick={() => void handleIssueResetToken(u)}
-                      className="inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-1 text-slate-700 hover:bg-slate-50"
-                    >
-                      <KeyRound className="h-3 w-3" aria-hidden="true" />
-                      <span>Reset Token</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleToggleActive(u)}
-                      className="rounded border border-slate-300 px-2 py-1 text-slate-700 hover:bg-slate-50"
-                    >
-                      {u.is_active ? "Disable" : "Enable"}
-                    </button>
-                  </td>
-                </tr>
-              ))}
+              {users.map((u) => {
+                const isSelf = u.id === user.id;
+                const selfLockoutHint =
+                  "You cannot change your own administrator role or deactivate your own account.";
+                return (
+                  <tr key={u.id}>
+                    <td className="py-2.5 pr-4 font-medium text-slate-900">
+                      <span>{u.email}</span>
+                      {isSelf ? (
+                        <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                          You
+                        </span>
+                      ) : null}
+                      {isSelf ? (
+                        <p className="mt-0.5 text-[11px] font-normal text-slate-500">
+                          {selfLockoutHint}
+                        </p>
+                      ) : null}
+                    </td>
+                    <td className="py-2.5 pr-4">
+                      <select
+                        aria-label={`Role for ${u.email}`}
+                        value={u.role}
+                        disabled={isSelf}
+                        title={isSelf ? selfLockoutHint : undefined}
+                        onChange={(e) => void handleRoleChange(u.id, e.target.value as UserRole)}
+                        className="rounded border border-slate-300 bg-white px-2 py-1 text-xs disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
+                      >
+                        <option value="admin">admin</option>
+                        <option value="analyst">analyst</option>
+                        <option value="viewer">viewer</option>
+                      </select>
+                    </td>
+                    <td className="py-2.5 pr-4">
+                      <span
+                        className={`rounded px-2 py-0.5 font-medium ${
+                          u.is_active
+                            ? "bg-emerald-100 text-emerald-800"
+                            : "bg-slate-200 text-slate-700"
+                        }`}
+                      >
+                        {u.is_active ? "active" : "disabled"}
+                      </span>
+                    </td>
+                    <td className="py-2.5 text-right space-x-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleIssueResetToken(u)}
+                        className="inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-1 text-slate-700 hover:bg-slate-50"
+                      >
+                        <KeyRound className="h-3 w-3" aria-hidden="true" />
+                        <span>Reset Token</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isSelf && u.is_active}
+                        title={isSelf && u.is_active ? selfLockoutHint : undefined}
+                        onClick={() => void handleToggleActive(u)}
+                        className="rounded border border-slate-300 px-2 py-1 text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
+                      >
+                        {u.is_active ? "Disable" : "Enable"}
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

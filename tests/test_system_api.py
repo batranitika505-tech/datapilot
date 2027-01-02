@@ -23,6 +23,16 @@ class TestSystemAPI(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {"message": "Welcome to DataPilot AI!"})
 
+    def test_liveness_and_request_correlation_id(self):
+        r1 = self.client.get("/health/live")
+        self.assertEqual(r1.status_code, 200)
+        self.assertEqual(r1.json(), {"status": "alive"})
+        self.assertTrue(r1.headers.get("X-Request-ID"))
+
+        r2 = self.client.get("/health/live", headers={"X-Request-ID": "req_corr_12345678"})
+        self.assertEqual(r2.status_code, 200)
+        self.assertEqual(r2.headers.get("X-Request-ID"), "req_corr_12345678")
+
     def test_database_health_healthy(self):
         mock_connection = MagicMock()
         with patch("app.api.system.engine.connect", return_value=mock_connection):

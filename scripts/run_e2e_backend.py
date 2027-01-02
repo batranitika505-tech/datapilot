@@ -35,10 +35,13 @@ from app.api.investigations import (
 )
 from app.api.nl_sql import get_nl_sql_provider
 from app.llm import (
+    ClaimSemanticOutput,
+    CombinedSynthesisOutput,
     LLMProvider,
     LLMResult,
     LLMUsage,
     QuestionInterpretationOutput,
+    QuestionRouteOutput,
     RAGAnswerOutput,
     ResultExplanationOutput,
     SQLGenerationOutput,
@@ -83,11 +86,33 @@ class _E2ELLMProvider(LLMProvider):
             usage=self._usage(),
         )
 
-    def generate_sql(self, **kwargs):
+    def classify_question_route(self, *, question: str, has_database: bool = False, has_documents: bool = False, **kwargs):
+        route = "combined_sql_documents" if (has_database and has_documents) else ("sql_only" if has_database else "document_only")
+        return LLMResult(
+            parsed=QuestionRouteOutput(
+                route=route,
+                reason="Deterministic E2E route.",
+            ),
+            usage=self._usage(),
+        )
+
+    def generate_sql(self, *, question: str, context_json: str = "", **kwargs):
+        import json as _json
+        sql = "SELECT 1 AS ok"
+        try:
+            ctx = _json.loads(context_json) if context_json else {}
+            for tbl in ctx.get("tables", []):
+                full_name = tbl.get("full_name", "")
+                cols = [c.get("column_name") for c in tbl.get("columns", [])]
+                if full_name.startswith("datapilot_data.") and "day" in cols and "revenue" in cols:
+                    sql = f"SELECT day, revenue FROM {full_name} ORDER BY day ASC"
+                    break
+        except Exception:
+            pass
         return LLMResult(
             parsed=SQLGenerationOutput(
                 status="generated",
-                sql="SELECT 1 AS ok",
+                sql=sql,
                 parameters=[],
             ),
             usage=self._usage(),
@@ -97,6 +122,45 @@ class _E2ELLMProvider(LLMProvider):
         return LLMResult(
             parsed=ResultExplanationOutput(
                 explanation="Deterministic E2E explanation from retrieved evidence."
+            ),
+            usage=self._usage(),
+        )
+
+    def synthesize_combined_investigation(self, *, question: str, evidence_json: str):
+        import json as _json
+        cited_chunks = []
+        cited_sql = []
+        try:
+            ev = _json.loads(evidence_json)
+            qeid = (ev.get("sql_evidence") or {}).get("query_execution_id")
+            if qeid:
+                cited_sql.append(str(qeid))
+            for d in (ev.get("document_evidence") or [])[:1]:
+                if isinstance(d, dict) and d.get("chunk_id"):
+                    cited_chunks.append(str(d["chunk_id"]))
+        except Exception:
+            pass
+        return LLMResult(
+            parsed=CombinedSynthesisOutput(
+                summary="Revenue rose from 100 to 140 across 2026-01-01 to 2026-01-03 while protocol notes cite sensor calibration drift.",
+                agreements=["Structured SQL metrics and document evidence both retrieved."],
+                contradictions=[],
+                possible_explanations=["Sensor calibration drift coincided with the observed period."],
+                unsupported_hypotheses=[],
+                causation_established=False,
+                cited_query_execution_ids=cited_sql,
+                cited_chunk_ids=cited_chunks,
+                limitations=["Deterministic E2E synthesis."],
+                uncertainty="Causal link is not established from observational data.",
+            ),
+            usage=self._usage(),
+        )
+
+    def verify_claim_semantics(self, *, finding_text: str, evidence_json: str, **kwargs):
+        return LLMResult(
+            parsed=ClaimSemanticOutput(
+                verdict="supported",
+                explanation="Deterministic E2E semantic verification passed.",
             ),
             usage=self._usage(),
         )
@@ -121,6 +185,11 @@ class _E2ELLMProvider(LLMProvider):
 
 
 def main() -> None:
+    from sqlalchemy import text
+    from app.database import engine
+    with engine.begin() as conn:
+        conn.execute(text("CREATE SCHEMA IF NOT EXISTS datapilot_data"))
+
     tmp_dir = Path(tempfile.mkdtemp(prefix="datapilot_e2e_docs_"))
     document_storage.DOCUMENT_UPLOAD_DIR = tmp_dir
     dataset_service.UPLOAD_DIR = tmp_dir

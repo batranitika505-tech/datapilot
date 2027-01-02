@@ -9,7 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.llm import LLMProvider, LLMProviderError, OpenAIProvider
+from app.llm import LLMProvider, LLMProviderError, GeminiProvider
 from app.models.connection import DatabaseConnection
 from app.models.document import Document
 from app.models.evidence_verification import VerificationRun
@@ -362,7 +362,7 @@ def _execute_single_step(
         cited_chunks = [c["chunk_id"] for c in (doc_out or {}).get("chunks", [])]
 
         if sql_out and doc_out and cmp_out is not None:
-            active_llm = llm_provider or OpenAIProvider()
+            active_llm = llm_provider or GeminiProvider()
             try:
                 synth = active_llm.synthesize_combined_investigation(
                     question=question,
@@ -389,7 +389,7 @@ def _execute_single_step(
         elif doc_out and not sql_out:
             chunks_list = doc_out.get("chunks", [])
             if inv.route == InvestigationRoute.COMBINED_SQL_DOCUMENTS.value and chunks_list:
-                active_llm = llm_provider or OpenAIProvider()
+                active_llm = llm_provider or GeminiProvider()
                 try:
                     rag_ans = active_llm.answer_from_documents(
                         question=question,
@@ -463,8 +463,14 @@ def _claim_investigation_lease(
     """
     Claim or recover an investigation execution lease.
     Returns True if an expired/abandoned running investigation was recovered.
-    Raises InvestigationConflictError if an active lease is held by another worker.
+    Raises InvestigationConflictError if an active lease is held by another worker
+    or if the investigation was cancelled.
     """
+    if inv.status == "cancelled":
+        raise InvestigationConflictError(
+            "cancelled",
+            "Investigation was cancelled and cannot be resumed.",
+        )
     recovered = False
     if inv.status == "running":
         if inv.lease_expires_at is not None and inv.lease_expires_at > now:
@@ -518,15 +524,17 @@ def _renew_or_verify_lease(
     *,
     investigation_id: uuid.UUID,
     lease_owner: str,
+    now: datetime | None = None,
 ) -> None:
-    """Atomically renew heartbeat/lease only if this worker still owns the running lease."""
-    now = datetime.now(timezone.utc)
+    """Atomically renew heartbeat/lease only if this worker still owns an unexpired running lease."""
+    now = now or datetime.now(timezone.utc)
     res = db.execute(
         update(Investigation)
         .where(
             Investigation.id == investigation_id,
             Investigation.status == "running",
             Investigation.lease_owner == lease_owner,
+            (Investigation.lease_expires_at.is_(None) | (Investigation.lease_expires_at > now)),
         )
         .values(
             heartbeat_at=now,
@@ -537,8 +545,80 @@ def _renew_or_verify_lease(
         db.rollback()
         raise InvestigationConflictError(
             "lease_lost",
-            "Investigation execution lease was lost to another worker.",
+            "Investigation execution lease expired or was lost to another worker.",
         )
+
+
+def recover_stale_running_investigations(
+    db: Session,
+    *,
+    now: datetime | None = None,
+    limit: int = 50,
+) -> list[uuid.UUID]:
+    """
+    Sweep running investigations whose lease has expired and mark them interrupted/failed
+    so they are no longer stuck in 'running' and can be safely resumed from checkpoints.
+    Uses SELECT ... FOR UPDATE SKIP LOCKED for concurrency safety.
+    """
+    now = now or datetime.now(timezone.utc)
+    stale_invs = list(
+        db.execute(
+            select(Investigation)
+            .where(
+                Investigation.status == "running",
+                Investigation.lease_expires_at.is_not(None),
+                Investigation.lease_expires_at <= now,
+            )
+            .order_by(Investigation.lease_expires_at.asc())
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+        )
+        .scalars()
+        .all()
+    )
+    recovered_ids: list[uuid.UUID] = []
+    for inv in stale_invs:
+        stale_steps = list(
+            db.execute(
+                select(InvestigationStep).where(
+                    InvestigationStep.investigation_id == inv.id,
+                    InvestigationStep.status == "running",
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for st in stale_steps:
+            st.status = "failed"
+            st.error_category = "interrupted_by_crash"
+            st.error_message = "Worker crashed before step completion; recovered after lease expiration."
+            st.completed_at = now
+            stale_attempts = list(
+                db.execute(
+                    select(InvestigationStepAttempt).where(
+                        InvestigationStepAttempt.step_id == st.id,
+                        InvestigationStepAttempt.status == "running",
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            for att in stale_attempts:
+                att.status = "failed"
+                att.error_category = "interrupted_by_crash"
+                att.error_message = "Worker crashed before attempt completion."
+                att.completed_at = now
+
+        inv.status = "failed"
+        inv.error_category = "interrupted_by_crash"
+        inv.error_message = "Investigation execution lease expired before completion."
+        inv.lease_owner = None
+        inv.lease_expires_at = None
+        recovered_ids.append(inv.id)
+
+    if recovered_ids:
+        db.commit()
+    return recovered_ids
 
 
 def _run_steps_with_checkpoints(
@@ -594,6 +674,7 @@ def _run_steps_with_checkpoints(
                 if d in step_by_key
             )
             if any_dep_not_completed:
+                _renew_or_verify_lease(db, investigation_id=inv.id, lease_owner=active_lease)
                 step.status = "skipped"
                 step.error_category = "partial_evidence"
                 step.error_message = "Skipped comparison because both SQL and document evidence are required."
@@ -606,6 +687,7 @@ def _run_steps_with_checkpoints(
         ):
             sql_ready = bool(step_outputs.get("sql_exec"))
             if not sql_ready and not doc_chunks_ready:
+                _renew_or_verify_lease(db, investigation_id=inv.id, lease_owner=active_lease)
                 step.status = "blocked"
                 step.error_category = "dependency_failed"
                 step.error_message = "Blocked because neither SQL nor document evidence succeeded."
@@ -618,6 +700,7 @@ def _run_steps_with_checkpoints(
                 if d in step_by_key
             )
             if blocked_by_req:
+                _renew_or_verify_lease(db, investigation_id=inv.id, lease_owner=active_lease)
                 step.status = "blocked"
                 step.error_category = "dependency_failed"
                 step.error_message = "Blocked because a required dependency failed."
@@ -734,10 +817,30 @@ def _run_steps_with_checkpoints(
                     f"Automatic deterministic verification status: {ver_res.overall_status}."
                 )
 
-    _renew_or_verify_lease(db, investigation_id=inv.id, lease_owner=active_lease)
-    inv.status = final_status
-    inv.lease_owner = None
-    inv.lease_expires_at = None
+    final_now = datetime.now(timezone.utc)
+    final_res = db.execute(
+        update(Investigation)
+        .where(
+            Investigation.id == inv.id,
+            Investigation.status == "running",
+            Investigation.lease_owner == active_lease,
+            (Investigation.lease_expires_at.is_(None) | (Investigation.lease_expires_at > final_now)),
+        )
+        .values(
+            status=final_status,
+            error_category=inv.error_category,
+            error_message=inv.error_message,
+            lease_owner=None,
+            lease_expires_at=None,
+            heartbeat_at=final_now,
+        )
+    )
+    if (final_res.rowcount or 0) == 0:
+        db.rollback()
+        raise InvestigationConflictError(
+            "lease_lost",
+            "Investigation execution lease expired or was lost before finalization.",
+        )
     db.commit()
     db.refresh(inv)
 

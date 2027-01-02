@@ -82,7 +82,7 @@ def retrieve_relevant_chunks(
             provider=embedder.provider_name,
             model=embedder.model_name,
         )
-    embed_res = embedder.embed_texts([question])
+    embed_res = embedder.embed_query(question)
     if embed_res.model != embedder.model_name or embed_res.dimensions != EMBEDDING_STORAGE_DIMENSIONS:
         raise EmbeddingProviderError(
             "embedding_dimension_mismatch",

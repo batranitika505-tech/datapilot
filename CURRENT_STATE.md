@@ -1,16 +1,23 @@
 # DataPilot AI — Current State
 
-**Last Updated:** 2026-12-31
+**Last Updated:** 2027-01-02 (Final Release Acceptance & Gap Closure)
 **Current Branch:** `main`
-- **Latest Verified Commit:** `3781318` (plus audit docs sync) — Phase 18 Independent Audit Corrections & Live n8n Execution Verified
-**Uncommitted Changes:** None after documentation sync (`datapilot_phase16_clean.zip` preserved untracked; nothing pushed to GitHub)
-**Current Phase / Milestone:** Phase 18 — n8n Automation Integration Completed (Live OpenAI Validation Pending Billing)
+**Latest Verified Commit:** `ee3d850` (with Stage 1–3I uncommitted improvements; nothing committed or pushed)
+**Uncommitted Changes:** Gemini provider migration, Alembic `9c4f2a1d8b3e`, Stage 3B–3I reliability/UI/evaluation/lease-recovery/staging updates (`backups/` and `datapilot_phase18_clean.zip` preserved untracked; nothing pushed to GitHub)
+**Current Phase / Milestone:** Phases 1–18 Implemented; Stage 3I Offline Audit & Hardening Complete; Live Gemini Benchmarks Blocked by Exhausted API Quota
+
+### Latest System Health & Stage 3I Audit (2027-01-01 @ `ee3d850` + Stage 3I)
+- **Environment & Infra:** Python `3.13.18`, Node `v24.19.0`, npm `11.17.0`, PostgreSQL `18.4` (`pgvector 0.8.1`), Docker `datapilot-redis` (`redis:7.4.2-alpine`, healthy), `datapilot-n8n` (`n8nio/n8n:1.88.0`, healthy, `3` exact canonical workflows, `0` active).
+- **Alembic & API:** `datapilot` and `datapilot_test` both at `9c4f2a1d8b3e` (`head`, widening `natural_language_queries.intent` to `TEXT`); `docker compose -f docker-compose.staging.yml config --quiet` clean.
+- **Gemini & Benchmark Status:** Active provider migrated to Google Gemini (`google-genai==3.12.0`, `gemini-3.5-flash-lite` + `gemini-embedding-2` 1536d). Historical live NovaLab baseline `eval_03688d9f1028` achieved `28/30 (93.33%)`. Current local `GEMINI_API_KEY` probe returns `billing_quota_exceeded`; 3x 30-case live benchmarks and 10x `comb_01`/`filt_03` live stability runs remain blocked pending billed quota. Quota/rate-limit errors are now classified as `evaluable=False` (`unevaluable_cases`) so they are not counted as model-quality failures.
+- **Phase 12 & Cloud Staging:** Lease/heartbeat self-fencing on expiration, `cancelled` resume fencing, and `recover_stale_running_investigations` (`SKIP LOCKED`) are implemented and tested; local staging artifacts (`backend/Dockerfile`, `frontend/Dockerfile`, `docker-compose.staging.yml`, [PRODUCTION_DEPLOYMENT_AND_OPERATIONS.md](docs/PRODUCTION_DEPLOYMENT_AND_OPERATIONS.md)) are validated, with local-only document storage (`DOCUMENT_UPLOAD_DIR`) documented as a pre-scaling gap.
+- **n8n Baseline:** All 3 canonical workflows remain inactive (`active=0`: `1uQ9L1AQju7k6PBo`, `7zquJMphyegWmzP9`, `KC0IkB9V3Ohkd9Ag`), credentials (`dpOutboundAuth01`, `dpInboundHook01`, `11/11` bindings) and error-workflow assignments intact.
 
 ---
 
 ## 1. Project Overview
 
-DataPilot AI is an evidence-driven AI data investigation platform built as a synchronous FastAPI monolith (PostgreSQL 18.4, `pgvector` v0.8.1, SQLAlchemy 2.0, Alembic, `scipy==1.18.1`, `scikit-learn==1.10.0`) paired with a Next.js 15 / React 19 / TypeScript / Tailwind CSS / Recharts frontend in `frontend/`. Phases 1–16 are implemented and verified (Scrypt + HttpOnly cookie/CSRF + Bearer auth, RBAC, `owner_id` multi-user isolation, mocked OpenAI + real PostgreSQL/`pgvector` + Vitest + Next.js production build).
+DataPilot AI is an evidence-driven AI data investigation platform built as a synchronous FastAPI monolith (PostgreSQL 18.4, `pgvector` v0.8.1, SQLAlchemy 2.0, Alembic, `scipy==1.18.1`, `scikit-learn==1.10.0`) paired with a Next.js 15 / React 19 / TypeScript / Tailwind CSS / Recharts frontend in `frontend/`. Phases 1–18 are implemented and verified (Scrypt + HttpOnly cookie/CSRF + Bearer auth, RBAC, `owner_id` multi-user isolation, mocked Gemini + real PostgreSQL/`pgvector` + Vitest + Next.js production build + Playwright E2E).
 
 ---
 
@@ -33,7 +40,7 @@ backend/app/
 ├── models/               # Dataset, DatasetImport, DatabaseConnection, Discovered*, Semantic*, QueryExecution, NaturalLanguageQuery, Investigation, InvestigationStep, InvestigationStepAttempt, CombinedInvestigation, Document, DocumentChunk
 ├── schemas/              # Pydantic request/response schemas for Phases 1–12
 ├── services/             # dataset, ingestion, connection, connection_manager, crypto, schema_discovery, schema_metadata, sql_validation, query_execution, schema_context, join_path, semantic_metadata, context_retrieval, nl_sql, result_interpretation, chart_selection, document_storage, document_extraction, document_chunking, embedding_service, document_ingestion, document_retrieval, rag_service, evidence_comparison, combined_investigation, question_router, investigation_planner, investigation_executor
-├── config.py             # Pydantic BaseSettings (DB, pool, DATAPILOT_ENCRYPTION_KEY, OpenAI, Phase 10 doc/RAG settings)
+├── config.py             # Pydantic BaseSettings (DB, pool, DATAPILOT_ENCRYPTION_KEY, Gemini, Phase 10 doc/RAG settings)
 ├── database.py           # Application SQLAlchemy engine, SessionLocal, Base, get_db()
 ├── datasets.py           # Backward-compatible re-export shim
 ├── main.py               # create_app(), lifespan (engine + external engine disposal), global 500 handler
@@ -45,7 +52,7 @@ backend/app/
 ## 3. Existing Application Database Design & Migrations
 
 - **Database Engine:** PostgreSQL 18.4 via `postgresql+psycopg` (`SQLAlchemy==2.1.8`) with `pgvector` v0.8.1 (`pgvector==0.5.1`).
-- **Alembic Head:** `e07be28e2bad` (`add idempotency status and updated_at`, revising `8eba7e809295` -> `32d796e77d48` -> `3574526b3a92` -> `bdc913b09f65` -> `4e2cc39ce92c` -> `00f240f5a3da` -> `41c1dca2815f` -> `0a273f03d535` -> `fbf7cd1dd885` -> `19d5e7bdd298` -> `b2a5a8399cea` -> `aa03e3bf9a4c` -> `dd874c78b736` -> `ded6ebb3354e` -> `44aa0e9b2789` -> `74a2d4b2a52c` -> `f424885817e6`).
+- **Alembic Head:** `9c4f2a1d8b3e` (`widen nl_query intent to text`, revising `e07be28e2bad` -> `8eba7e809295` -> `32d796e77d48` -> `3574526b3a92` -> `bdc913b09f65` -> `4e2cc39ce92c` -> `00f240f5a3da` -> `41c1dca2815f` -> `0a273f03d535` -> `fbf7cd1dd885` -> `19d5e7bdd298` -> `b2a5a8399cea` -> `aa03e3bf9a4c` -> `dd874c78b736` -> `ded6ebb3354e` -> `44aa0e9b2789` -> `74a2d4b2a52c` -> `f424885817e6`).
 - **Managed Data Schema:** `datapilot_data` (stores imported CSV PostgreSQL tables).
 - **Tables (`public` schema):**
   - `public.datasets`

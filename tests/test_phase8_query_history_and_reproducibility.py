@@ -140,10 +140,10 @@ class TestPhase8QueryHistoryAndReproducibility(unittest.TestCase, DatasetAPITest
 
     def setUp(self):
         self.orig_enc_key = settings.DATAPILOT_ENCRYPTION_KEY
-        self.orig_openai_key = settings.OPENAI_API_KEY
+        self.orig_gemini_key = settings.GEMINI_API_KEY
         self.orig_qexec_url = settings.QUERY_EXECUTION_DATABASE_URL
         settings.DATAPILOT_ENCRYPTION_KEY = Fernet.generate_key().decode("ascii")
-        settings.OPENAI_API_KEY = "sk-p8-dummy"
+        settings.GEMINI_API_KEY = "gm-p8-dummy"
         settings.QUERY_EXECUTION_DATABASE_URL = self.test_url.set(
             username=self.reader_role,
             password=self.reader_pw,
@@ -180,7 +180,7 @@ class TestPhase8QueryHistoryAndReproducibility(unittest.TestCase, DatasetAPITest
     def tearDown(self):
         fastapi_app.dependency_overrides.pop(get_nl_sql_provider, None)
         settings.DATAPILOT_ENCRYPTION_KEY = self.orig_enc_key
-        settings.OPENAI_API_KEY = self.orig_openai_key
+        settings.GEMINI_API_KEY = self.orig_gemini_key
         settings.QUERY_EXECUTION_DATABASE_URL = self.orig_qexec_url
         query_engine_pool.dispose_all()
 

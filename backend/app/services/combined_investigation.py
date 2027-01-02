@@ -7,7 +7,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.llm import LLMProvider, LLMProviderError, OpenAIProvider
+from app.llm import LLMProvider, LLMProviderError, GeminiProvider
 from app.models.combined_investigation import CombinedInvestigation
 from app.models.investigation import Investigation
 from app.models.query_execution import QueryExecution
@@ -52,7 +52,7 @@ class CombinedInvestigationValidationError(CombinedInvestigationError):
 
 
 def get_combined_llm_provider() -> LLMProvider:
-    return OpenAIProvider()
+    return GeminiProvider()
 
 
 def run_combined_investigation(
@@ -109,6 +109,7 @@ def run_combined_investigation(
             question=request.question,
             include_explanation=request.include_explanation,
             max_rows=request.max_rows,
+            has_document_scope=(request.document_ids != []),
         )
         try:
             nl_res = ask_natural_language_question(

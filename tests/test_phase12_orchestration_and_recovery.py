@@ -831,6 +831,111 @@ class TestPhase12OrchestrationAndRecovery(unittest.TestCase, DatasetAPITestBase)
         self.assertEqual(r_fail_ver.json()["status"], "failed")
         self.assertEqual(r_fail_ver.json()["error_category"], "verification_failed")
 
+    def test_expired_lease_self_fencing_sweeper_and_cancelled_fencing(self):
+        from datetime import datetime, timedelta, timezone
+        from app.models.investigation import Investigation
+        from app.models.investigation_step import InvestigationStep
+        from app.services import investigation_executor as exec_svc
+
+        sql_ok = f"SELECT group_name, AVG(avg_score)::float8 AS avg_score FROM {self.schema}.scores GROUP BY group_name"
+        fastapi_app.dependency_overrides[get_orchestration_llm_provider] = lambda: _StubOrchestrationLLM(sql=sql_ok)
+        fastapi_app.dependency_overrides[get_orchestration_embedding_provider] = lambda: _NovaLabP12Embedder()
+
+        r1 = self.client.post(
+            "/api/investigations/orchestrate",
+            json={
+                "connection_id": str(self.conn_id),
+                "question": "Compare yield_pct by group_name in the database",
+            },
+        )
+        self.assertEqual(r1.status_code, 200, r1.text)
+        inv_id = uuid.UUID(r1.json()["investigation_id"])
+
+        base_now = datetime.now(timezone.utc)
+        # 1. Worker holds an expired lease -> _renew_or_verify_lease must self-fence even before another worker claims it
+        with self.TestingSessionLocal() as db:
+            inv = db.get(Investigation, inv_id)
+            inv.status = "running"
+            inv.lease_owner = "worker:slow"
+            inv.lease_expires_at = base_now - timedelta(seconds=5)
+            steps = list(
+                db.execute(
+                    select(InvestigationStep)
+                    .where(InvestigationStep.investigation_id == inv_id)
+                    .order_by(InvestigationStep.sequence_order.asc())
+                )
+                .scalars()
+                .all()
+            )
+            steps[-1].status = "running"
+            steps[-1].result_ref_json = None
+            db.commit()
+
+            with self.assertRaises(exec_svc.InvestigationConflictError):
+                exec_svc._renew_or_verify_lease(
+                    db,
+                    investigation_id=inv_id,
+                    lease_owner="worker:slow",
+                    now=base_now,
+                )
+
+            # 2. Stale lease sweeper marks expired running investigation & step as interrupted_by_crash
+            recovered = exec_svc.recover_stale_running_investigations(db, now=base_now)
+            self.assertIn(inv_id, recovered)
+            # Sweeper is idempotent
+            self.assertEqual(exec_svc.recover_stale_running_investigations(db, now=base_now), [])
+
+            inv = db.get(Investigation, inv_id)
+            self.assertEqual(inv.status, "failed")
+            self.assertEqual(inv.error_category, "interrupted_by_crash")
+            self.assertIsNone(inv.lease_owner)
+            self.assertIsNone(inv.lease_expires_at)
+
+        # 3. Resuming after sweeper recovery completes cleanly from checkpoint
+        r_res = self.client.post(f"/api/investigations/{inv_id}/resume")
+        self.assertEqual(r_res.status_code, 200, r_res.text)
+        self.assertEqual(r_res.json()["status"], "completed")
+
+        # 4. Cancelled investigation is fenced from resume
+        with self.TestingSessionLocal() as db:
+            inv = db.get(Investigation, inv_id)
+            inv.status = "cancelled"
+            db.commit()
+        r_cancel = self.client.post(f"/api/investigations/{inv_id}/resume")
+        self.assertEqual(r_cancel.status_code, 409)
+
+        # 5. Stale worker cannot finalize investigation after another worker takes over lease
+        with self.TestingSessionLocal() as db:
+            inv = db.get(Investigation, inv_id)
+            inv.status = "running"
+            inv.lease_owner = "worker:new_owner"
+            inv.lease_expires_at = datetime.now(timezone.utc) + timedelta(seconds=60)
+            steps = list(
+                db.execute(
+                    select(InvestigationStep)
+                    .where(InvestigationStep.investigation_id == inv_id)
+                    .order_by(InvestigationStep.sequence_order.asc())
+                )
+                .scalars()
+                .all()
+            )
+            steps[-1].status = "completed"
+            steps[-1].result_ref_json = {"summary": "New owner report"}
+            db.commit()
+            with self.assertRaises(exec_svc.InvestigationConflictError):
+                exec_svc._run_steps_with_checkpoints(
+                    db,
+                    inv=inv,
+                    llm_provider=_StubOrchestrationLLM(sql=sql_ok),
+                    embedding_provider=_NovaLabP12Embedder(),
+                    lease_owner="worker:stale_takeover",
+                    recovered_from_crash=False,
+                )
+            db.expire_all()
+            inv_after = db.get(Investigation, inv_id)
+            self.assertEqual(inv_after.lease_owner, "worker:new_owner")
+            self.assertEqual(inv_after.status, "running")
+
 
 
 if __name__ == "__main__":

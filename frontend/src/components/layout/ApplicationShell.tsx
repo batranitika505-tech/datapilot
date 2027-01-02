@@ -9,6 +9,7 @@ import {
   Compass,
   Database,
   FileText,
+  Gauge,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -26,6 +27,7 @@ const NAV_ITEMS = [
   { href: "/documents", label: "Documents", icon: FileText },
   { href: "/history", label: "Query History", icon: Clock },
   { href: "/analysis", label: "Analysis", icon: BarChart3 },
+  { href: "/evaluation", label: "Evaluation", icon: Gauge },
   { href: "/automation", label: "Automation", icon: Workflow },
 ];
 

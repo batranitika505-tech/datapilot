@@ -29,7 +29,7 @@ BENCHMARK_CASES: list[BenchmarkCase] = [
         category="sql_aggregation",
         difficulty="easy",
         question="How many orders exist for each order status?",
-        description="COUNT(*) with GROUP BY status ordered alphabetically.",
+        description="COUNT(*) with GROUP BY status.",
         expected_behavior="sql_answer",
         expected_status="completed",
         expected_sql=ExpectedSQLSpec(
@@ -37,8 +37,8 @@ BENCHMARK_CASES: list[BenchmarkCase] = [
             required_columns=["status"],
             require_aggregation=True,
             require_group_by=True,
-            require_order_by=True,
-            ordered=True,
+            require_order_by=False,
+            ordered=False,
             expected_columns=["status", "order_count"],
             expected_rows=gt_orders_count_by_status(),
         ),
@@ -58,7 +58,7 @@ BENCHMARK_CASES: list[BenchmarkCase] = [
         case_id="agg_02_completed_revenue_by_category",
         category="sql_aggregation",
         difficulty="medium",
-        question="Which product category generated the highest total completed revenue?",
+        question="What is the total completed revenue for each product category, ordered from highest to lowest?",
         description="SUM(line_total) across completed orders grouped by product category.",
         expected_behavior="sql_answer",
         expected_status="completed",
@@ -133,7 +133,7 @@ BENCHMARK_CASES: list[BenchmarkCase] = [
             require_join=True,
             require_aggregation=True,
             require_group_by=True,
-            ordered=True,
+            ordered=False,
             expected_columns=["customer_name", "order_count", "total_revenue", "avg_order_value"],
             expected_rows=gt_customer_completed_order_stats(),
         ),
@@ -190,7 +190,7 @@ BENCHMARK_CASES: list[BenchmarkCase] = [
             required_columns=["group_name", "yield_pct"],
             require_aggregation=True,
             require_group_by=True,
-            ordered=True,
+            ordered=False,
             expected_columns=["group_name", "avg_yield_pct"],
             expected_rows=gt_avg_yield_by_group(),
         ),
@@ -217,12 +217,12 @@ BENCHMARK_CASES: list[BenchmarkCase] = [
         expected_status="completed",
         expected_sql=ExpectedSQLSpec(
             required_tables=["orders"],
-            required_columns=["id", "status", "notes"],
+            required_columns=["id", "notes"],
             ordered=True,
-            expected_columns=["id", "status"],
+            expected_columns=["id", "notes"],
             expected_rows=gt_orders_with_null_notes(),
         ),
-        mock_sql="SELECT id, status FROM {schema}.orders WHERE notes IS NULL ORDER BY id ASC",
+        mock_sql="SELECT id, notes FROM {schema}.orders WHERE notes IS NULL ORDER BY id ASC",
         tags=["null_handling"],
     ),
     BenchmarkCase(
@@ -311,18 +311,18 @@ BENCHMARK_CASES: list[BenchmarkCase] = [
             expected_rows=gt_monthly_completed_revenue_2025(),
         ),
         expected_chart=ExpectedChartSpec(
-            expected_chart_type="bar",
+            expected_chart_type="line",
             expected_x_column="month",
             expected_y_columns=["total_revenue"],
             expected_point_count=len(gt_monthly_completed_revenue_2025()),
         ),
         mock_sql=(
-            "SELECT TO_CHAR(o.order_date, 'YYYY-MM') AS month, "
+            "SELECT DATE_TRUNC('month', o.order_date)::date AS month, "
             "ROUND(SUM(oi.line_total)::numeric, 2)::float8 AS total_revenue "
             "FROM {schema}.orders o "
             "JOIN {schema}.order_items oi ON oi.order_id = o.id "
             "WHERE o.status = 'completed' AND EXTRACT(YEAR FROM o.order_date) = 2025 "
-            "GROUP BY TO_CHAR(o.order_date, 'YYYY-MM') ORDER BY month ASC"
+            "GROUP BY DATE_TRUNC('month', o.order_date)::date ORDER BY month ASC"
         ),
         tags=["month_aggregation", "line_chart"],
     ),

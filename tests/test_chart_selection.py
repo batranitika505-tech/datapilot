@@ -110,6 +110,63 @@ class TestChartSelectionAndDataCorrectness(unittest.TestCase):
         self.assertEqual(text_only.status, "not_applicable")
         self.assertEqual(text_only.chart_type, "table")
 
+    def test_chart_table_consistency_comprehensive(self):
+        # 1. Grouped categorical + decimals + ordering consistency
+        cat_cols = [{"name": "category", "data_type": "text"}, {"name": "total_revenue", "data_type": "float8"}]
+        cat_rows = [["Instruments", 4500.25], ["Reagents", 2940.5], ["Consumables", 450.75]]
+        cat_viz = build_visualization(cat_cols, cat_rows)
+        self.assertEqual(cat_viz.status, "available")
+        self.assertEqual(cat_viz.chart_type, "bar")
+        self.assertEqual(cat_viz.x_axis.column, "category")
+        self.assertEqual([s.key for s in cat_viz.series], ["total_revenue"])
+        self.assertEqual(
+            [(d["category"], d["total_revenue"]) for d in cat_viz.data],
+            [(r[0], r[1]) for r in cat_rows],
+        )
+
+        # 2. Monthly date aggregation + sorting + null preservation (single-series drops all-null point with disclosure)
+        dt_cols = [{"name": "month", "data_type": "date"}, {"name": "total_revenue", "data_type": "float8"}]
+        dt_rows = [["2025-10-01", 360.0], ["2025-08-01", 1550.0], ["2025-09-01", None]]
+        dt_viz = build_visualization(dt_cols, dt_rows)
+        self.assertEqual(dt_viz.status, "available")
+        self.assertEqual(dt_viz.chart_type, "line")
+        self.assertEqual([d["month"] for d in dt_viz.data], ["2025-08-01", "2025-10-01"])
+        self.assertTrue(any("null" in l.lower() for l in dt_viz.limitations))
+
+        # Multi-series date line chart preserves null cell as None without fabricating 0
+        dt2_cols = [
+            {"name": "month", "data_type": "date"},
+            {"name": "rev_a", "data_type": "float8"},
+            {"name": "rev_b", "data_type": "float8"},
+        ]
+        dt2_rows = [["2025-08-01", 100.0, 200.0], ["2025-09-01", None, 250.0]]
+        dt2_viz = build_visualization(dt2_cols, dt2_rows)
+        self.assertEqual(dt2_viz.chart_type, "line")
+        self.assertIsNone(dt2_viz.data[1]["rev_a"])
+        self.assertEqual(dt2_viz.data[1]["rev_b"], 250.0)
+
+        # 3. Multiple series alignment
+        ms_cols = [
+            {"name": "group_name", "data_type": "text"},
+            {"name": "avg_yield", "data_type": "float8"},
+            {"name": "run_count", "data_type": "int4"},
+        ]
+        ms_rows = [["Alpha", 85.0, 2], ["Beta", 92.5, 3]]
+        ms_viz = build_visualization(ms_cols, ms_rows)
+        self.assertEqual(ms_viz.status, "available")
+        self.assertEqual(ms_viz.chart_type, "bar")
+        self.assertEqual([s.key for s in ms_viz.series], ["avg_yield", "run_count"])
+        self.assertEqual(ms_viz.data[0]["avg_yield"], 85.0)
+        self.assertEqual(ms_viz.data[1]["run_count"], 3)
+
+        # 4. Large categorical result set capped cleanly with limitation note
+        many_rows = [[f"Cat-{i:02d}", float(100 - i)] for i in range(30)]
+        big_viz = build_visualization(cat_cols, many_rows)
+        self.assertEqual(big_viz.status, "available")
+        self.assertEqual(big_viz.chart_type, "bar")
+        self.assertLessEqual(len(big_viz.data), 20)
+        self.assertTrue(any("top" in l.lower() or "20" in l for l in big_viz.limitations))
+
 
 if __name__ == "__main__":
     unittest.main()

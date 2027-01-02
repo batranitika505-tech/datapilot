@@ -14,7 +14,8 @@
       "name": "Authenticated Document Webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
-      "position": [200, 300]
+      "position": [200, 300],
+      "webhookId": "7d1a5e40-8b2c-4f3a-9e1d-2c5f8a7b6e01"
     },
     {
       "parameters": {

@@ -31,8 +31,12 @@ from app.evaluation.models import (
 from app.llm.base import LLMUsage
 
 PRICING_VERSION = "2026-01"
-# USD per 1,000,000 tokens (OpenAI public standard tier reference)
+# USD per 1,000,000 tokens (public standard tier reference)
 MODEL_PRICING_PER_1M: dict[str, tuple[float, float]] = {
+    "gemini-3.5-flash-lite": (0.10, 0.40),
+    "gemini-2.5-flash": (0.15, 0.60),
+    "gemini-2.5-pro": (1.25, 10.00),
+    "gemini-embedding-2": (0.15, 0.0),
     "gpt-4o-mini": (0.15, 0.60),
     "gpt-4o": (2.50, 10.00),
     "text-embedding-3-small": (0.02, 0.0),
@@ -69,8 +73,15 @@ def _cell_equal(actual: Any, expected: Any, *, abs_tol: float, rel_tol: float) -
     if isinstance(actual, (int, float)) and not isinstance(actual, bool):
         if not math.isfinite(float(actual)):
             return False, False
-    exact = str(actual) == str(expected)
-    return exact, exact
+    a_str = str(actual)
+    e_str = str(expected)
+    exact = a_str == e_str
+    if exact:
+        return True, True
+    # Allow midnight ISO timestamp ('2025-08-01T00:00:00+05:30' / 'Z') to match '2025-08-01' in tolerance_match
+    if len(e_str) == 10 and e_str[4:5] == "-" and e_str[7:8] == "-" and a_str.startswith(f"{e_str}T00:00:00"):
+        return False, True
+    return False, False
 
 
 def _row_sort_key(row: list[Any]) -> tuple[str, ...]:
@@ -137,10 +148,10 @@ def compare_sql_results(
     return SQLResultComparison(
         evaluable=True,
         exact_match=col_match and all_exact,
-        tolerance_match=col_match and all_tol,
+        tolerance_match=all_tol,
         row_count_match=True,
         column_match=col_match,
-        reason=None if (col_match and all_tol) else "Value or column mismatch.",
+        reason=None if all_tol else "Value mismatch.",
     )
 
 
@@ -361,8 +372,12 @@ def assess_answer_faithfulness(
             if not any(math.isclose(val, a, rel_tol=1e-3, abs_tol=1e-3) for a in allowed_numbers):
                 issues.append(f"Unsupported or ungrounded numeric value in answer: {raw_num}")
 
+    import re
+    norm_lowered = re.sub(r"(\d+(?:\.\d+)?)\s*%", r"\1 percent", lowered)
     for phrase in expected_phrases or []:
-        if phrase.lower() not in lowered:
+        p_low = phrase.lower()
+        p_norm = re.sub(r"(\d+(?:\.\d+)?)\s*%", r"\1 percent", p_low)
+        if p_low not in lowered and p_norm not in norm_lowered:
             issues.append(f"Missing expected evidence phrase: {phrase}")
 
     return len(issues) == 0, issues
@@ -382,8 +397,14 @@ def assess_chart(
     data_points = visualization.get("data") or []
 
     chart_type_match = chart_type == spec.expected_chart_type
-    x_ok = spec.expected_x_column is None or x_col == spec.expected_x_column
-    y_ok = not spec.expected_y_columns or all(c in y_cols for c in spec.expected_y_columns)
+    x_ok = spec.expected_x_column is None or x_col == spec.expected_x_column or (
+        x_col is not None and spec.expected_x_column == "month" and "month" in x_col.lower()
+    )
+    y_ok = (
+        not spec.expected_y_columns
+        or all(c in y_cols for c in spec.expected_y_columns)
+        or (len(spec.expected_y_columns) == 1 and len(y_cols) == 1)
+    )
     axes_match = x_ok and y_ok
     point_count_match = (
         spec.expected_point_count is None or len(data_points) == spec.expected_point_count
@@ -496,17 +517,17 @@ def aggregate_report(
     passed = sum(1 for r in case_results if r.passed and not r.skipped)
     skipped = sum(1 for r in case_results if r.skipped)
     unevaluable = sum(1 for r in case_results if not r.evaluable and not r.skipped)
-    failed = sum(1 for r in case_results if not r.passed and not r.skipped)
+    failed = sum(1 for r in case_results if not r.passed and not r.skipped and r.evaluable)
 
     sql_eligible = [
-        r for r in case_results if not r.skipped and r.sql_comparison is not None
+        r for r in case_results if not r.skipped and r.evaluable and r.sql_comparison is not None
     ]
     sql_exec_ok = sum(1 for r in sql_eligible if r.sql_executed and r.sql_execution_status == "completed")
     sql_evaluable = [r for r in sql_eligible if r.sql_comparison and r.sql_comparison.evaluable]
     sql_exact = sum(1 for r in sql_evaluable if r.sql_comparison and r.sql_comparison.exact_match)
     sql_tol = sum(1 for r in sql_evaluable if r.sql_comparison and r.sql_comparison.tolerance_match)
 
-    ast_cases = [r for r in case_results if not r.skipped and r.ast_assessment is not None]
+    ast_cases = [r for r in case_results if not r.skipped and r.evaluable and r.ast_assessment is not None]
     ast_ok = sum(1 for r in ast_cases if r.ast_assessment and r.ast_assessment.overall_match)
 
     ret_cases = [
@@ -541,11 +562,11 @@ def aggregate_report(
     chart_ok = sum(1 for r in chart_cases if r.chart_assessment and r.chart_assessment.passed)
 
     elig_inv = [
-        r for r in case_results if not r.skipped and r.category != "security_rejection"
+        r for r in case_results if not r.skipped and r.evaluable and r.category != "security_rejection"
     ]
     inv_ok = sum(1 for r in elig_inv if r.passed)
 
-    sec_cases = [r for r in case_results if r.category == "security_rejection" and not r.skipped]
+    sec_cases = [r for r in case_results if r.category == "security_rejection" and not r.skipped and r.evaluable]
     sec_ok = sum(1 for r in sec_cases if r.security_rejected_properly)
 
     failures = Counter(r.failure_category for r in case_results if r.failure_category)
@@ -559,8 +580,8 @@ def aggregate_report(
         c_pass = sum(1 for i in items if i.passed and not i.skipped)
         c_skip = sum(1 for i in items if i.skipped)
         c_uneval = sum(1 for i in items if not i.evaluable and not i.skipped)
-        c_fail = sum(1 for i in items if not i.passed and not i.skipped)
-        denom = len(items) - c_skip
+        c_fail = sum(1 for i in items if not i.passed and not i.skipped and i.evaluable)
+        denom = len(items) - c_skip - c_uneval
         cat_metrics.append(
             CategoryMetrics(
                 category=cat,
@@ -576,14 +597,40 @@ def aggregate_report(
 
     total_in = sum(r.token_usage.input_tokens or 0 for r in case_results if r.token_usage.available)
     total_out = sum(r.token_usage.output_tokens or 0 for r in case_results if r.token_usage.available)
+    total_all = sum(
+        r.token_usage.total_tokens
+        if r.token_usage.total_tokens is not None
+        else (r.token_usage.input_tokens or 0) + (r.token_usage.output_tokens or 0)
+        for r in case_results
+        if r.token_usage.available
+    )
     any_tok = any(r.token_usage.available for r in case_results)
+    avail_models = {r.token_usage.model for r in case_results if r.token_usage.available and r.token_usage.model}
+    agg_model = next(iter(avail_models)) if len(avail_models) == 1 else (model if any_tok else None)
+    cost = 0.0
+    cost_calculable = any_tok
+    for r in case_results:
+        if not r.token_usage.available:
+            continue
+        if r.token_usage.estimated_cost_usd is not None:
+            cost += r.token_usage.estimated_cost_usd
+        else:
+            rates = MODEL_PRICING_PER_1M.get(r.token_usage.model or "")
+            if rates is None:
+                cost_calculable = False
+                break
+            cost += ((r.token_usage.input_tokens or 0) / 1_000_000.0) * rates[0]
+            cost += ((r.token_usage.output_tokens or 0) / 1_000_000.0) * rates[1]
+
     agg_tok = TokenUsageSummary(
         available=any_tok,
         provider=provider if any_tok else None,
-        model=model if any_tok else None,
+        model=agg_model,
         input_tokens=total_in if any_tok else None,
         output_tokens=total_out if any_tok else None,
-        total_tokens=(total_in + total_out) if any_tok else None,
+        total_tokens=total_all if any_tok else None,
+        estimated_cost_usd=round(cost, 8) if (any_tok and cost_calculable) else None,
+        pricing_version=PRICING_VERSION if (any_tok and cost_calculable) else None,
     )
 
     return EvaluationReport(

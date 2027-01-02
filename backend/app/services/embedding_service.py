@@ -4,18 +4,9 @@ import logging
 import math
 import time
 
-from openai import (
-    APIConnectionError,
-    APIStatusError,
-    APITimeoutError,
-    AuthenticationError,
-    BadRequestError,
-    InternalServerError,
-    NotFoundError,
-    OpenAI,
-    PermissionDeniedError,
-    RateLimitError,
-)
+from google import genai
+from google.genai import errors as genai_errors, types
+import httpx2
 
 from app.config import settings
 
@@ -30,7 +21,7 @@ class EmbeddingProviderError(Exception):
         category: str,
         message: str,
         *,
-        provider: str = "openai",
+        provider: str = "gemini",
         model: str | None = None,
     ):
         super().__init__(message)
@@ -58,6 +49,10 @@ class EmbeddingProvider(ABC):
     @abstractmethod
     def embed_texts(self, texts: list[str]) -> EmbeddingBatchResult:
         raise NotImplementedError
+
+    def embed_query(self, query: str) -> EmbeddingBatchResult:
+        """Embed a single retrieval query; defaults to embed_texts for stub compatibility."""
+        return self.embed_texts([query])
 
 
 def validate_embedding_vectors(
@@ -100,10 +95,10 @@ def validate_embedding_vectors(
     return validated
 
 
-class OpenAIEmbeddingProvider(EmbeddingProvider):
-    """OpenAI Embeddings API adapter with bounded batching, retries, and vector validation."""
+class GeminiEmbeddingProvider(EmbeddingProvider):
+    """Google Gemini Embeddings API adapter with bounded batching, task types, retries, and vector validation."""
 
-    provider_name = "openai"
+    provider_name = "gemini"
 
     def __init__(
         self,
@@ -114,47 +109,126 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         batch_size: int | None = None,
         timeout_seconds: int | None = None,
         max_retries: int | None = None,
-        client: OpenAI | None = None,
+        client: genai.Client | None = None,
     ):
-        self.api_key = api_key if api_key is not None else settings.OPENAI_API_KEY
-        self.model_name = model or settings.OPENAI_EMBEDDING_MODEL
-        self.dimensions = dimensions or settings.OPENAI_EMBEDDING_DIMENSIONS
+        self.api_key = api_key if api_key is not None else settings.GEMINI_API_KEY
+        self.model_name = model or settings.GEMINI_EMBEDDING_MODEL
+        self.dimensions = dimensions or settings.GEMINI_EMBEDDING_DIMENSIONS
         self.batch_size = batch_size or settings.DOCUMENT_EMBEDDING_BATCH_SIZE
-        self.timeout_seconds = timeout_seconds or settings.OPENAI_TIMEOUT_SECONDS
-        self.max_retries = settings.OPENAI_MAX_RETRIES if max_retries is None else max_retries
+        self.timeout_seconds = timeout_seconds or settings.GEMINI_TIMEOUT_SECONDS
+        self.max_retries = settings.GEMINI_MAX_RETRIES if max_retries is None else max_retries
         self._client = client
 
-    def _get_client(self) -> OpenAI:
+    def _get_client(self) -> genai.Client:
         if self._client is not None:
             return self._client
         if not self.api_key or not self.api_key.strip():
             raise EmbeddingProviderError(
                 "configuration_error",
-                "OpenAI API key is not configured (OPENAI_API_KEY).",
+                "Gemini API key is not configured (GEMINI_API_KEY).",
                 provider=self.provider_name,
                 model=self.model_name,
             )
-        self._client = OpenAI(
+        self._client = genai.Client(
             api_key=self.api_key.strip(),
-            timeout=float(self.timeout_seconds),
-            max_retries=0,
+            http_options=types.HttpOptions(timeout=int(self.timeout_seconds * 1000)),
         )
         return self._client
 
-    def _embed_single_batch(self, batch: list[str]) -> tuple[list[list[float]], int]:
+    def _classify_api_error(self, exc: genai_errors.APIError) -> tuple[EmbeddingProviderError, bool]:
+        code = int(getattr(exc, "code", 0) or 0)
+        msg_lower = str(getattr(exc, "message", "") or str(exc)).lower()
+
+        if code in (401, 403) or "api_key_invalid" in msg_lower or "api key not valid" in msg_lower:
+            return (
+                EmbeddingProviderError(
+                    "authentication_error",
+                    "Gemini authentication failed. Check GEMINI_API_KEY.",
+                    provider=self.provider_name,
+                    model=self.model_name,
+                ),
+                False,
+            )
+        if code == 404 or ("not found" in msg_lower and "model" in msg_lower):
+            return (
+                EmbeddingProviderError(
+                    "model_unavailable",
+                    f"Configured Gemini embedding model '{self.model_name}' is unavailable.",
+                    provider=self.provider_name,
+                    model=self.model_name,
+                ),
+                False,
+            )
+        if code == 429:
+            if any(
+                k in msg_lower
+                for k in ("billing", "credit", "insufficient", "perday", "per_day", "daily", "monthly", "limit: 0", "plan")
+            ):
+                return (
+                    EmbeddingProviderError(
+                        "billing_quota_exceeded",
+                        "Gemini API quota or billing limit is exhausted.",
+                        provider=self.provider_name,
+                        model=self.model_name,
+                    ),
+                    False,
+                )
+            return (
+                EmbeddingProviderError(
+                    "rate_limit",
+                    "Gemini embedding rate limit exceeded.",
+                    provider=self.provider_name,
+                    model=self.model_name,
+                ),
+                True,
+            )
+        if code == 400:
+            return (
+                EmbeddingProviderError(
+                    "invalid_request",
+                    "Gemini rejected the embedding request.",
+                    provider=self.provider_name,
+                    model=self.model_name,
+                ),
+                False,
+            )
+        if code >= 500 or code == 408:
+            return (
+                EmbeddingProviderError(
+                    "provider_error",
+                    f"Gemini experienced a server error ({code}).",
+                    provider=self.provider_name,
+                    model=self.model_name,
+                ),
+                True,
+            )
+        return (
+            EmbeddingProviderError(
+                "provider_error",
+                f"Gemini returned an unexpected status ({code}).",
+                provider=self.provider_name,
+                model=self.model_name,
+            ),
+            False,
+        )
+
+    def _embed_single_batch(self, batch: list[str], *, task_type: str) -> tuple[list[list[float]], int]:
         client = self._get_client()
         attempts = self.max_retries + 1
         last_exc: EmbeddingProviderError | None = None
 
         for attempt in range(1, attempts + 1):
             try:
-                resp = client.embeddings.create(
+                resp = client.models.embed_content(
                     model=self.model_name,
-                    input=batch,
-                    dimensions=self.dimensions,
+                    contents=batch,
+                    config=types.EmbedContentConfig(
+                        output_dimensionality=self.dimensions,
+                        task_type=task_type,
+                    ),
                 )
-                ordered = sorted(resp.data, key=lambda d: d.index)
-                raw_vectors = [list(item.embedding) for item in ordered]
+                embeddings = getattr(resp, "embeddings", None) or ()
+                raw_vectors = [list(getattr(item, "values", ())) for item in embeddings]
                 validated = validate_embedding_vectors(
                     raw_vectors,
                     expected_count=len(batch),
@@ -162,85 +236,30 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
                     provider=self.provider_name,
                     model=self.model_name,
                 )
-                tokens = int(getattr(getattr(resp, "usage", None), "total_tokens", 0) or 0)
+                meta = getattr(resp, "metadata", None)
+                tokens = int(getattr(meta, "billable_character_count", 0) or 0) if meta is not None else 0
                 return validated, tokens
             except EmbeddingProviderError:
                 raise
-            except (AuthenticationError, PermissionDeniedError) as exc:
-                raise EmbeddingProviderError(
-                    "authentication_error",
-                    "OpenAI authentication failed. Check OPENAI_API_KEY.",
-                    provider=self.provider_name,
-                    model=self.model_name,
-                ) from exc
-            except NotFoundError as exc:
-                raise EmbeddingProviderError(
-                    "model_unavailable",
-                    f"Configured OpenAI embedding model '{self.model_name}' is unavailable.",
-                    provider=self.provider_name,
-                    model=self.model_name,
-                ) from exc
-            except BadRequestError as exc:
-                raise EmbeddingProviderError(
-                    "invalid_request",
-                    "OpenAI rejected the embedding request.",
-                    provider=self.provider_name,
-                    model=self.model_name,
-                ) from exc
-            except RateLimitError as exc:
-                err_code = getattr(exc, "code", None)
-                if not err_code and isinstance(getattr(exc, "body", None), dict):
-                    body = exc.body
-                    err_code = body.get("code") or (
-                        body.get("error", {}).get("code")
-                        if isinstance(body.get("error"), dict)
-                        else None
-                    )
-                if err_code in (
-                    "credit_balance_exhausted",
-                    "insufficient_quota",
-                    "billing_hard_limit_reached",
-                ):
-                    raise EmbeddingProviderError(
-                        "billing_quota_exceeded",
-                        "OpenAI API credit balance or billing quota is exhausted.",
-                        provider=self.provider_name,
-                        model=self.model_name,
-                    ) from exc
-                last_exc = EmbeddingProviderError(
-                    "rate_limit",
-                    "OpenAI embedding rate limit exceeded.",
-                    provider=self.provider_name,
-                    model=self.model_name,
-                )
-            except APITimeoutError as exc:
+            except genai_errors.APIError as exc:
+                mapped, retryable = self._classify_api_error(exc)
+                if not retryable:
+                    raise mapped from exc
+                last_exc = mapped
+            except (httpx2.TimeoutException, TimeoutError) as exc:
                 last_exc = EmbeddingProviderError(
                     "timeout",
-                    "OpenAI embedding request timed out.",
+                    "Gemini embedding request timed out.",
                     provider=self.provider_name,
                     model=self.model_name,
                 )
-            except APIConnectionError as exc:
+            except (httpx2.TransportError, ConnectionError, OSError) as exc:
                 last_exc = EmbeddingProviderError(
                     "network_error",
-                    "Network error while contacting OpenAI embeddings API.",
+                    "Network error while contacting Gemini embeddings API.",
                     provider=self.provider_name,
                     model=self.model_name,
                 )
-            except InternalServerError as exc:
-                last_exc = EmbeddingProviderError(
-                    "provider_error",
-                    "OpenAI experienced an internal server error.",
-                    provider=self.provider_name,
-                    model=self.model_name,
-                )
-            except APIStatusError as exc:
-                raise EmbeddingProviderError(
-                    "provider_error",
-                    f"OpenAI returned an unexpected status ({exc.status_code}).",
-                    provider=self.provider_name,
-                    model=self.model_name,
-                ) from exc
 
             logger.warning(
                 "Transient embedding error attempt=%s/%s category=%s model=%s",
@@ -255,7 +274,7 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         assert last_exc is not None
         raise last_exc
 
-    def embed_texts(self, texts: list[str]) -> EmbeddingBatchResult:
+    def embed_texts(self, texts: list[str], *, task_type: str = "RETRIEVAL_DOCUMENT") -> EmbeddingBatchResult:
         if not texts:
             return EmbeddingBatchResult(
                 vectors=[],
@@ -267,7 +286,7 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         total_tokens = 0
         for i in range(0, len(texts), self.batch_size):
             batch = texts[i : i + self.batch_size]
-            vecs, tok = self._embed_single_batch(batch)
+            vecs, tok = self._embed_single_batch(batch, task_type=task_type)
             all_vectors.extend(vecs)
             total_tokens += tok
 
@@ -277,3 +296,7 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
             dimensions=self.dimensions,
             total_tokens=total_tokens,
         )
+
+    def embed_query(self, query: str) -> EmbeddingBatchResult:
+        """Embed a single retrieval query using RETRIEVAL_QUERY task formatting."""
+        return self.embed_texts([query], task_type="RETRIEVAL_QUERY")

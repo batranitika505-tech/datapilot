@@ -127,9 +127,9 @@ class TestPhase9VisualizationsAPI(unittest.TestCase, DatasetAPITestBase):
 
     def setUp(self):
         self.orig_enc_key = settings.DATAPILOT_ENCRYPTION_KEY
-        self.orig_openai_key = settings.OPENAI_API_KEY
+        self.orig_gemini_key = settings.GEMINI_API_KEY
         settings.DATAPILOT_ENCRYPTION_KEY = Fernet.generate_key().decode("ascii")
-        settings.OPENAI_API_KEY = "sk-p9-dummy"
+        settings.GEMINI_API_KEY = "gm-p9-dummy"
 
         with self.TestingSessionLocal() as db:
             db.execute(text("DELETE FROM query_executions"))
@@ -159,7 +159,7 @@ class TestPhase9VisualizationsAPI(unittest.TestCase, DatasetAPITestBase):
     def tearDown(self):
         fastapi_app.dependency_overrides.pop(get_nl_sql_provider, None)
         settings.DATAPILOT_ENCRYPTION_KEY = self.orig_enc_key
-        settings.OPENAI_API_KEY = self.orig_openai_key
+        settings.GEMINI_API_KEY = self.orig_gemini_key
         query_engine_pool.dispose_all()
 
     def test_manual_execute_line_bar_scatter_histogram_and_empty_fallbacks(self):

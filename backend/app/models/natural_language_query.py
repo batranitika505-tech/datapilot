@@ -55,7 +55,7 @@ class NaturalLanguageQuery(Base):
     )
 
     intent: Mapped[str | None] = mapped_column(
-        String(64),
+        Text,
         nullable=True,
     )
 

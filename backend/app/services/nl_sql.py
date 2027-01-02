@@ -11,7 +11,7 @@ from app.llm import (
     LLMProvider,
     LLMProviderError,
     LLMUsage,
-    OpenAIProvider,
+    GeminiProvider,
     QuestionInterpretationOutput,
 )
 from app.models.investigation import Investigation
@@ -77,7 +77,7 @@ class NLSQLConfigurationError(NLSQLServiceError):
 
 def get_llm_provider() -> LLMProvider:
     """Return the configured LLM provider instance."""
-    return OpenAIProvider()
+    return GeminiProvider()
 
 
 class _UsageAccumulator:
@@ -116,20 +116,30 @@ class _UsageAccumulator:
         }
 
 
-def _build_compact_context_summary_text(ctx: ContextRetrieveResponse) -> str:
+def _build_compact_context_summary_text(
+    ctx: ContextRetrieveResponse,
+    *,
+    has_document_scope: bool = False,
+) -> str:
     table_names = [t.full_name for t in ctx.tables[:15]]
+    table_columns = {
+        t.full_name: [c.column_name for c in t.columns[:25]]
+        for t in ctx.tables[:15]
+    }
     metric_names = [m.name for m in ctx.metrics[:10]]
     term_names = [t.term for t in ctx.terms[:10]]
     ambig_msgs = [a.message for a in ctx.ambiguities[:5]]
-    return json.dumps(
-        {
-            "schemas": ctx.relevant_schemas,
-            "tables": table_names,
-            "metrics": metric_names,
-            "terms": term_names,
-            "ambiguities": ambig_msgs,
-        }
-    )
+    payload: dict[str, Any] = {
+        "schemas": ctx.relevant_schemas,
+        "tables": table_names,
+        "table_columns": table_columns,
+        "metrics": metric_names,
+        "terms": term_names,
+        "ambiguities": ambig_msgs,
+    }
+    if has_document_scope:
+        payload["document_scope_available"] = True
+    return json.dumps(payload)
 
 
 def _serialize_context_for_sql_prompt(ctx: ContextRetrieveResponse) -> str:
@@ -378,7 +388,10 @@ def ask_natural_language_question(
         interpretation, resolved_dates, interp_usage = interpret_user_question(
             active_provider,
             question=request.question,
-            context_summary=_build_compact_context_summary_text(context_resp),
+            context_summary=_build_compact_context_summary_text(
+                context_resp,
+                has_document_scope=request.has_document_scope,
+            ),
             now_fn=now_fn,
         )
         usage.add(interp_usage)
@@ -484,7 +497,13 @@ def ask_natural_language_question(
     )
     interpretation_json = interpretation.model_dump_json()
     context_json = _serialize_context_for_sql_prompt(context_resp)
-    resolved_dates_json = json.dumps(asdict(resolved_dates) if resolved_dates else None)
+    resolved_dates_payload: dict[str, Any] | None = asdict(resolved_dates) if resolved_dates else None
+    if request.has_document_scope:
+        if resolved_dates_payload is None:
+            resolved_dates_payload = {"document_scope_available": True}
+        else:
+            resolved_dates_payload["document_scope_available"] = True
+    resolved_dates_json = json.dumps(resolved_dates_payload)
 
     correction_error: str | None = None
     previous_sql: str | None = None
@@ -636,6 +655,23 @@ def ask_natural_language_question(
             )
             final_error_category = None
             final_error_message = None
+            if (
+                request.has_document_scope
+                and attempt == 0
+                and attempt < max_retries
+                and exec_record.row_count == 0
+                and len(validated_gen.referenced_tables) >= 2
+                and any(isinstance(p, str) for p in sql_out.parameters)
+            ):
+                correction_error = (
+                    "The previous query executed cleanly but returned 0 rows. "
+                    "Verify whether a string filter (such as a group, category, or entity name) "
+                    "was placed on a joined table instead of a text/group column on the primary metric table, "
+                    "and ensure the named subject/entity column is projected in SELECT."
+                )
+                previous_sql = validated_gen.validated_sql.sql
+                retry_count += 1
+                continue
             break
         except (QueryPermissionError, QueryTimeoutError, QueryConfigurationError) as exc:
             last_failed_exec_id = getattr(exc, "execution_id", None)

@@ -14,7 +14,7 @@ class LLMProviderError(Exception):
         category: str,
         message: str,
         *,
-        provider: str = "openai",
+        provider: str = "gemini",
         model: str | None = None,
         latency_ms: int = 0,
     ):

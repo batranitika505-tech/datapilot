@@ -18,8 +18,10 @@ export default function DataSourcesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const loadAll = useCallback(async () => {
-    setLoading(true);
+  const loadAll = useCallback(async (silent = false) => {
+    if (!silent) {
+      setLoading(true);
+    }
     setError(null);
     try {
       const [conns, dsets] = await Promise.all([listConnections(), listDatasets()]);
@@ -32,7 +34,9 @@ export default function DataSourcesPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load data sources.");
     } finally {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -83,7 +87,7 @@ export default function DataSourcesPage() {
                 connections={connections}
                 selectedConnectionId={selectedConnId}
                 onSelectConnection={setSelectedConnId}
-                onConnectionsChanged={loadAll}
+                onConnectionsChanged={() => loadAll(true)}
               />
             </div>
             <div className="lg:col-span-8">
@@ -91,7 +95,7 @@ export default function DataSourcesPage() {
             </div>
           </div>
         ) : (
-          <DatasetManagerPanel datasets={datasets} onDatasetsChanged={loadAll} />
+          <DatasetManagerPanel datasets={datasets} onDatasetsChanged={() => loadAll(true)} />
         )
       ) : null}
     </div>

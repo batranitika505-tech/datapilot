@@ -274,15 +274,20 @@ SET datapilot.managed_schema_ingestion_role = 'custom_ingestion_login';
 
 ### Natural Language to SQL Endpoints (Phase 7)
 
-- `POST /api/nl-sql/ask` — Translates a natural-language question into a parameterized PostgreSQL `SELECT` query using `OpenAIProvider` (Structured Outputs via `OPENAI_API_KEY`/`OPENAI_MODEL`), Phase 6 context retrieval, deterministic relative date resolution, `pglast` AST + discovered-schema validation, Phase 5 restricted read-only execution (`$N` → `%s` parameter binding), bounded SQL error correction retries (`NL_SQL_MAX_CORRECTION_ATTEMPTS`), grounded result explanation, and `NaturalLanguageQuery` persistence (`200`, `400`, `404`, `422`, `503`). See [docs/PHASE7_NL_SQL_DESIGN.md](docs/PHASE7_NL_SQL_DESIGN.md).
+- `POST /api/nl-sql/ask` — Translates a natural-language question into a parameterized PostgreSQL `SELECT` query using `GeminiProvider` (Google `google-genai` Structured Outputs via `GEMINI_API_KEY`/`GEMINI_MODEL`), Phase 6 context retrieval, deterministic relative date resolution, `pglast` AST + discovered-schema validation, Phase 5 restricted read-only execution (`$N` → `%s` parameter binding), bounded SQL error correction retries (`NL_SQL_MAX_CORRECTION_ATTEMPTS`), grounded result explanation, and `NaturalLanguageQuery` persistence (`200`, `400`, `404`, `422`, `503`). See [docs/PHASE7_NL_SQL_DESIGN.md](docs/PHASE7_NL_SQL_DESIGN.md).
 
-#### OpenAI Configuration & Live Integration Tests
-- Create an OpenAI API key in the OpenAI Platform dashboard (API billing is separate from a ChatGPT subscription) and set `OPENAI_API_KEY` in your untracked `.env` file (default model: `OPENAI_MODEL=gpt-4o-mini`, `OPENAI_TIMEOUT_SECONDS=30`, `OPENAI_MAX_RETRIES=2`, `OPENAI_MAX_OUTPUT_TOKENS=4000`).
-- Normal automated test runs use mocked `OpenAIProvider` responses and never incur API charges.
-- To run the opt-in live provider smoke test (all three structured outputs) and end-to-end PostgreSQL NL-to-SQL test (incurs API usage costs):
+#### Gemini Configuration, Usage & Live Integration Tests
+- **Primary AI Provider:** Google Gemini (`google-genai==3.12.0`) is DataPilot's configured LLM and embedding provider (`LLMProvider` → `GeminiProvider`, `EmbeddingProvider` → `GeminiEmbeddingProvider`).
+- **Obtain an API key:** Create a key in **Google AI Studio** (`https://aistudio.google.com/apikey`) and set `GEMINI_API_KEY` in your untracked `.env` file (server-side only; never commit it or expose it to frontend `NEXT_PUBLIC_*` variables).
+- **Configure models & dimensions:**
+  - Text model: `GEMINI_MODEL=gemini-3.5-flash-lite` (`GEMINI_TIMEOUT_SECONDS=30`, `GEMINI_MAX_RETRIES=2`, `GEMINI_MAX_OUTPUT_TOKENS=4000`).
+  - Embedding model: `GEMINI_EMBEDDING_MODEL=gemini-embedding-2` with `GEMINI_EMBEDDING_DIMENSIONS=1536` (enforced at startup to match the `pgvector` `Vector(1536)` column, using `RETRIEVAL_DOCUMENT` for chunks and `RETRIEVAL_QUERY` for search).
+- **Free-tier vs. Paid-tier limits:** Google AI Studio's free tier enforces strict requests-per-minute (RPM), tokens-per-minute (TPM), and daily quota limits (and may permit prompt logging depending on your Google AI Studio terms), whereas paid-tier billing raises throughput limits and provides data-privacy guarantees. Monitor usage and quota in Google AI Studio; DataPilot records per-call token usage (`LLMUsage`) in `natural_language_queries` and logs `rate_limit` / `billing_quota_exceeded` categories without leaking secrets.
+- **Embedding migration:** Retrieval filters strictly by `DocumentChunk.embedding_model == embedder.model_name` and `embedding_dimensions == 1536`, preventing cross-model vector mixing. Because `0` documents/chunks existed at migration time, no re-embedding was required; any legacy non-Gemini chunks would require controlled re-ingestion before querying.
+- **Mocked vs. live tests:** Standard `unittest` and `pytest` runs mock `GeminiProvider` and `GeminiEmbeddingProvider` and require no API key. Opt-in live Gemini tests (`RUN_LIVE_GEMINI_TESTS=1`) use synthetic, non-sensitive inputs:
   ```bash
-  RUN_LIVE_OPENAI_TESTS=1 PYTHONPATH=backend .venv/bin/python -m unittest tests.test_llm_provider.TestOpenAIProvider.test_optional_live_openai_smoke -v
-  RUN_LIVE_OPENAI_TESTS=1 TEST_DATABASE_URL="postgresql+psycopg://postgres:your_password@localhost:5432/datapilot_test" PYTHONPATH=backend .venv/bin/python -m unittest tests.test_phase7_benchmark.TestPhase7NovaLabBenchmark.test_optional_live_openai_end_to_end_novalab -v
+  RUN_LIVE_GEMINI_TESTS=1 PYTHONPATH=backend .venv/bin/python -m unittest tests.test_llm_provider.TestGeminiProvider.test_optional_live_gemini_smoke -v
+  RUN_LIVE_GEMINI_TESTS=1 TEST_DATABASE_URL="postgresql+psycopg://postgres:your_password@localhost:5432/datapilot_test" PYTHONPATH=backend .venv/bin/python -m unittest tests.test_phase7_benchmark.TestPhase7NovaLabBenchmark.test_optional_live_gemini_end_to_end_novalab -v
   ```
 
 ### Query History, Investigations & Reproducibility (Phase 8)
@@ -301,10 +306,10 @@ SET datapilot.managed_schema_ingestion_role = 'custom_ingestion_login';
 ### Document Ingestion & Grounded RAG (Phase 10)
 
 - **Document Management (`/api/documents`)**:
-  - `POST /api/documents` — Streaming upload of `.pdf` and `.txt` files (`DOCUMENT_MAX_UPLOAD_SIZE_BYTES`), SHA-256 deduplication and filename-scoped versioning (`document_group_id`, `version`), page-aware extraction (`pypdf` for PDF, UTF-8/CP1252 for TXT), deterministic chunking (`DOCUMENT_CHUNK_SIZE`, `DOCUMENT_CHUNK_OVERLAP`, `DOCUMENT_MAX_CHUNKS`), and `EmbeddingProvider` (`OPENAI_EMBEDDING_MODEL=text-embedding-3-small`, `OPENAI_EMBEDDING_DIMENSIONS=1536`) persistence into PostgreSQL `pgvector` (`Vector(1536)` with HNSW cosine index).
+  - `POST /api/documents` — Streaming upload of `.pdf` and `.txt` files (`DOCUMENT_MAX_UPLOAD_SIZE_BYTES`), SHA-256 deduplication and filename-scoped versioning (`document_group_id`, `version`), page-aware extraction (`pypdf` for PDF, UTF-8/CP1252 for TXT), deterministic chunking (`DOCUMENT_CHUNK_SIZE`, `DOCUMENT_CHUNK_OVERLAP`, `DOCUMENT_MAX_CHUNKS`), and `EmbeddingProvider` (`GEMINI_EMBEDDING_MODEL=gemini-embedding-2`, `GEMINI_EMBEDDING_DIMENSIONS=1536`) persistence into PostgreSQL `pgvector` (`Vector(1536)` with HNSW cosine index).
   - `GET /api/documents`, `GET /api/documents/{document_id}`, `GET /api/documents/{document_id}/versions`, `GET /api/documents/{document_id}/chunks`, `DELETE /api/documents/{document_id}`.
 - **Grounded RAG (`/api/rag/ask`, `/api/documents/{document_id}/ask`)**:
-  - Scoped `pgvector` cosine similarity search over `status="ready"` documents, prompt-injection isolation (`<document_evidence>` data-only framing), OpenAI Structured Outputs (`RAGAnswerOutput`), strict citation validation against retrieved chunks, and explicit `insufficient_evidence` responses when evidence is missing or retrieval fails.
+  - Scoped `pgvector` cosine similarity search over `status="ready"` documents, prompt-injection isolation (`<document_evidence>` data-only framing), Gemini Structured Outputs (`RAGAnswerOutput`), strict citation validation against retrieved chunks, and explicit `insufficient_evidence` responses when evidence is missing or retrieval fails.
   - See [docs/PHASE10_DOCUMENT_INGESTION_RAG_DESIGN.md](docs/PHASE10_DOCUMENT_INGESTION_RAG_DESIGN.md).
 
 ### Combined Database + Document Investigation (Phase 11)
@@ -338,10 +343,10 @@ SET datapilot.managed_schema_ingestion_role = 'custom_ingestion_login';
 
 | Item | Correct Status | Details |
 | :--- | :--- | :--- |
-| Multi-user isolation | Deferred to Phase 16 | No user authentication or RBAC is implemented yet; Phase 8 operates within a single-user/local-development boundary and exposes no cross-user ownership claims. |
+| Multi-user isolation | Implemented in Phase 16 | Enforced via Scrypt + HttpOnly cookie/CSRF + Bearer auth, RBAC (`admin`, `analyst`, `viewer`), and `owner_id` isolation across all top-level resource tables. |
 | Historical schema reconstruction | Fingerprint available; full reconstruction unavailable | `QueryExecution.schema_fingerprint` preserves the execution-time schema version across refreshes, but full immutable DDL snapshots are not stored. |
-| Interrupted-running investigation recovery | `409 Conflict` without lease expiration | `POST /api/investigations/{id}/resume` rejects `status == "running"` with `409 Conflict` to protect concurrent execution; crashed `running` investigations require future lease/heartbeat recovery. |
-| Live OpenAI verification | Pending API billing credits | `OPENAI_API_KEY` loads and authenticates, and `billing_quota_exceeded` (429) is handled without unnecessary retries; live structured-output/E2E verification awaits API credits. |
+| Interrupted-running investigation recovery | Implemented with TTL lease + sweeper | Active leases block concurrent `resume` with `409 Conflict`; expired leases are recovered via `_claim_investigation_lease` or `recover_stale_running_investigations`, and stalled workers are self-fenced on expiration. |
+| Live Gemini verification | Blocked by API billing/quota exhaustion | Active provider migrated from OpenAI to Google Gemini (`google-genai==3.12.0`); mocked provider/embedding/RAG/orchestration suites pass, historical live baseline `eval_03688d9f1028` scored `28/30 (93.33%)`, and repeat live `RUN_LIVE_GEMINI_TESTS=1` verification awaits billed `GEMINI_API_KEY` quota. |
 
 ---
 
@@ -351,7 +356,15 @@ SET datapilot.managed_schema_ingestion_role = 'custom_ingestion_login';
 - **File & DB Safety**: Disk-backed chunked upload streaming (`_stream_upload_to_temp_file`) with atomic promotion (`os.replace`), strict CSV parsing (`csv.reader(..., strict=True)`) rejecting malformed quoting, compensating rollback and file unlink on DB failure, safe Alembic downgrade preserving non-empty `datapilot_data` tables, and global `Exception` handler returning sanitized JSON `{"detail": "Internal server error"}` (`500`).
 - **Least-Privilege Recommendation**: Supply a dedicated read-only PostgreSQL role for external connections rather than a superuser account.
 - **Operational Security & Distributed Rate Limiting**: User authentication, RBAC (`admin`, `analyst`, `viewer`), CSRF protection, and `owner_id` isolation are enforced in Phase 16. Production deployments (`APP_ENV=production` or `RATE_LIMIT_BACKEND=redis`) use atomic Redis Lua sliding-window rate limiting (`REDIS_URL=redis://localhost:6379/0`, fail-closed HTTP `503` when Redis is unavailable, `GET /health/ready`). Start local Redis via `docker compose up -d redis`, verify with `docker compose exec redis redis-cli ping` (`PONG`), and stop with `docker compose stop redis` (see [PHASE16_AUTHENTICATION_AUTHORIZATION_DESIGN.md](docs/PHASE16_AUTHENTICATION_AUTHORIZATION_DESIGN.md)).
-- **n8n Automation Integration (Phase 18)**: Start local n8n (`n8nio/n8n:1.88.0`) via `docker compose up -d redis n8n` after setting `N8N_ENCRYPTION_KEY` in `.env`, import workflows from `n8n/workflows/`, and issue scoped machine credentials at `/automation` (see [PHASE18_N8N_SETUP.md](docs/PHASE18_N8N_SETUP.md)).
+  - **Running Redis Rate-Limiting Tests (Isolated):** `tests/fixtures.py` intentionally requires `TEST_DATABASE_URL` in `os.environ` pointing to an isolated database ending in `_test` (never `datapilot`). Run with:
+    ```bash
+    TEST_DATABASE_URL="postgresql+psycopg://postgres:your_password@localhost:5432/datapilot_test" \
+    TEST_REDIS_URL="redis://localhost:6379/15" \
+    REDIS_URL="redis://localhost:6379/15" \
+    PYTHONPATH=backend .venv/bin/pytest -v tests/test_redis_rate_limiting.py tests/test_phase16_auth_and_isolation.py tests/test_system_api.py
+    ```
+    Passing `REDIS_URL=redis://localhost:6379/15` ensures tests using `TestClient` (such as `test_phase16_auth_and_isolation.py`) never write rate-limit keys into application Redis DB `0`.
+- **n8n Automation Integration (Phase 18)**: Start local n8n (`n8nio/n8n:1.88.0`) via `docker compose up -d redis n8n` after setting `N8N_ENCRYPTION_KEY` in `.env`, import workflows from `n8n/workflows/`, and issue scoped machine credentials at `/automation` (see [PHASE18_N8N_SETUP.md](docs/PHASE18_N8N_SETUP.md)). Current status: **Implementation Complete / Billing-Independent Live Verified (Gemini Provider Migrated; Live `GEMINI_API_KEY` E2E Pending)** — canonical `POST /webhook/datapilot-document-ingest` auth/rejection, automatic Failure Notification (`KC0IkB9V3Ohkd9Ag`), and zero-monitor scheduled polling are live-verified; all three canonical workflows rest inactive (`active=0`) with intact credentials (`11/11` node bindings) and error-workflow assignments.
 
 ---
 
@@ -376,6 +389,8 @@ Execute tests from the repository root with the virtual environment activated (`
 ```bash
 # Full test suite
 TEST_DATABASE_URL="postgresql+psycopg://postgres:your_password@localhost:5432/datapilot_test" \
+TEST_REDIS_URL="redis://localhost:6379/15" \
+REDIS_URL="redis://localhost:6379/15" \
 PYTHONPATH=backend python -m unittest discover -s tests -v
 
 # Database-independent unit tests
@@ -415,3 +430,16 @@ PYTHONPATH=backend python -m unittest tests/test_ingestion_api.py -v
 TEST_DATABASE_URL="postgresql+psycopg://postgres:your_password@localhost:5432/datapilot_test" \
 PYTHONPATH=backend python -m unittest tests/test_migrations.py -v
 ```
+
+---
+
+## Architecture, Deployment & Portfolio Documentation
+
+- [Architecture Diagram](docs/ARCHITECTURE_DIAGRAM.md)
+- [Database Schema Diagram](docs/DATABASE_SCHEMA_DIAGRAM.md)
+- [Technical Architecture Explanation](docs/TECHNICAL_ARCHITECTURE_EXPLANATION.md)
+- [Local & Staging Setup Guide](docs/SETUP_GUIDE.md)
+- [Production Deployment & Operations Runbook](docs/PRODUCTION_DEPLOYMENT_AND_OPERATIONS.md)
+- [Evaluation Report](docs/EVALUATION_REPORT.md)
+- [Reproducible Demo Script & Shot List](docs/DEMO_SCRIPT.md)
+- Tracking & Readiness: [PROJECT_TRACKER.md](PROJECT_TRACKER.md), [CURRENT_STATE.md](CURRENT_STATE.md), [IMPLEMENTATION_LOG.md](IMPLEMENTATION_LOG.md), [TESTING_AND_VALIDATION_REPORT.md](TESTING_AND_VALIDATION_REPORT.md), [KNOWN_ISSUES.md](KNOWN_ISSUES.md), [DEPLOYMENT_READINESS.md](DEPLOYMENT_READINESS.md), [PORTFOLIO_COMPLETION.md](PORTFOLIO_COMPLETION.md)

@@ -22,7 +22,7 @@ from app.services.document_storage import (
 from app.services.embedding_service import (
     EmbeddingProvider,
     EmbeddingProviderError,
-    OpenAIEmbeddingProvider,
+    GeminiEmbeddingProvider,
     validate_embedding_vectors,
 )
 
@@ -50,7 +50,7 @@ class DocumentValidationError(DocumentServiceError):
 
 def get_embedding_provider() -> EmbeddingProvider:
     """Return the configured EmbeddingProvider instance."""
-    return OpenAIEmbeddingProvider()
+    return GeminiEmbeddingProvider()
 
 
 def _is_version_conflict_integrity_error(exc: IntegrityError) -> bool:

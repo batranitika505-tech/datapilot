@@ -19,6 +19,7 @@ class NLSQLAskRequest(BaseModel):
     max_columns: int | None = Field(default=None, ge=1, le=500)
     max_correction_attempts: int | None = Field(default=None, ge=0, le=5)
     max_rows: int | None = Field(default=None, ge=1, le=1000)
+    has_document_scope: bool = False
 
     @field_validator("question")
     @classmethod

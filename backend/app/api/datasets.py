@@ -2,7 +2,7 @@ from pathlib import Path
 import tempfile
 import uuid
 
-from fastapi import APIRouter, Body, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Body, Depends, File, HTTPException, Request, UploadFile
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_analyst_or_admin
@@ -19,6 +19,7 @@ from app.schemas import (
 )
 from app.services import dataset as dataset_service
 from app.services import ingestion as ingestion_service
+from app.services.security import record_audit_event
 from app.services.dataset import (
     PROJECT_ROOT,
     UPLOAD_DIR,
@@ -289,6 +290,38 @@ def list_dataset_imports(
         raise HTTPException(status_code=500, detail=str(exc))
 
 
+@router.delete("/{dataset_id}", status_code=204)
+def delete_dataset(
+    dataset_id: uuid.UUID,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_analyst_or_admin),
+):
+    try:
+        deleted = dataset_service.delete_dataset(
+            db,
+            dataset_id,
+            owner_id=current_user.id,
+            project_root=PROJECT_ROOT,
+        )
+    except DatasetDatabaseError as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Dataset not found")
+
+    record_audit_event(
+        db,
+        event_type="resource_deleted",
+        actor_user_id=current_user.id,
+        resource_type="dataset",
+        resource_id=str(dataset_id),
+        success=True,
+        ip_address=request.client.host if request.client else None,
+    )
+    return None
+
+
 @router.get("/{dataset_id}/imports/{import_id}", response_model=DatasetImportResponse)
 def get_dataset_import(
     dataset_id: uuid.UUID,
@@ -304,3 +337,35 @@ def get_dataset_import(
         raise HTTPException(status_code=404, detail=str(exc))
     except IngestionExecutionError as exc:
         raise HTTPException(status_code=500, detail=str(exc))
+
+
+@router.delete("/{dataset_id}", status_code=204)
+def delete_dataset(
+    dataset_id: uuid.UUID,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_analyst_or_admin),
+):
+    try:
+        deleted = dataset_service.delete_dataset(
+            db,
+            dataset_id,
+            owner_id=current_user.id,
+            project_root=PROJECT_ROOT,
+        )
+    except DatasetDatabaseError as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Dataset not found")
+
+    record_audit_event(
+        db,
+        event_type="resource_deleted",
+        actor_user_id=current_user.id,
+        resource_type="dataset",
+        resource_id=str(dataset_id),
+        success=True,
+        ip_address=request.client.host if request.client else None,
+    )
+    return None
