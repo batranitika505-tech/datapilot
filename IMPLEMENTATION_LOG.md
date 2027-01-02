@@ -51,6 +51,14 @@ Chronological record of engineering audit, hardening, and validation milestones.
 
 ---
 
+## CI `pytest` Executable Fix for Commit `6b4920f` (2027-01-02)
+- **Task ID:** `CI-FIX-02`
+- **Status:** `VERIFIED` (Local Docker CI Reproduction; Remote Re-run Pending Push)
+- **Files Modified:** `.github/workflows/ci.yml`, `IMPLEMENTATION_LOG.md`, `FINAL_PRODUCT_READINESS_CHECKLIST.md`
+- **Problem Identified:** GitHub Actions on `6b4920f` failed Step 8 (`Run non-live backend pytest suite`) with `pytest: command not found (exit code 127)`.
+- **Root Cause:** `backend/requirements.txt` contains runtime dependencies only (no `pytest`), and `.github/workflows/ci.yml` installed `backend/requirements.txt` into the `actions/setup-python` interpreter without installing `pytest` and invoked bare `pytest` instead of `python -m pytest`.
+- **Fix Implemented:** Updated `.github/workflows/ci.yml` to install `-r backend/requirements.txt pytest` via `python -m pip install`, invoke `python -m pytest -q tests -k "not TestPhase18LiveN8nContainer"`, and align the Postgres service healthcheck flag to `-d datapilot`.
+
 ## CI `backend-non-live` Fix for Commit `494346a` (2027-01-02)
 - **Task ID:** `CI-FIX-01`
 - **Status:** `VERIFIED` (Local Docker CI Reproduction; Remote Re-run Pending Push)
